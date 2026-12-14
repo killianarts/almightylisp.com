@@ -5,6 +5,7 @@
            #:chapter-slug #:chapter-description #:*site-name*
            #:*moved-chapters* #:moved-chapter
            #:*ebook-href* #:*ebook-price* #:*hardcover-href* #:*hardcover-price*
+           #:*theme-packs* #:theme-pack-name #:theme-pack-themes #:theme-pack-href
            #:site-url))
 
 (in-package #:book/catalog)
@@ -108,6 +109,20 @@ engine keeps one page for each.")
   "The print edition's store page.")
 
 (defparameter *hardcover-price* 50)
+
+;;; The Doom Emacs theme packs for sale. The book's theme picker shows their
+;;; themes, so its sidebar offers them; the magazine's footer does too.
+
+(defparameter *theme-packs*
+  '(("Theme Pack 1" "Lisp ■ Titan ■ Gear ■ Macro"
+     "https://almightylisp.gumroad.com/l/almighty-themes-pack-1")
+    ("Theme Pack 2" "Ena ■ Mikasa ■ Lisp-X ■ Saga"
+     "https://almightylisp.gumroad.com/l/almighty-themes-pack-2"))
+  "Name, themes and store page of each Doom Emacs theme pack.")
+
+(defun theme-pack-name (pack) (first pack))
+(defun theme-pack-themes (pack) (second pack))
+(defun theme-pack-href (pack) (third pack))
 
 (defun site-url (path)
   "PATH, an address on the site, made absolute with the site's configured

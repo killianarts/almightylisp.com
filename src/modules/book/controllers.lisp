@@ -22,7 +22,8 @@
 ;;; What the served HTML gains, written with almighty-html and put into the
 ;;; compiled page as it is served: its title naming the site as Almighty
 ;;; Lisp, a description, its canonical address and link preview tags; in the
-;;; sidebar, the editions for sale and a heading for the theme picker; and on
+;;; sidebar, the editions for sale, a heading for the theme picker and the
+;;; theme packs under it; and on
 ;;; the book's first page, the editions again with the book's structured
 ;;; data. See catalog.lisp.
 
@@ -139,6 +140,23 @@ heading and link styles (see book-navigation.css)."
              :class "book-navigation__chapter-name-heading book-navigation__theme-heading"
         (span "Theme"))))))
 
+(defun theme-packs-html ()
+  "The theme packs for sale, under the sidebar's theme picker: the themes it
+offers, for Doom Emacs."
+  (ah:render-to-string
+   (ah:</>
+    (div :class "book-navigation__theme-packs"
+      (p :class "book-navigation__theme-packs-note" "Get these themes for Doom Emacs")
+      (mapcar (lambda (pack)
+                (ah:</>
+                 (a :class "book-navigation__section-link book-navigation__theme-pack"
+                    :href (catalog:theme-pack-href pack)
+                   (span :class "book-navigation__section-link-text"
+                     (catalog:theme-pack-name pack))
+                   (small :class "book-navigation__theme-pack-themes"
+                     (catalog:theme-pack-themes pack)))))
+              catalog:*theme-packs*)))))
+
 (defun replace-once (html old new)
   "HTML with its first OLD replaced by NEW; HTML as it was without one."
   (let ((start (search old html)))
@@ -172,8 +190,12 @@ compiled book says ALMIGHTYLISP.COM."
         html)))
 
 (defun with-sidebar (html)
-  (replace-once html "<form id=\"theme-select-form\">"
-                (concatenate 'string (sidebar-html) "<form id=\"theme-select-form\">")))
+  "HTML with the sidebar's foot around its theme picker, the page's one form."
+  (replace-once (replace-once html "<form id=\"theme-select-form\">"
+                              (concatenate 'string (sidebar-html)
+                                           "<form id=\"theme-select-form\">"))
+                "</form>"
+                (concatenate 'string "</form>" (theme-packs-html))))
 
 (defun with-head-tags (html tags)
   (replace-once html "</head>" (concatenate 'string tags "</head>")))

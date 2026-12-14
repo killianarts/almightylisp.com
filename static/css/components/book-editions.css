@@ -76,3 +76,39 @@
         margin-bottom: var(--spacing-2xs);
     }
 }
+/* The theme packs, under the theme picker: each pack's name, with its
+   themes in small type beneath. */
+.book-navigation .book-navigation__theme-packs {
+    margin-top: var(--spacing-sm);
+
+    .book-navigation__theme-packs-note {
+        font-family: var(--link-font-family);
+        font-size: var(--font-size-sm);
+        color: var(--color-canvas-soft);
+        padding-inline: var(--spacing-2xs);
+        padding-bottom: var(--spacing-2xs);
+    }
+    .book-navigation__theme-pack {
+        flex-direction: column;
+        gap: var(--spacing-2xs);
+    }
+    .book-navigation__theme-pack-themes {
+        font-size: var(--font-size-sm);
+        color: var(--color-accent);
+        text-box: trim-both cap alphabetic;
+    }
+    @media(max-width: 799px) {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--spacing-xs) var(--spacing-1);
+        text-align: center;
+
+        .book-navigation__theme-packs-note {
+            flex-basis: 100%;
+        }
+        .book-navigation__theme-pack {
+            align-items: center;
+        }
+    }
+}

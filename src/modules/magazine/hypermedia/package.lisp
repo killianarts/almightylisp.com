@@ -79,12 +79,9 @@ book module's catalog.lisp, which also has its price).")
 addresses link previews name (see BOOK/CATALOG:SITE-URL)."
   (book/catalog:site-url path))
 
-(defparameter *theme-packs*
-  '(("Theme Pack 1" "Lisp ■ Titan ■ Gear ■ Macro"
-     "https://almightylisp.gumroad.com/l/almighty-themes-pack-1")
-    ("Theme Pack 2" "Ena ■ Mikasa ■ Lisp-X ■ Saga"
-     "https://almightylisp.gumroad.com/l/almighty-themes-pack-2"))
-  "Name, themes and store page of each Doom Emacs theme pack.")
+(defparameter *theme-packs* book/catalog:*theme-packs*
+  "Name, themes and store page of each Doom Emacs theme pack (see the book
+module's catalog.lisp, whose sidebar offers them too).")
 
 (defun asset (path)
   "The URL of static/PATH, versioned so browsers fetch it again when it changes."
