@@ -95,7 +95,7 @@ that almighty-html can escape it again once."
         (meta :property "og:description" :content description)
         (meta :property "og:url" :content url)
         (meta :property "og:image"
-              :content (catalog:site-url "/static/assets/images/x-posts-preview-image.png"))
+          :content (catalog:site-url "/static/assets/images/x-posts-preview-image.png"))
         (meta :name "twitter:card" :content "summary_large_image")
         (meta :name "twitter:site" :content "@almighty_lisp")
         (when book-page-p (book-json-ld)))))))
@@ -110,14 +110,14 @@ free needs no link: the reader is already there."
    (ah:</>
     (section :class "book-editions" :aria-labelledby "book-editions-heading"
       (h2 :id "book-editions-heading" "Read it free, or keep a copy")
-      (p "Every chapter is free to read right here. If you'd like the book offline or on your desk, the ebook and hardcover help keep it going.")
+      (p "Every chapter is free to read right here. If you'd like the book offline or just want a piece of cold, hard Common Lisp paraphernalia to have and to hold, the ebook and hardcover are available for purchase. Every purchase helps me produce more Almighty Lisp propaganda.")
       (ul
         (li (a :href catalog:*ebook-href*
               (format nil "Buy the ebook (~a)" (price-text catalog:*ebook-price*)))
-            (span "PDF, to keep and read offline"))
+          (span "PDF, to keep and read offline"))
         (li (a :href catalog:*hardcover-href*
               (format nil "Buy the hardcover (~a)" (price-text catalog:*hardcover-price*)))
-            (span "The whole book, in print")))))))
+          (span "The whole book, in print")))))))
 
 (defun sidebar-html ()
   "The foot of every book page's sidebar, above the theme picker: the
@@ -137,7 +137,7 @@ heading and link styles (see book-navigation.css)."
           " "
           (small :class "book-navigation__buy-price" (price-text catalog:*hardcover-price*))))
       (label :for "theme-select"
-             :class "book-navigation__chapter-name-heading book-navigation__theme-heading"
+        :class "book-navigation__chapter-name-heading book-navigation__theme-heading"
         (span "Theme"))))))
 
 (defun theme-packs-html ()
@@ -150,7 +150,7 @@ offers, for Doom Emacs."
       (mapcar (lambda (pack)
                 (ah:</>
                  (a :class "book-navigation__section-link book-navigation__theme-pack"
-                    :href (catalog:theme-pack-href pack)
+                   :href (catalog:theme-pack-href pack)
                    (span :class "book-navigation__section-link-text"
                      (catalog:theme-pack-name pack))
                    (small :class "book-navigation__theme-pack-themes"
