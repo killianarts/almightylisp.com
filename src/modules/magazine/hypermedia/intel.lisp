@@ -318,6 +318,7 @@ hears."
      (ah:</>
       (ac-sheet-page :title "Intel — Almighty Lisp"
         :description "Releases and new projects from across Common Lisp, a line each."
+        :path "/intel"
         :page-class "page-archive page-intel"
         (render-section-head "archive" "Intel" (update-count-text (length updates))
                              :jp "intel"
@@ -668,6 +669,7 @@ last fetch, WATCH the watch list."
      (ah:</>
       (ac-sheet-page :title "Intel desk — Almighty Lisp"
         :description "Where Intel's updates are chosen."
+        :robots "noindex"
         :page-class "page-archive page-intel-desk"
         (render-section-head "archive" "Intel desk" (third view)
                              :action "The Intel page  >>>" :action-href (intel-href))

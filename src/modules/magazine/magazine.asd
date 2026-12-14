@@ -4,7 +4,7 @@ content/magazine/, served live and published as static pages."
   :author "Micah Killian <micah@almightylisp.com>"
   :license "MIT"
   :version "0.2"
-  :depends-on (:shiso :quri :almighty-html :almighty-toki :almighty-press
+  :depends-on (:shiso :book :quri :almighty-html :almighty-toki :almighty-press
                :cl-ppcre :com.inuoe.jzon
                :usocket :cl+ssl :bordeaux-threads :babel :md5)
   :pathname "."

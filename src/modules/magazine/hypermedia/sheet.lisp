@@ -27,7 +27,7 @@ preview image once it is drawn. SERIES is every series."
     (list :title (model:article-title article)
           :description (og:plain-text (model:article-subtitle article))
           :type "article"
-          :url (s:absolute-url (article-href article))
+          :url (site-url (article-href article))
           :image (when (og:image-drawn-p image)
                    (s:static (og:image-static-path image)))
           :width og:+width+ :height og:+height+
@@ -57,9 +57,13 @@ and :ALT text. Without an image, the site's."
          (meta :name "twitter:card" :content "summary_large_image")
          (meta :name "twitter:site" :content "@almighty_lisp"))))))
 
-(ah:define-component ac-magazine-document (&key title description share body-class children)
+(ah:define-component ac-magazine-document (&key title description share path robots
+                                                body-class children)
   "SHARE is the page's sharing tags (see RENDER-SHARE-TAGS); without them, its
-TITLE and DESCRIPTION and the site's picture."
+TITLE and DESCRIPTION and the site's picture. PATH is the page's own address,
+without a query: search engines are pointed at it, on the site's one host, as
+the page's canonical address. ROBOTS, as \"noindex\", keeps the page out of
+search results."
   (ah:</>
    (html :lang "en"
      (head
@@ -67,7 +71,10 @@ TITLE and DESCRIPTION and the site's picture."
        (meta :name "viewport" :content "width=device-width, initial-scale=1")
        (title title)
        (meta :name "description" :content description)
-       (render-share-tags (or share (list :title title :description description)))
+       (when path (ah:</> (link :rel "canonical" :href (site-url path))))
+       (when robots (ah:</> (meta :name "robots" :content robots)))
+       (render-share-tags (or share (list :title title :description description
+                                          :url (when path (site-url path)))))
        (link :rel "icon" :type "image/png" :sizes "32x32"
          :href (asset "assets/images/favicon/favicon-32x32.png"))
        ;; Loads the fonts once the page is up, and switches them in once
@@ -103,14 +110,16 @@ TITLE and DESCRIPTION and the site's picture."
 
 (ah:define-component ac-sheet-page (&key title
                                          (description "A magazine about Common Lisp and Emacs.")
-                                         share page-class sheet-id scripts children)
+                                         share path robots page-class sheet-id scripts children)
   "A whole magazine page: the sheet with its running header, nameplate and
 strip, then CHILDREN, the page's own bands, then the footer. JP sets
 the header's centre in Japanese. SCRIPTS go after the sheet. SHARE is the
-page's sharing tags (see RENDER-SHARE-TAGS)."
+page's sharing tags (see RENDER-SHARE-TAGS); PATH and ROBOTS are as for
+AC-MAGAZINE-DOCUMENT."
   (let ((body-class (ah:clsx "mag" page-class)))
     (ah:</>
      (ac-magazine-document :title title :description description :share share
+                           :path path :robots robots
                            :body-class body-class
        ;; htmx swaps only the body's contents; magazine-fx.js sets the body's
        ;; class from data-body-class after a swap.

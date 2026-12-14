@@ -143,7 +143,9 @@ WATCHING how many projects its watch list has."
          (*marked-bands* 0))
     (ah:render-to-string
      (ah:</>
-      (ac-sheet-page :title "Almighty Lisp"
+      (ac-sheet-page :title "Almighty Lisp: A Magazine About Common Lisp & Emacs"
+                     :description "A magazine about Common Lisp and Emacs: tutorials, essays, news from across the Lisp world, and a free book for learning Lisp."
+                     :path "/"
         (ac-band :class "plate-band" :side (list (plate-label lead series featured) nil) :marks t
           (div :class "neo-plate"
             (render-lead-cell lead series featured)))

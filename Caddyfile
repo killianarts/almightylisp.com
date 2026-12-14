@@ -2,6 +2,11 @@ almightylisp.com, *.almightylisp.com {
 
         tls /etc/caddy/cloudflare/cloudflare-origin-cert.pem /etc/caddy/cloudflare/cloudflare-origin-key.pem
 
+        # One host for the whole site: www and any other subdomain answering
+        # here would be a second copy of every page for search engines.
+        @not-apex not host almightylisp.com
+        redir @not-apex https://almightylisp.com{uri} permanent
+
         reverse_proxy localhost:5000 {
             # Forward real visitor IP from Cloudflare (critical for accurate logs/access in Woo)
             header_up X-Real-IP {http.request.header.CF-Connecting-IP}

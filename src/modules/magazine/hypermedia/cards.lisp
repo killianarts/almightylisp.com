@@ -52,8 +52,10 @@ a bar filled as far as that part."
 
 (defparameter *book-cards*
   `((,*book-href* "Free" "Read free online" "All 16 chapters, in your browser.")
-    (,*ebook-href* "PDF / $5" "Buy the ebook" "All 16 chapters, to keep and read offline.")
-    (,*hardcover-href* "Print / $50" "Buy the hardcover" "The whole book, on your desk."))
+    (,*ebook-href* ,(format nil "PDF / $~d" book/catalog:*ebook-price*)
+     "Buy the ebook" "All 16 chapters, to keep and read offline.")
+    (,*hardcover-href* ,(format nil "Print / $~d" book/catalog:*hardcover-price*)
+     "Buy the hardcover" "The whole book, on your desk."))
   "Address, price, title and line of each of the book band's cards.")
 
 (defun render-dot-grid (index)

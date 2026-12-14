@@ -1,0 +1,44 @@
+/* The ways to read the book, above the table of contents on its first page.
+   The block is added by the book controller (src/modules/book/controllers.lisp),
+   so it follows whichever theme the reader picked. */
+.book .book-editions {
+    margin-block: 0;
+    padding-block: var(--spacing-5) var(--spacing-1);
+    border-bottom: 2px solid var(--color-accent);
+    min-width: 0;
+    max-width: min(100%, 100ch);
+
+    h2 {
+        font-size: var(--outline-4-size);
+        padding-bottom: var(--spacing-sm);
+        white-space: normal;
+        text-wrap: balance;
+    }
+    p {
+        line-height: var(--book-text-line-height);
+        padding-bottom: var(--spacing-sm);
+        max-width: 60ch;
+    }
+    ul {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18ch), 1fr));
+        padding-inline: 0;
+        margin: 0;
+        gap: var(--spacing-sm);
+        padding-bottom: var(--spacing-1);
+    }
+    li {
+        display: grid;
+        gap: var(--spacing-2xs);
+        padding: var(--spacing-sm);
+        background-color: var(--color-canvas-alt);
+    }
+    a {
+        font-family: var(--font-heading);
+        text-transform: uppercase;
+    }
+    span {
+        font-size: var(--font-size-sm);
+        color: var(--color-canvas-soft);
+    }
+}

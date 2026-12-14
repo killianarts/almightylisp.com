@@ -4,7 +4,8 @@
   :depends-on (:shiso :almightylisp/core)
   :pathname "."
   :serial t
-  :components ((:file "models")
+  :components ((:file "catalog")
+               (:file "models")
                (:file "forms")
                (:module "hypermedia"
                 :components ((:file "components")))

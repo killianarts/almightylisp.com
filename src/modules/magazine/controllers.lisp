@@ -12,7 +12,7 @@
            #:intel-dismiss #:intel-restore
            #:intel-follow #:intel-unfollow #:intel-seen #:intel-hide
            #:intel-stream #:intel-irc-start #:intel-irc-stop
-           #:og-preview #:moved))
+           #:og-preview #:moved #:robots-txt #:sitemap))
 
 (in-package #:magazine/controllers)
 
@@ -86,7 +86,7 @@ to keep."
                                 :selected (number-param "sel")
                                 :focus (number-param "focus")
                                 :wide (and (query-param "wide") t))
-     :headers '(:cache-control "no-store"))))
+     :headers '(:cache-control "no-store" :x-robots-tag "noindex"))))
 
 ;;; Intel (see intel.lisp): the page everyone gets, and the desk, which is
 ;;; found only where INTEL:DESK-ENABLED-P is true.
@@ -228,3 +228,48 @@ are cut to one, so that //host can't send a reader to another site."
                                      (concatenate 'string "/" path))
                                  (and query (plusp (length query)) query))
                          :code 301)))
+
+;;; For search engines: where they may go, and every page worth finding. The
+;;; addresses are on the site's one host (see SITE-URL), whichever host asked.
+
+(defparameter *robots-disallowed*
+  '("/admin" "/login" "/intel/desk" "/og-preview" "/css-variable-test"
+    "/change-color" "/article$" "/article/create" "/author")
+  "Paths no search engine needs: the admin, the desks, and pages left from
+the site's scaffolding. Pages that are only kept out of results, like the
+labs and search, say so with noindex instead, so engines can still read it.")
+
+(defun typed-response (content-type body)
+  "BODY as CONTENT-TYPE, cached as a magazine page is. S:HTTP-RESPONSE would
+send it as HTML."
+  (list 200 (list* :content-type content-type *page-cache*) (list body)))
+
+(defun robots-txt ()
+  (typed-response "text/plain; charset=utf-8"
+                  (format nil "User-agent: *~%Allow: /~%~{Disallow: ~a~%~}~%Sitemap: ~a~%"
+                          *robots-disallowed* (hhc:site-url "/sitemap.xml"))))
+
+(defun sitemap-entry (out path &optional date)
+  (format out "<url><loc>~a</loc>~@[<lastmod>~a</lastmod>~]</url>"
+          (hhc:site-url path)
+          (and date (press:format-date date :iso))))
+
+(defun sitemap ()
+  "The magazine's pages, every article, and the book: its first page and its
+chapters, as book/catalog.lisp lists them."
+  (ensure-published)
+  (let* ((articles (model:magazine-articles))
+         (newest (and articles (model:article-date (first articles)))))
+    (typed-response
+     "application/xml; charset=utf-8"
+     (with-output-to-string (out)
+       (format out "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+       (sitemap-entry out "/" newest)
+       (sitemap-entry out "/archive" newest)
+       (sitemap-entry out "/intel")
+       (dolist (article articles)
+         (sitemap-entry out (hhc:article-href article) (model:article-date article)))
+       (sitemap-entry out book/catalog:*book-path*)
+       (dolist (slug (book/catalog:chapter-slugs))
+         (sitemap-entry out (format nil "~a/~a" book/catalog:*book-path* slug)))
+       (format out "</urlset>~%")))))

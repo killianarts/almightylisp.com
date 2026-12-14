@@ -547,6 +547,7 @@ the sample, or over ARTICLES when DATA is \"live\"."
      (ah:</>
       (ac-sheet-page :title "Archive lab — Almighty Lisp"
                      :description "Three candidate designs for the archive, side by side."
+                     :robots "noindex"
                      :page-class "page-archive page-archive-lab"
                      :scripts (ah:</> (script :src (asset "js/magazine-archive-lab.js") :defer t))
         (link :rel "stylesheet" :href (asset "css/magazine-archive-lab.css"))

@@ -201,6 +201,7 @@ filter's articles are spread over every month, so it opens them all."
      (ah:</>
       (ac-sheet-page :title "Archive — Almighty Lisp"
                      :description "Every article published in Almighty Lisp."
+                     :path "/archive"
                      :page-class "page-archive"
         (render-section-head "archive" "Archive" (count-text (length articles))
                              :jp "archive"

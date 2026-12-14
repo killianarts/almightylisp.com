@@ -234,6 +234,7 @@ under it and the page itself marked."
      (ah:</>
       (ac-sheet-page :title (format nil "~a — Almighty Docs" (getf *docs-lab-page* :title))
                      :description "A test page for the Almighty Docs: one how-to guide for local-time."
+                     :robots "noindex"
                      :page-class "page-article page-docs-lab" :sheet-id "top"
         (ac-band :class "art-head-band" :marks :foot
                  :side (list (joined (docs-lab-serial) (date-text (press:today)))

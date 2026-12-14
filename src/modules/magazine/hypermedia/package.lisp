@@ -7,7 +7,7 @@
                     (#:irc #:magazine/irc)
                     (#:og #:magazine/og-image))
   (:export #:page-home #:page-archive #:page-intel #:page-intel-desk #:irc-lines-html #:page-archive-lab #:page-docs-lab #:page-article #:page-not-found
-           #:render-search-results #:page-og-preview))
+           #:render-search-results #:page-og-preview #:site-url #:article-href))
 
 (in-package #:magazine/hypermedia/components)
 
@@ -67,12 +67,17 @@ new search has it."
   "The book's first page. Written out: Shiso's URL for another module is only
 right once that module has served a request.")
 
-(defparameter *hardcover-href* "https://www.amazon.com/dp/B0HL586JWT"
-  "Where Purchase hardcover goes: the print edition's store page.")
+(defparameter *hardcover-href* book/catalog:*hardcover-href*
+  "Where Purchase hardcover goes: the print edition's store page (see the
+book module's catalog.lisp, which also has its price).")
 
-(defparameter *ebook-href*
-  "https://almightylisp.gumroad.com/l/almighty-lisp-lisp-and-emacs-essentials-ebook"
+(defparameter *ebook-href* book/catalog:*ebook-href*
   "Where Purchase ebook goes: the PDF's store page.")
+
+(defun site-url (path)
+  "PATH made absolute on the site's one host, for canonical links and the
+addresses link previews name (see BOOK/CATALOG:SITE-URL)."
+  (book/catalog:site-url path))
 
 (defparameter *theme-packs*
   '(("Theme Pack 1" "Lisp ■ Titan ■ Gear ■ Macro"
