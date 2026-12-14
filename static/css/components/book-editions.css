@@ -43,12 +43,13 @@
     }
 }
 
-/* Buy the Book, in the sidebar of every book page, under the contents.
-   It uses the sidebar's heading and link styles; the bottom padding keeps
-   it clear of the theme picker, which sits at the sidebar's foot. */
+/* The sidebar's foot, on every book page: Buy the Book, then the theme
+   picker's heading over the picker. The book controller adds both headings;
+   they use the sidebar's own heading and link styles. margin-top: auto puts
+   the foot at the bottom of the sidebar (a flex column, book-navigation.css). */
 .book-navigation .book-navigation__buy {
-    margin-top: var(--block-space);
-    padding-bottom: calc(var(--block-space) * 3);
+    margin-top: auto;
+    padding-top: var(--block-space);
 
     .book-navigation__buy-price {
         font-family: var(--section-number-font);
@@ -57,7 +58,7 @@
     }
     @media(max-width: 799px) {
         margin-top: var(--spacing-sm);
-        padding-bottom: var(--spacing-sm);
+        padding-top: 0;
         display: flex;
         flex-wrap: wrap;
         justify-content: center;
@@ -66,5 +67,12 @@
         .book-navigation__chapter-name-heading {
             flex-basis: 100%;
         }
+    }
+}
+.book-navigation .book-navigation__theme-heading {
+    margin-top: var(--block-space);
+    @media(max-width: 799px) {
+        margin-top: var(--spacing-sm);
+        margin-bottom: var(--spacing-2xs);
     }
 }

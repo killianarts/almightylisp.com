@@ -21,6 +21,10 @@
     min-height: 100dvh;
     text-transform: uppercase;
     position: relative;
+    /* A column, so the foot (Buy the Book, then the theme picker) can sit at
+       the bottom; it follows the contents when they're taller than that. */
+    display: flex;
+    flex-direction: column;
     @media(max-width: 799px) {
         min-height: initial;
         display: grid;
@@ -34,6 +38,7 @@
     /* @media (min-width: 640px) {  } */
     nav {
         margin-inline: auto;
+        width: 100%;
         @media(max-width: 799px) {
             display: flex;
             justify-content: center;
@@ -238,11 +243,8 @@
         }
     }
     #theme-select-form {
-        position: absolute;
-        bottom: var(--block-space);
         @media(max-width: 799px) {
             position: relative;
-            bottom: auto;
             text-align: center;
         }
     }

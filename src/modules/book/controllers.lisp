@@ -1,6 +1,8 @@
 (defpackage #:book/controllers
   (:use #:cl)
   (:local-nicknames (#:s #:shiso)
+                    (#:ah #:almighty-html)
+                    (#:jzon #:com.inuoe.jzon)
                     (#:catalog #:book/catalog))
   (:export #:essentials-chapter #:chapter))
 
@@ -17,60 +19,125 @@
     (when (probe-file path)
       (uiop:read-file-string path))))
 
-;;; What the served HTML gains: a title and description that say what the
-;;; page teaches, its canonical address and link preview tags, and on the
-;;; book's first page, the editions for sale. See catalog.lisp.
+;;; What the served HTML gains, written with almighty-html and put into the
+;;; compiled page as it is served: its title naming the site as Almighty
+;;; Lisp, a description, its canonical address and link preview tags; in the
+;;; sidebar, the editions for sale and a heading for the theme picker; and on
+;;; the book's first page, the editions again with the book's structured
+;;; data. See catalog.lisp.
 
-(defun escape (text)
-  "TEXT made safe inside HTML text and attribute values."
-  (with-output-to-string (out)
-    (loop for char across text
-          do (case char
-               (#\& (write-string "&amp;" out))
-               (#\< (write-string "&lt;" out))
-               (#\> (write-string "&gt;" out))
-               (#\" (write-string "&quot;" out))
-               (t (write-char char out))))))
+(defun unescape (text)
+  "TEXT, from the compiled HTML, with its character references decoded, so
+that almighty-html can escape it again once."
+  (ppcre:regex-replace-all
+   "&(#[xX][0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);" text
+   (lambda (match reference)
+     (declare (ignore match))
+     (cond ((string= reference "amp") "&")
+           ((string= reference "lt") "<")
+           ((string= reference "gt") ">")
+           ((string= reference "quot") "\"")
+           ((string= reference "apos") "'")
+           ((char-equal (char reference 1) #\x)
+            (string (code-char (parse-integer reference :start 2 :radix 16))))
+           (t (string (code-char (parse-integer reference :start 1))))))
+   :simple-calls t))
 
-(defun json-string (text)
-  "TEXT as a JSON string, safe inside a <script> element."
-  (with-output-to-string (out)
-    (write-char #\" out)
-    (loop for char across text
-          do (case char
-               (#\" (write-string "\\\"" out))
-               (#\\ (write-string "\\\\" out))
-               (#\< (write-string "\\u003c" out))
-               (#\Newline (write-string "\\n" out))
-               (t (write-char char out))))
-    (write-char #\" out)))
+(defun json-object (&rest keys-and-values)
+  "A JSON object of KEYS-AND-VALUES, in order, for JZON:STRINGIFY."
+  (let ((object (make-hash-table :test #'equal)))
+    (loop for (key value) on keys-and-values by #'cddr
+          do (setf (gethash key object) value))
+    object))
+
+(defun edition (format price href)
+  (json-object "@type" "Book"
+               "bookFormat" format
+               "offers" (json-object "@type" "Offer"
+                                     "price" (princ-to-string price)
+                                     "priceCurrency" "USD"
+                                     "url" href
+                                     "availability" "https://schema.org/InStock")))
 
 (defun book-json-ld ()
-  "The book, its editions and their prices, as schema.org JSON-LD."
-  (format nil "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"Book\",\"name\":~a,\"description\":~a,\"url\":~a,\"author\":{\"@type\":\"Person\",\"name\":\"Micah Killian\"},\"inLanguage\":\"en\",\"isAccessibleForFree\":true,\"workExample\":[{\"@type\":\"Book\",\"bookFormat\":\"https://schema.org/EBook\",\"offers\":{\"@type\":\"Offer\",\"price\":\"~d\",\"priceCurrency\":\"USD\",\"url\":~a,\"availability\":\"https://schema.org/InStock\"}},{\"@type\":\"Book\",\"bookFormat\":\"https://schema.org/Hardcover\",\"offers\":{\"@type\":\"Offer\",\"price\":\"~d\",\"priceCurrency\":\"USD\",\"url\":~a,\"availability\":\"https://schema.org/InStock\"}}]}</script>"
-          (json-string catalog:*book-title*)
-          (json-string catalog:*book-description*)
-          (json-string (catalog:site-url catalog:*book-path*))
-          catalog:*ebook-price* (json-string catalog:*ebook-href*)
-          catalog:*hardcover-price* (json-string catalog:*hardcover-href*)))
+  "The book, its editions and their prices, as schema.org JSON-LD. Its
+\"</\" is written \"<\\/\", so no text in it can end the script."
+  (let ((json (jzon:stringify
+               (json-object "@context" "https://schema.org"
+                            "@type" "Book"
+                            "name" catalog:*book-title*
+                            "description" catalog:*book-description*
+                            "url" (catalog:site-url catalog:*book-path*)
+                            "author" (json-object "@type" "Person" "name" "Micah Killian")
+                            "inLanguage" "en"
+                            "isAccessibleForFree" t
+                            "workExample"
+                            (vector (edition "https://schema.org/EBook"
+                                             catalog:*ebook-price* catalog:*ebook-href*)
+                                    (edition "https://schema.org/Hardcover"
+                                             catalog:*hardcover-price* catalog:*hardcover-href*))))))
+    (ah:</>
+     (script :type "application/ld+json"
+       (raw! (ppcre:regex-replace-all "</" json "<\\\\/"))))))
 
 (defun head-tags (title description path &key book-page-p)
-  "The <head> tags for a book page. TITLE is its title as the HTML has it,
-already escaped."
+  "The tags a book page's <head> gains. TITLE is its title, as text."
   (let ((url (catalog:site-url path)))
-    (format nil "<meta name=\"description\" content=\"~a\"><link rel=\"canonical\" href=\"~a\"><meta property=\"og:site_name\" content=\"Almighty Lisp\"><meta property=\"og:type\" content=\"~a\"><meta property=\"og:title\" content=\"~a\"><meta property=\"og:description\" content=\"~a\"><meta property=\"og:url\" content=\"~a\"><meta property=\"og:image\" content=\"~a\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:site\" content=\"@almighty_lisp\">~@[~a~]"
-            (escape description) (escape url)
-            (if book-page-p "book" "article")
-            (or title "") (escape description) (escape url)
-            (escape (catalog:site-url "/static/assets/images/x-posts-preview-image.png"))
-            (when book-page-p (book-json-ld)))))
+    (ah:render-to-string
+     (ah:</>
+      (<>
+        (meta :name "description" :content description)
+        (link :rel "canonical" :href url)
+        (meta :property "og:site_name" :content catalog:*site-name*)
+        (meta :property "og:type" :content (if book-page-p "book" "article"))
+        (meta :property "og:title" :content title)
+        (meta :property "og:description" :content description)
+        (meta :property "og:url" :content url)
+        (meta :property "og:image"
+              :content (catalog:site-url "/static/assets/images/x-posts-preview-image.png"))
+        (meta :name "twitter:card" :content "summary_large_image")
+        (meta :name "twitter:site" :content "@almighty_lisp")
+        (when book-page-p (book-json-ld)))))))
+
+(defun price-text (price)
+  (format nil "$~d" price))
 
 (defun editions-html ()
-  "The ways to read the book, for the top of its first page."
-  (format nil "<section class=\"book-editions\" aria-labelledby=\"book-editions-heading\"><h2 id=\"book-editions-heading\">Read it free, or keep a copy</h2><p>Every chapter is free to read right here. If you'd like the book offline or on your desk, the ebook and hardcover help keep it going.</p><ul><li><a href=\"~a\">Start reading free</a><span>All 16 chapters, in your browser</span></li><li><a href=\"~a\">Buy the ebook ($~d)</a><span>PDF, to keep and read offline</span></li><li><a href=\"~a\">Buy the hardcover ($~d)</a><span>The whole book, in print</span></li></ul></section>"
-          (escape (format nil "~a/~a" catalog:*book-path* (first (catalog:chapter-slugs))))
-          (escape catalog:*ebook-href*) catalog:*ebook-price*
-          (escape catalog:*hardcover-href*) catalog:*hardcover-price*))
+  "The editions for sale, for the top of the book's first page. Reading it
+free needs no link: the reader is already there."
+  (ah:render-to-string
+   (ah:</>
+    (section :class "book-editions" :aria-labelledby "book-editions-heading"
+      (h2 :id "book-editions-heading" "Read it free, or keep a copy")
+      (p "Every chapter is free to read right here. If you'd like the book offline or on your desk, the ebook and hardcover help keep it going.")
+      (ul
+        (li (a :href catalog:*ebook-href*
+              (format nil "Buy the ebook (~a)" (price-text catalog:*ebook-price*)))
+            (span "PDF, to keep and read offline"))
+        (li (a :href catalog:*hardcover-href*
+              (format nil "Buy the hardcover (~a)" (price-text catalog:*hardcover-price*)))
+            (span "The whole book, in print")))))))
+
+(defun sidebar-html ()
+  "The foot of every book page's sidebar, above the theme picker: the
+editions for sale, then the picker's heading. They borrow the sidebar's own
+heading and link styles (see book-navigation.css)."
+  (ah:render-to-string
+   (ah:</>
+    (<>
+      (div :class "book-navigation__buy"
+        (p :class "book-navigation__chapter-name-heading" (span "Buy the Book"))
+        (a :class "book-navigation__section-link" :href catalog:*ebook-href*
+          (span :class "book-navigation__section-link-text" "Ebook (PDF)")
+          " "
+          (small :class "book-navigation__buy-price" (price-text catalog:*ebook-price*)))
+        (a :class "book-navigation__section-link" :href catalog:*hardcover-href*
+          (span :class "book-navigation__section-link-text" "Hardcover")
+          " "
+          (small :class "book-navigation__buy-price" (price-text catalog:*hardcover-price*))))
+      (label :for "theme-select"
+             :class "book-navigation__chapter-name-heading book-navigation__theme-heading"
+        (span "Theme"))))))
 
 (defun replace-once (html old new)
   "HTML with its first OLD replaced by NEW; HTML as it was without one."
@@ -79,63 +146,58 @@ already escaped."
         (concatenate 'string (subseq html 0 start) new (subseq html (+ start (length old))))
         html)))
 
-(defun page-title (html)
-  "HTML's title, escaped as the HTML has it, naming the site as
-CATALOG:*SITE-NAME* where the compiled book says ALMIGHTYLISP.COM."
+(defun title-bounds (html)
+  "Where HTML's <title> element starts and ends, or NIL."
   (let* ((start (search "<title>" html))
          (end (and start (search "</title>" html :start2 start))))
     (when end
-      (let ((title (subseq html (+ start (length "<title>")) end)))
-        (replace-once title "ALMIGHTYLISP.COM" (escape catalog:*site-name*))))))
+      (values start (+ end (length "</title>"))))))
+
+(defun page-title (html)
+  "HTML's title, as text, naming the site as CATALOG:*SITE-NAME* where the
+compiled book says ALMIGHTYLISP.COM."
+  (multiple-value-bind (start end) (title-bounds html)
+    (when start
+      (replace-once (unescape (subseq html (+ start (length "<title>"))
+                                      (- end (length "</title>"))))
+                    "ALMIGHTYLISP.COM" catalog:*site-name*))))
 
 (defun with-title (html title)
-  "HTML with TITLE, already escaped, as its title."
-  (let* ((start (search "<title>" html))
-         (end (and start (search "</title>" html :start2 start))))
-    (if end
-        (concatenate 'string (subseq html 0 start) "<title>" title (subseq html end))
+  "HTML with its <title> element made again with TITLE."
+  (multiple-value-bind (start end) (title-bounds html)
+    (if start
+        (concatenate 'string (subseq html 0 start)
+                     (ah:render-to-string (ah:</> (title title)))
+                     (subseq html end))
         html)))
-
-(defun sidebar-html ()
-  "The editions for sale, for the sidebar of every book page, under its
-contents and above the theme picker. It borrows the sidebar's own heading and
-link styles (see book-navigation.css)."
-  (format nil "<div class=\"book-navigation__buy\"><p class=\"book-navigation__chapter-name-heading\"><span>Buy the Book</span></p><a class=\"book-navigation__section-link\" href=\"~a\"><span class=\"book-navigation__section-link-text\">Ebook (PDF)</span> <small class=\"book-navigation__buy-price\">$~d</small></a><a class=\"book-navigation__section-link\" href=\"~a\"><span class=\"book-navigation__section-link-text\">Hardcover</span> <small class=\"book-navigation__buy-price\">$~d</small></a></div>"
-          (escape catalog:*ebook-href*) catalog:*ebook-price*
-          (escape catalog:*hardcover-href*) catalog:*hardcover-price*))
 
 (defun with-sidebar (html)
   (replace-once html "<form id=\"theme-select-form\">"
                 (concatenate 'string (sidebar-html) "<form id=\"theme-select-form\">")))
 
+(defun with-head-tags (html tags)
+  (replace-once html "</head>" (concatenate 'string tags "</head>")))
+
 (defun with-page-metadata (html slug)
   "HTML, the page of chapter SLUG (\"index\" for the book's first page), with
-the metadata catalog.lisp has for it. A page the catalog doesn't list is
-served as it is, but kept out of search results."
+what catalog.lisp has for it. A page the catalog doesn't list is served with
+its title and sidebar, but kept out of search results."
   (let* ((chapter (catalog:find-chapter slug))
          (title (page-title html))
          (html (with-sidebar (if title (with-title html title) html))))
     (cond ((string= slug "index")
            (replace-once
-            (replace-once html
-                          "</head>"
-                          (concatenate 'string
-                                       (head-tags title catalog:*book-description*
-                                                  catalog:*book-path* :book-page-p t)
-                                       "</head>"))
+            (with-head-tags html (head-tags title catalog:*book-description*
+                                            catalog:*book-path* :book-page-p t))
             "<article class=\"book\"><nav class=\"book-toc\">"
             (concatenate 'string "<article class=\"book\">" (editions-html)
                          "<nav class=\"book-toc\">")))
           (chapter
-           (replace-once html
-                         "</head>"
-                         (concatenate 'string
-                                      (head-tags title (catalog:chapter-description chapter)
-                                                 (format nil "~a/~a" catalog:*book-path* slug))
-                                      "</head>")))
+           (with-head-tags html (head-tags title (catalog:chapter-description chapter)
+                                           (format nil "~a/~a" catalog:*book-path* slug))))
           (t
-           (replace-once html "</head>"
-                         "<meta name=\"robots\" content=\"noindex, follow\"></head>")))))
+           (with-head-tags html (ah:render-to-string
+                                 (ah:</> (meta :name "robots" :content "noindex, follow"))))))))
 
 (defun chapter (book-name &optional (slug "index"))
   "Serve a book chapter. Returns the HTML file for book-name/slug, with its
