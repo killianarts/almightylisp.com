@@ -33,4 +33,5 @@ content/magazine/, served live and published as static pages."
                (:file "publish")
                (:file "controllers")
                (:file "routes")
+               (:file "sitemaps")
                (:file "magazine")))

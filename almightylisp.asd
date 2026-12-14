@@ -12,6 +12,10 @@
                :author
                :magazine
                :home)
+  ;; The application loads after its modules: DEFINE-APPLICATION gives each
+  ;; registered module its mount prefix, so SHISO:URL is right before a
+  ;; module's first request (the sitemap needs that).
+  :components ((:file "main" :pathname "src/main"))
   :build-operation "program-op"
   :build-pathname "almightylisp"
   :entry-point "almightylisp:main")
@@ -30,7 +34,6 @@
                 :components ((:file "components")
                              (:file "package")))
                (:file "utils")
-               (:file "settings")
-               (:file "main")))
+               (:file "settings")))
 
 

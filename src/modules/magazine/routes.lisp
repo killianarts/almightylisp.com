@@ -8,7 +8,6 @@
 (s:define-module magazine
   (:urls (:GET "/" #'controllers:index "index")
          (:GET "/robots.txt" #'controllers:robots-txt "robots-txt")
-         (:GET "/sitemap.xml" #'controllers:sitemap "sitemap")
          (:GET "/archive" #'controllers:archive "archive")
          (:GET "/archive/lab" #'controllers:archive-lab "archive-lab")
          (:GET "/docs/lab" #'controllers:docs-lab "docs-lab")

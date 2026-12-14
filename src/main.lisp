@@ -14,6 +14,9 @@
 (shiso:define-application *almightylisp-application* ()
   (:modules
    ("/admin" shiso-admin)
+   ;; /sitemap.xml and its sections: before the other modules at "", so
+   ;; none of them answers it first.
+   ("" shiso-sitemaps)
    ("/book" book)
    ("/article" article)
    ("/author" author)

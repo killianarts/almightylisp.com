@@ -42,3 +42,29 @@
         color: var(--color-canvas-soft);
     }
 }
+
+/* Buy the Book, in the sidebar of every book page, under the contents.
+   It uses the sidebar's heading and link styles; the bottom padding keeps
+   it clear of the theme picker, which sits at the sidebar's foot. */
+.book-navigation .book-navigation__buy {
+    margin-top: var(--block-space);
+    padding-bottom: calc(var(--block-space) * 3);
+
+    .book-navigation__buy-price {
+        font-family: var(--section-number-font);
+        color: var(--color-accent);
+        text-box: trim-both cap alphabetic;
+    }
+    @media(max-width: 799px) {
+        margin-top: var(--spacing-sm);
+        padding-bottom: var(--spacing-sm);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--spacing-xs) var(--spacing-1);
+
+        .book-navigation__chapter-name-heading {
+            flex-basis: 100%;
+        }
+    }
+}

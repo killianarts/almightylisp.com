@@ -2,7 +2,7 @@
   (:use #:cl)
   (:export #:*book-name* #:*book-path* #:*book-title* #:*book-description*
            #:*chapters* #:chapter-slugs #:find-chapter
-           #:chapter-slug #:chapter-title #:chapter-description
+           #:chapter-slug #:chapter-description #:*site-name*
            #:*moved-chapters* #:moved-chapter
            #:*ebook-href* #:*ebook-price* #:*hardcover-href* #:*hardcover-price*
            #:site-url))
@@ -14,8 +14,8 @@
 ;;;; addresses chapters used to have, and where the editions are sold.
 ;;;;
 ;;;; The chapters' HTML, in books/essentials/html/, is compiled elsewhere and
-;;;; copied in; the controller adds this to its <head> as it serves it, so a
-;;;; new copy of the HTML keeps it. The sitemap lists *CHAPTERS*, and the
+;;;; copied in; the controller adds this to it as it serves it, so a new copy
+;;;; of the HTML keeps it. The sitemap lists *CHAPTERS*, and the
 ;;;; magazine's book cards read the editions' prices from here.
 
 (defparameter *book-name* "essentials"
@@ -23,50 +23,55 @@
 
 (defparameter *book-path* "/book/essentials")
 
-(defparameter *book-title* "Almighty Lisp: Common Lisp & Emacs Essentials")
+(defparameter *site-name* "Almighty Lisp"
+  "What the end of each book page's title names the site: the HTML says
+ALMIGHTYLISP.COM.")
+
+(defparameter *book-title* "Almighty Lisp: Common Lisp & Emacs Essentials"
+  "The book's name in its structured data.")
 
 (defparameter *book-description*
   "A free, friendly book for learning Common Lisp and Emacs: set up Doom Emacs and SBCL, learn the language and the Lisp IDE, then build and ship real libraries. All 16 chapters free to read online.")
 
 (defparameter *chapters*
-  '(("introduction" "Introduction: Why Common Lisp"
+  '(("introduction"
      "Why Common Lisp is still a superb choice for building software today, and how this free book gets you from zero to shipping.")
-    ("getting-started" "Getting Started with Common Lisp, SBCL & Doom Emacs"
+    ("getting-started"
      "Install SBCL and Doom Emacs on macOS, Linux or Windows, learn the handful of Emacs and Lisp commands you need on day one, and start writing Lisp.")
-    ("lisp-fundamentals" "Common Lisp Fundamentals: Syntax, Functions & Lists"
+    ("lisp-fundamentals"
      "Learn Common Lisp's syntax, symbols, functions, lists, control flow, iteration and strings, then put it all together in a game of tic-tac-toe.")
-    ("emacs-fundamentals" "Emacs Fundamentals for Lisp Programmers"
+    ("emacs-fundamentals"
      "The Emacs you need to write Lisp comfortably: editing text, and moving around buffers, windows and projects.")
-    ("the-lisp-ide" "The Lisp IDE: Debugging Common Lisp with SLY"
+    ("the-lisp-ide"
      "Use SLY as an interactive Lisp IDE: read and navigate backtraces, trace functions, place stickers and break before errors are signaled.")
-    ("structured-editing" "Structured Editing for Lisp: Slurping, Barfing & More"
+    ("structured-editing"
      "Edit Lisp code as structure rather than text: slurp, barf, drag forms around and move through the parentheses with ease.")
-    ("beyond-lists" "Beyond Lists: CLOS, Hash Tables, Arrays & Structures"
+    ("beyond-lists"
      "Go beyond lists in Common Lisp with object-oriented programming in CLOS, hash tables, arrays and structures.")
-    ("the-loop-macro" "The LOOP Macro in Common Lisp: A Practical Guide"
+    ("the-loop-macro"
      "A practical guide to Common Lisp's LOOP macro: iterating over lists, vectors and hash tables, accumulating, conditionals, destructuring and more, with examples.")
-    ("errors-conditions" "Errors, Conditions & Restarts in Common Lisp"
+    ("errors-conditions"
      "How Common Lisp's condition system works: signal and define conditions, handle them, use restarts, and unwind safely.")
-    ("macros" "Common Lisp Macros: How and When to Write Them"
+    ("macros"
      "Learn to write Common Lisp macros: compilation before evaluation, defining and redefining macros, variable capture and hygiene, and when a macro is the right tool.")
-    ("organizing-code" "Organizing Common Lisp Code: Packages & Systems"
+    ("organizing-code"
      "Structure a Common Lisp project with packages and ASDF systems, and choose a style of factoring that suits you.")
-    ("the-ecosystem" "The Common Lisp Ecosystem: Ultralisp, Qlot, ocicl & Vend"
+    ("the-ecosystem"
      "Find and manage Common Lisp libraries with Ultralisp, Qlot, ocicl and vend.")
-    ("money-library" "Project: Build a Money Library in Common Lisp"
+    ("money-library"
      "Build a money library in Common Lisp step by step: a money type, arithmetic, splitting, formatting and currencies.")
-    ("accounting-library" "Project: Build an Accounting Library in Common Lisp"
+    ("accounting-library"
      "Build a double-entry accounting library in Common Lisp: accounts, transactions, legs and balances, with tests and an example application.")
-    ("deploying" "Deploying Common Lisp: Executables for CLI and Web Apps"
+    ("deploying"
      "Ship Common Lisp programs as standalone executables, for command-line tools and web applications.")
-    ("resources" "Resources for Learning Common Lisp and Emacs"
+    ("resources"
      "Hand-picked books, courses and websites for learning more Common Lisp and Emacs."))
-  "Each chapter, in the book's order: its slug, the title of its page and the
-description search engines and link previews show.")
+  "Each chapter, in the book's order: its slug and the description search
+engines and link previews show. The page's title is the chapter's own, from
+its HTML.")
 
 (defun chapter-slug (chapter) (first chapter))
-(defun chapter-title (chapter) (second chapter))
-(defun chapter-description (chapter) (third chapter))
+(defun chapter-description (chapter) (second chapter))
 
 (defun chapter-slugs ()
   (mapcar #'chapter-slug *chapters*))

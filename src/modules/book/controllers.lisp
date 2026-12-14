@@ -55,11 +55,13 @@
           catalog:*hardcover-price* (json-string catalog:*hardcover-href*)))
 
 (defun head-tags (title description path &key book-page-p)
+  "The <head> tags for a book page. TITLE is its title as the HTML has it,
+already escaped."
   (let ((url (catalog:site-url path)))
     (format nil "<meta name=\"description\" content=\"~a\"><link rel=\"canonical\" href=\"~a\"><meta property=\"og:site_name\" content=\"Almighty Lisp\"><meta property=\"og:type\" content=\"~a\"><meta property=\"og:title\" content=\"~a\"><meta property=\"og:description\" content=\"~a\"><meta property=\"og:url\" content=\"~a\"><meta property=\"og:image\" content=\"~a\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:site\" content=\"@almighty_lisp\">~@[~a~]"
             (escape description) (escape url)
             (if book-page-p "book" "article")
-            (escape title) (escape description) (escape url)
+            (or title "") (escape description) (escape url)
             (escape (catalog:site-url "/static/assets/images/x-posts-preview-image.png"))
             (when book-page-p (book-json-ld)))))
 
@@ -77,38 +79,60 @@
         (concatenate 'string (subseq html 0 start) new (subseq html (+ start (length old))))
         html)))
 
-(defun replace-title (html title)
+(defun page-title (html)
+  "HTML's title, escaped as the HTML has it, naming the site as
+CATALOG:*SITE-NAME* where the compiled book says ALMIGHTYLISP.COM."
+  (let* ((start (search "<title>" html))
+         (end (and start (search "</title>" html :start2 start))))
+    (when end
+      (let ((title (subseq html (+ start (length "<title>")) end)))
+        (replace-once title "ALMIGHTYLISP.COM" (escape catalog:*site-name*))))))
+
+(defun with-title (html title)
+  "HTML with TITLE, already escaped, as its title."
   (let* ((start (search "<title>" html))
          (end (and start (search "</title>" html :start2 start))))
     (if end
-        (concatenate 'string (subseq html 0 start)
-                     "<title>" (escape title) (subseq html end))
+        (concatenate 'string (subseq html 0 start) "<title>" title (subseq html end))
         html)))
+
+(defun sidebar-html ()
+  "The editions for sale, for the sidebar of every book page, under its
+contents and above the theme picker. It borrows the sidebar's own heading and
+link styles (see book-navigation.css)."
+  (format nil "<div class=\"book-navigation__buy\"><p class=\"book-navigation__chapter-name-heading\"><span>Buy the Book</span></p><a class=\"book-navigation__section-link\" href=\"~a\"><span class=\"book-navigation__section-link-text\">Ebook (PDF)</span> <small class=\"book-navigation__buy-price\">$~d</small></a><a class=\"book-navigation__section-link\" href=\"~a\"><span class=\"book-navigation__section-link-text\">Hardcover</span> <small class=\"book-navigation__buy-price\">$~d</small></a></div>"
+          (escape catalog:*ebook-href*) catalog:*ebook-price*
+          (escape catalog:*hardcover-href*) catalog:*hardcover-price*))
+
+(defun with-sidebar (html)
+  (replace-once html "<form id=\"theme-select-form\">"
+                (concatenate 'string (sidebar-html) "<form id=\"theme-select-form\">")))
 
 (defun with-page-metadata (html slug)
   "HTML, the page of chapter SLUG (\"index\" for the book's first page), with
 the metadata catalog.lisp has for it. A page the catalog doesn't list is
 served as it is, but kept out of search results."
-  (let ((chapter (catalog:find-chapter slug)))
+  (let* ((chapter (catalog:find-chapter slug))
+         (title (page-title html))
+         (html (with-sidebar (if title (with-title html title) html))))
     (cond ((string= slug "index")
            (replace-once
-            (replace-once (replace-title html catalog:*book-title*)
+            (replace-once html
                           "</head>"
                           (concatenate 'string
-                                       (head-tags catalog:*book-title* catalog:*book-description*
+                                       (head-tags title catalog:*book-description*
                                                   catalog:*book-path* :book-page-p t)
                                        "</head>"))
             "<article class=\"book\"><nav class=\"book-toc\">"
             (concatenate 'string "<article class=\"book\">" (editions-html)
                          "<nav class=\"book-toc\">")))
           (chapter
-           (let ((title (format nil "~a | Almighty Lisp" (catalog:chapter-title chapter))))
-             (replace-once (replace-title html title)
-                           "</head>"
-                           (concatenate 'string
-                                        (head-tags title (catalog:chapter-description chapter)
-                                                   (format nil "~a/~a" catalog:*book-path* slug))
-                                        "</head>"))))
+           (replace-once html
+                         "</head>"
+                         (concatenate 'string
+                                      (head-tags title (catalog:chapter-description chapter)
+                                                 (format nil "~a/~a" catalog:*book-path* slug))
+                                      "</head>")))
           (t
            (replace-once html "</head>"
                          "<meta name=\"robots\" content=\"noindex, follow\"></head>")))))

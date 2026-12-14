@@ -11,5 +11,6 @@
                 :components ((:file "components")))
                (:file "controllers")
                (:file "routes")
+               (:file "sitemaps")
                (:file "convert")
                (:file "book")))
