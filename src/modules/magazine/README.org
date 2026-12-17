@@ -236,7 +236,8 @@ the screen off, and loads a page the ordinary way when its request fails.
 
 Back and forward fetch the page again and swap it in: htmx 4 keeps no
 copy of the pages it leaves. Pages may be reused from the browser's cache
-for a minute (=*page-cache*=), which keeps that quick.
+for a minute (the =:page= cache policy in =src/settings.lisp=), which keeps
+that quick.
 
 htmx swaps only the body's contents, so the sheet carries the body's class
 in =data-body-class=, and =magazine-fx.js= copies it to the body after

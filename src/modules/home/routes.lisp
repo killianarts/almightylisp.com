@@ -7,5 +7,6 @@
 
 ;; "/" is the magazine's (see src/main.lisp).
 (s:define-module home
+  (:cache :page)
   (:urls (:GET "/css-variable-test" #'controllers:test-css-variable-changing "test-css-variable-changing")
          (:POST "/change-color" #'controllers:change-color "change-color")))

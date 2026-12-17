@@ -16,19 +16,14 @@
 
 (in-package #:magazine/controllers)
 
-(defparameter *page-cache* '(:cache-control "public, max-age=60"
-                             :cloudflare-cdn-cache-control "max-age=2592000")
-  "Magazine pages may be reused from the browser's cache for a minute. htmx's
-preload extension depends on it: it fetches a page when a link is hovered,
-and the click is then served from the cache.
+;;; Cache headers: the :page policy (src/settings.lisp) and the module's
+;;; :cache option (routes.lisp) give each page its headers.
 
-Cloudflare keeps them for 30 days, so visitors far from the server get them
-from nearby. Only Cloudflare reads its header, so no other shared cache keeps
-a page that long. `make update' purges Cloudflare's cache, so a deploy shows
-at once.")
-
-(defun page-response (html &key (code 200))
-  (s:http-response html :code code :headers *page-cache*))
+(defun publish-and-purge ()
+  "Write the static pages again, then tell Cloudflare that the magazine's pages
+have changed."
+  (pub:publish-site)
+  (s:purge-cdn :tags '("magazine")))
 
 (defun ensure-published ()
   "Publish the static pages again when an org file has changed."
@@ -41,8 +36,8 @@ at once.")
   (ensure-published)
   ;; Where the image is to listen to IRC, it starts with the first visit.
   (irc:ensure-started)
-  (page-response (hhc:page-home (model:magazine-articles) (model:magazine-series)
-                                (intel:published-updates) (length (intel:watch-list)))))
+  (s:http-response (hhc:page-home (model:magazine-articles) (model:magazine-series)
+                                  (intel:published-updates) (length (intel:watch-list)))))
 
 (defun query-param (name)
   "The request's query parameter NAME, or NIL when it is missing or empty."
@@ -55,21 +50,21 @@ at once.")
   "The archive: ?type and ?series keep only those articles, ?open opens a
 month, or \"all\" of them."
   (ensure-published)
-  (page-response (hhc:page-archive (model:magazine-articles) (model:magazine-series)
-                                   :type (query-param "type")
-                                   :in (query-param "series")
-                                   :open (query-param "open"))))
+  (s:http-response (hhc:page-archive (model:magazine-articles) (model:magazine-series)
+                                     :type (query-param "type")
+                                     :in (query-param "series")
+                                     :open (query-param "open"))))
 
 (defun archive-lab ()
   "The archive's candidate designs (see hypermedia/archive-lab.lisp): ?design
 picks one, ?data=live lists the magazine's own articles instead of the sample."
-  (page-response (hhc:page-archive-lab (model:magazine-articles) (model:magazine-series)
-                                       :design (query-param "design")
-                                       :data (query-param "data"))))
+  (s:http-response (hhc:page-archive-lab (model:magazine-articles) (model:magazine-series)
+                                         :design (query-param "design")
+                                         :data (query-param "data"))))
 
 (defun docs-lab ()
   "The Almighty Docs' test page (see hypermedia/docs-lab.lisp)."
-  (page-response (hhc:page-docs-lab)))
+  (s:http-response (hhc:page-docs-lab)))
 
 (defun search-results ()
   "The search palette's results (see hypermedia/search.lisp), for the search
@@ -93,9 +88,9 @@ to keep."
 
 (defun intel ()
   "The Intel page: ?kind keeps one kind of update, ?show=all lists them all."
-  (page-response (hhc:page-intel (intel:published-updates) (length (intel:watch-list))
-                                 :kind (query-param "kind")
-                                 :show (query-param "show"))))
+  (s:http-response (hhc:page-intel (intel:published-updates) (length (intel:watch-list))
+                                   :kind (query-param "kind")
+                                   :show (query-param "show"))))
 
 (defun body-param (name)
   "The posted form's field NAME, or NIL when it is missing."
@@ -128,7 +123,7 @@ again: what the site shows has changed."
              (when id
                (funcall action id)
                (when publishes
-                 (handler-case (pub:publish-site)
+                 (handler-case (publish-and-purge)
                    (error (condition)
                      (warn "Magazine publish failed: ~a" condition))))))
            (s:redirect-response (format nil "~a~@[?view=~a~]" (s:url "magazine:intel-desk")
@@ -141,7 +136,7 @@ The static pages are written again: a fetch changes what the site shows of
 the followed projects' commits."
   (cond ((not (intel:desk-enabled-p)) (not-found))
         (t (handler-case (progn (intel:fetch-updates)
-                                (pub:publish-site))
+                                (publish-and-purge))
              (error (condition)
                (warn "Intel fetch failed: ~a" condition)))
            (s:redirect-response (s:url "magazine:intel-desk") :code 303))))
@@ -210,7 +205,7 @@ where :magazine/og-preview-enabled is true: in development."
          (series (model:magazine-series))
          (found (model:find-article slug articles)))
     (if found
-        (page-response (hhc:page-article found articles series))
+        (s:http-response (hhc:page-article found articles series))
         (s:http-response (hhc:page-not-found articles series) :code 404))))
 
 (defun moved (&rest splat)
@@ -241,8 +236,8 @@ the site's scaffolding. Pages that are only kept out of results, like the
 labs and search, say so with noindex instead, so engines can still read it.")
 
 (defun robots-txt ()
-  ;; Plain text, cached as a magazine page is: S:HTTP-RESPONSE would send it
-  ;; as HTML.
-  (list 200 (list* :content-type "text/plain; charset=utf-8" *page-cache*)
+  ;; Plain text, and cached as a magazine page is, by the module's policy:
+  ;; S:HTTP-RESPONSE would send it as HTML.
+  (list 200 '(:content-type "text/plain; charset=utf-8")
         (list (format nil "User-agent: *~%Allow: /~%~{Disallow: ~a~%~}~%Sitemap: ~a~%"
                       *robots-disallowed* (hhc:site-url "/sitemap.xml")))))

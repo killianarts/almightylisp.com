@@ -9,6 +9,8 @@ User=micah
 # ...same here
 WorkingDirectory=/home/micah/.local/bin/
 EnvironmentFile=/etc/systemd/system/almightylisp.env
+# The Cloudflare zone ID and API token. Not committed.
+EnvironmentFile=/home/micah/.config/almightylisp/cdn.env
 
 # ...and here
 ExecStart=/home/micah/.local/bin/almightylisp

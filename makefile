@@ -30,18 +30,15 @@ recover:
 run:
 	sudo systemctl start almightylisp.service
 
-# Cloudflare keeps pages for 30 days (see *page-cache*), so empty its cache
-# once the new build answers. The file holds CF_ZONE_ID and CF_API_TOKEN.
-CLOUDFLARE_ENV ?= $(HOME)/.config/almightylisp/cloudflare.env
+# Cloudflare keeps pages for 30 days (the :page policy in src/settings.lisp),
+# so empty its cache once the new build answers. almightylisp.env names the
+# provider. The CDN_ENV file holds the secrets, SHISO_CDN_ZONE_ID and
+# SHISO_CDN_API_TOKEN, and is not committed.
+CDN_ENV ?= $(HOME)/.config/almightylisp/cdn.env
 APP_URL ?= http://localhost:5000/
 purge:
-	@test -r $(CLOUDFLARE_ENV) || { echo "No $(CLOUDFLARE_ENV): Cloudflare's cache was not purged."; exit 1; }
+	@test -r $(CDN_ENV) || { echo "No $(CDN_ENV): Cloudflare's cache was not purged."; exit 1; }
 	@for i in $$(seq 1 60); do curl -fs -o /dev/null $(APP_URL) && break; sleep 1; done; \
 	curl -fs -o /dev/null $(APP_URL) || { echo "The site isn't answering at $(APP_URL): not purging."; exit 1; }
-	@. $(CLOUDFLARE_ENV); \
-	curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/$$CF_ZONE_ID/purge_cache" \
-	  -H "Authorization: Bearer $$CF_API_TOKEN" -H "Content-Type: application/json" \
-	  --data '{"purge_everything":true}' | grep -q '"success":true' \
-	  && echo "Cloudflare's cache purged." \
-	  || { echo "Cloudflare refused the purge: check CF_ZONE_ID and CF_API_TOKEN."; exit 1; }
-
+	@set -a; . ./almightylisp.env; . $(CDN_ENV); set +a; \
+	$(HOME)/.local/bin/almightylisp purge-cache --everything
