@@ -16,3 +16,8 @@ static/magazine/published
 
 # This machine's settings (see src/settings.lisp)
 .env
+
+# Databases. Each machine keeps its own; Shiso makes db/ and its tables.
+db/*.db
+db/*.db-shm
+db/*.db-wal
