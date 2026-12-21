@@ -99,9 +99,12 @@ to keep."
                              :test #'string=))))
       (and (stringp value) value))))
 
+;; The site's 404 page, for an unknown address and for every (S:ABORT-WITH 404).
+(s:define-error-page 404 (condition)
+  (hhc:page-not-found (model:magazine-articles) (model:magazine-series)))
+
 (defun not-found ()
-  (s:http-response (hhc:page-not-found (model:magazine-articles) (model:magazine-series))
-                   :code 404))
+  (s:abort-with 404))
 
 (defun desk-page (&optional (view (query-param "view")))
   (multiple-value-bind (inbox about) (intel:inbox)
@@ -206,7 +209,7 @@ where :magazine/og-preview-enabled is true: in development."
          (found (model:find-article slug articles)))
     (if found
         (s:http-response (hhc:page-article found articles series))
-        (s:http-response (hhc:page-not-found articles series) :code 404))))
+        (not-found))))
 
 (defun moved (&rest splat)
   "Send an address under /magazine, where the magazine used to be, to where
@@ -229,7 +232,7 @@ are cut to one, so that //host can't send a reader to another site."
 ;;; sitemaps.lisp here and in the book module).
 
 (defparameter *robots-disallowed*
-  '("/admin" "/login" "/intel/desk" "/og-preview" "/css-variable-test"
+  '("/engineering" "/login" "/intel/desk" "/og-preview" "/css-variable-test"
     "/change-color" "/article$" "/article/create" "/author")
   "Paths no search engine needs: the admin, the desks, and pages left from
 the site's scaffolding. Pages that are only kept out of results, like the

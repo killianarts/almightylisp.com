@@ -27,6 +27,11 @@
 (shiso:define-cache-policy :page
   (:public :max-age 60 :cdn-max-age 2592000))
 
+;;; A 500 is served from static/errors/500.html, which needs nothing from the
+;;; application that has just failed. The 404 page is in the magazine's
+;;; controllers.
+(setf shiso:*prefer-static-5xx* t)
+
 (shiso:configure
   ;; In development, absolute URLs point at this machine.
   (:shiso :site-origin (shiso:per-environment :production "https://almightylisp.com"))

@@ -7,16 +7,26 @@
    #:*almightylisp-application*))
 (in-package #:almightylisp)
 
+;; Sign-in for the admin. Shiso's own SHISO-AUTH module also serves /signup,
+;; which would let anyone make an account, so only these two of its pages are
+;; here. Staff accounts are made with `almightylisp createsuperuser`. The
+;; paths stay at the root: Shiso's guard and login form point to /login.
+(shiso:define-module staff-auth
+  (:cache :no-store)
+  (:urls ((:GET :POST) "/login" 'shiso/auth/controllers:login-view "login")
+         (:POST "/logout" 'shiso/auth/controllers:logout-view "logout")))
+
 ;; The magazine is the site's root. Its articles are at /article/:slug, which
 ;; the article module's mount hands on: that module answers only /article and
 ;; /article/create. static/js/magazine-fx.js lists the other modules' prefixes
 ;; (OTHER_SECTIONS); a module mounted here belongs there too.
 (shiso:define-application *almightylisp-application* ()
   (:modules
-   ("/admin" shiso-admin)
+   ("/engineering" shiso-admin)
    ;; /sitemap.xml and its sections: before the other modules at "", so
    ;; none of them answers it first.
    ("" shiso-sitemaps)
+   ("" staff-auth)
    ("/book" book)
    ("/article" article)
    ("/author" author)

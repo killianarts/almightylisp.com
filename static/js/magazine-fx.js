@@ -82,7 +82,7 @@
   // The magazine is the site's root. These are the parts of the site that
   // aren't the magazine: the other modules mounted in src/main.lisp, and the
   // static files. (The magazine's articles are under /article.)
-  var OTHER_SECTIONS = /^\/(admin|book|author|static)(\/|$)/;
+  var OTHER_SECTIONS = /^\/(engineering|login|book|author|static)(\/|$)/;
 
   function isMagazinePath(path) {
     return !OTHER_SECTIONS.test(path);

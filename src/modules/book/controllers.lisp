@@ -226,7 +226,7 @@ its title and sidebar, but kept out of search results."
 metadata; an older chapter's address is sent to the chapter it became."
   (when (or (find #\/ book-name) (search ".." book-name)
             (find #\/ slug) (search ".." slug))
-    (return-from chapter (s:http-response "Not found" :code 404)))
+    (s:abort-with 404))
   ;; The book's first page is served for "index" too, but only its own
   ;; address, not /book/essentials/index, is kept.
   (let ((moved (and (string= book-name catalog:*book-name*)
@@ -236,7 +236,7 @@ metadata; an older chapter's address is sent to the chapter it became."
     (when moved
       (return-from chapter (s:redirect-response moved :code 301))))
   (let ((html (read-chapter-file book-name slug)))
-    (cond ((null html) (s:http-response "Not found" :code 404))
+    (cond ((null html) (s:abort-with 404))
           ((string= book-name catalog:*book-name*)
            (s:http-response (with-page-metadata html slug)))
           (t (s:http-response html)))))

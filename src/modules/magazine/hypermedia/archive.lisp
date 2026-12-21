@@ -222,9 +222,9 @@ filter's articles are spread over every month, so it opens them all."
   (ah:render-to-string
    (ah:</>
     (ac-sheet-page :title "Not found — Almighty Lisp"
-                   :description "There is no article at this address."
+                   :description "There is no page at this address."
                    :page-class "page-missing"
-      (render-section-head "missing" "Not found" "No article at this address"
+      (render-section-head "missing" "Not found" "No page at this address"
                            :action "Full archive  >>>" :action-href (archive-href))
       (render-end-band
        "Try one of these instead"
