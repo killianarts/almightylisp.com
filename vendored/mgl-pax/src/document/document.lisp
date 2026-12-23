@@ -10,6 +10,7 @@
   (@linking section)
   (@local-definition section)
   (@overview-of-escaping section)
+  (@indexing section)
   (@output-formats section)
   (@document-implementation-notes section)
   (@documentation-utilities section))
@@ -39,8 +40,8 @@
 (defmacro %document (documentable stream page-specs)
   (once-only (documentable stream page-specs)
     `(with-documentable-bindings (documentable)
-       (with-link-maps ()
-         (let ((*local-references* ())
+       (with-target-maps ()
+         (let ((*local-definitions* ())
                (*pages* (page-specs-to-pages ,documentable ,stream
                                              ,page-specs)))
            (with-headings ()
@@ -48,7 +49,6 @@
              (let ((*first-pass* t)
                    (*page* (last-elt *pages*)))
                (document-documentable ,documentable (make-broadcast-stream)))
-             (finalize-headings)
              (finalize-pages *pages*)
              ;; 2nd pass
              (let ((*first-pass* nil))
@@ -68,7 +68,7 @@
 ;;;; Numbering and collecting headings
 
 (defmacro with-headings (() &body body)
-  `(let ((*headings* ())
+  `(let ((*headings* (make-array 128 :adjustable t :fill-pointer 0))
          (*heading-number* ())
          (*heading-level* 0))
      ,@body))
@@ -77,25 +77,25 @@
 ;;; mutable list of integers, whose length is the nesting depth. The
 ;;; number of top-level headings is '(), but they append a 0 to the
 ;;; end of *HEADING-NUMBER* for the processing of headings nested in
-;;; them. When such a nested WITH-HEADING is encountered, the last
-;;; number is INCFed, and that will be its heading numbers (i.e. (1)
-;;; here). Then another 0 is added to the end of *HEADING-NUMBER* for
-;;; the BODY of WITH-HEADING, and processing goes on.
+;;; them (or a NIL for unnumbered headings). When such a nested
+;;; WITH-HEADING is encountered, the last number is INCFed, and that
+;;; will be its heading numbers (i.e. (1) here). Then another 0 is
+;;; added to the end of *HEADING-NUMBER* for the BODY of WITH-HEADING,
+;;; and processing goes on.
 (defvar *heading-number* ())
 
 ;;; (LENGTH *HEADING-NUMBER*)
 (defvar *heading-level* 0)
 
-;;; This is a list of HEADING objects in the order of generation
-;;; during the second pass. It's in reverse order while being
-;;; accumulated in the first pass.
-(defvar *headings* ())
+;;; This is a vector of HEADING objects in the order of generation
+;;; during the second pass.
+(defvar *headings*)
 
-;;; Called at the end of the first pass. Reverse the order of
-;;; *HEADINGS*.
-(defun finalize-headings ()
-  (setq *headings* (reverse *headings*)))
+(defun numbered-heading-number-p (heading-number)
+  (not (member nil heading-number)))
 
+#+sbcl
+(declaim (sb-ext:freeze-type heading))
 (defstruct heading
   object
   title
@@ -103,44 +103,53 @@
   level)
 
 (defun collect-heading (object title)
-  (push (make-heading :object object :title title
-                      :number (copy-list *heading-number*)
-                      :level *heading-level*)
-        *headings*))
+  (vector-push-extend (make-heading :object object :title title
+                                    :number (copy-list *heading-number*)
+                                    :level *heading-level*)
+                      *headings*))
 
 ;;; PAX-APROPOS* binds this to :DETAILED or :TERSE.
 (defvar *document-list-view* nil)
 
-(defun document-definition-title-or-anchor (dref)
-  (or (document-definition-title dref)
-      (escape-markdown (dref-to-anchor dref))))
+(defun document-definition-title-or-anchor (dref &key (format :markdown))
+  (or (document-definition-title dref :format format)
+      (ecase format
+        ((:markdown)
+         (escape-markdown (dref-to-anchor dref)))
+        ((nil)
+         (list (dref-to-anchor dref))))))
 
 ;;; This is the implementation of the WITH-HEADING macro.
-(defun/autoloaded call-with-heading (stream dref link-title-to fn)
+(defun/auto call-with-heading (stream dref link-title-to numbered fn)
+  (assert (= *heading-level* (length *heading-number*)))
   (let ((level *heading-level*)
-        (title (document-definition-title-or-anchor dref)))
-    (when (plusp level)
-      (incf (nth (1- level) *heading-number*)))
+        (numbered (and numbered (numbered-heading-number-p *heading-number*)))
+        (title-pt (document-definition-title-or-anchor dref :format nil)))
+    (when (and numbered (plusp level))
+      (let ((last (last *heading-number*)))
+        (when (first last)
+          (incf (first last)))))
     (when *first-pass*
-      (collect-heading dref title))
+      (collect-heading dref title-pt))
     (cond (*document-list-view*
            (documenting-definition (stream :arglist (ensure-list
                                                      (doctitle dref)))))
           (t
            (unless *first-pass*
-             (print-section-title stream dref title link-title-to)
+             (print-section-title stream dref
+                                  (if numbered
+                                      (cons (format-heading-number) title-pt)
+                                      title-pt)
+                                  link-title-to)
              (print-table-of-contents dref stream))
-           (let ((*heading-number*
-                   (append *heading-number*
-                           (loop repeat (max 0 (- (1+ level)
-                                                  (length *heading-number*)))
-                                 collect 0)))
+           (let ((*heading-number* (append *heading-number*
+                                           (list (if numbered 0 nil))))
                  (*heading-level* (1+ *heading-level*)))
              (funcall fn stream))))))
 
 ;;; Add this many #\# to Markdown section headings in the output. This
 ;;; is for when a section that is a subsection of another is
-;;; documented on its own page by DOCUMENT/OPEN.
+;;; documented on its own page by DOCUMENT/LIVE.
 (defvar *heading-offset* 0)
 
 (defmacro with-heading-offset ((object) &body body)
@@ -166,10 +175,13 @@
 ;;; A PAGE is basically a single Markdown or HTML file to where the
 ;;; documentation of some definitions is written. Constructed by
 ;;; PAGE-SPECS-TO-PAGES.
+#+sbcl
+(declaim (sb-ext:freeze-type page))
 (defstruct page
-  ;; DREFs for the :OBJECTS of the page-spec. In the second pass,
-  ;; output is redirected to this page, when encountering one of these
-  ;; definitions.
+  ;; A list of DREFs and STRINGs, populated by
+  ;; PAGE-SPEC-OBJECTS-TO-BOUNDARIES in the first pass. In the second
+  ;; pass, output is redirected to this page, when encountering one of
+  ;; these definitions.
   boundaries
   ;; The second pass writes the Markdown output to this stream. It's
   ;; actually STREAM-SPEC (see WITH-OPEN-STREAM-SPEC) to allow the
@@ -201,18 +213,25 @@
   ;; Any output written to this page (including plain docstrings)?
   written-in-first-pass-p
   written-in-second-pass-p
-  ;; LINKS made from this page. For LINK-TO-DEFINITION and
-  ;; WRITE-MARKDOWN-REFERENCE-STYLE-LINK-DEFINITIONS.
-  (used-links (make-hash-table :test #'eq) :type hash-table))
+  ;; TARGET ids are short hashes (as STRINGs), and they go into
+  ;; Markdown reference links. Due to possible collisions, they are
+  ;; context-dependent, so to keep TARGETs immutable, ids are in this
+  ;; hash table.
+  (target-to-id (make-hash-table :test #'eq))
+  ;; A TARGET-ID to TARGET hash table for MD5 collision detection
+  (id-to-target (make-hash-table :test #'equal))
+  ;; The set of TARGETs linked to from this page. For
+  ;; REFLINK-DEFINITIONS and LINK-TO-DEFINITION. Populated in the 2nd
+  ;; pass. EQ is fine because we only use it with with TARGET-DREFs
+  ;; and TARGETs are interned in *TARGETS*.
+  (linked-to (make-hash-table :test #'eq) :type hash-table)
+  ;; For numbering DYNAMIC-SECTION-DREFs.
+  (next-dyn-id 0 :type integer)
+  (id-to-dynamic-section (make-hash-table))
+  (used-dynamic-anchors (make-hash-table :test #'equal)))
 
 ;;; All the PAGEs in a DOCUMENT call.
 (defvar *pages*)
-
-;;; Return the first page whose PAGE-BOUNDARIES have DREF.
-(defun boundary-page (dref)
-  (dolist (page *pages*)
-    (when (find dref (page-boundaries page) :test #'xref=)
-      (return page))))
 
 ;;; The current page where output is being sent.
 (defvar *page* nil)
@@ -246,136 +265,145 @@
        ,@body)))
 
 
-;;; A LINK (a possible link target, really) is a definition that
-;;; resides on PAGE. Note that the same definition may be written to
-;;; multiple pages.
-(defstruct link
-  (definition nil :type dref)
+;;; A link TARGET identifies a definition on a PAGE. Note that the
+;;; same definition may be written to multiple pages (usually a bad
+;;; idea).
+#+sbcl
+(declaim (sb-ext:freeze-type target))
+(defstruct target
+  (dref nil :type dref)
   ;; STRING pages denote URLs (see EXTERNAL-DREF-URLs). NULL pages are
-  ;; to support "pax:" URLs for *DOCUMENT-OPEN-LINKING*.
+  ;; to support "pax:" URLs for LIVEP.
   (page nil :type (or page string null)))
 
-(defun make-link* (dref page)
-  (or (when-let (url (external-dref-url dref))
-        (make-link :definition dref :page url))
-      (make-link :definition dref :page page)))
-
 ;;; An EQUAL hash table, mapping a DREF in (NAME . LOCATIVE) form to
-;;; its LINK within a single DOCUMENT call. FINALIZE-PAGES populates
+;;; its TARGET within a single DOCUMENT call. FINALIZE-PAGES populates
 ;;; this after the first pass with all definitions that are being
 ;;; documented. In case the same definition is documented on multiple
-;;; pages, links will go to the last such page.
+;;; pages, links will target the last such page.
 ;;;
-;;; FIND-LINK may add more links in the second pass for
-;;; *DOCUMENT-OPEN-LINKING* and CLHS definitions.
-(defvar *links*)
+;;; FIND-TARGET may add more TARGETs in the second pass when LIVEP and
+;;; for CLHS definitions.
+(defvar *targets*)
 
-(defmacro link-key (dref)
-  (once-only ((dref dref))
-    `(cons (dref-name ,dref) (dref-locative ,dref))))
+(declaim (inline set-target))
+(defun set-target (key target)
+  (setf (gethash key *targets*) target))
 
-(declaim (inline set-link))
-(defun set-link (key link)
-  (setf (gethash key *links*) link))
+(declaim (inline get-target))
+(defun get-target (key)
+  (gethash key *targets*))
 
-(declaim (inline get-link))
-(defun get-link (key)
-  (gethash key *links*))
+(declaim (ftype function maybe-add-targets-for-live-definitions))
 
-;;; Called at the end of the first pass. Reverse PAGE-DEFINITIONS so
-;;; that it's in depth-first order, and add a LINK to *LINKS* for all
-;;; definitions on each page.
+;;; Called at the end of the first pass. Reverse PAGE-DEFINITIONS (so
+;;; that it's in depth-first order) and add a TARGET to *TARGETS* for
+;;; all definitions on each page.
 (defun finalize-pages (pages)
   (dolist (page pages)
     (setf (page-definitions page) (reverse (page-definitions page)))
     (dolist (dref (page-definitions page))
-      (set-link (link-key dref) (make-link* dref page)))))
+      (set-target (dref-ht-key dref) (make-target :dref dref :page page)))
+    ;; Reset to 0 so that the second pass produces the same ids
+    ;; (assuming some determinism in the dynamic generation).
+    (setf (page-next-dyn-id page) 0))
+  (maybe-add-targets-for-live-definitions))
 
-;;; Whether all definitions present in the running Lisp are @LINKABLE
-;;; with magic "pax:" URLs. This is to support
-;;; @BROWSING-LIVE-DOCUMENTATION.
-(defvar *document-open-linking* nil)
-
-(defun find-link (dref)
+(defun find-target (dref)
   (declare (type dref dref))
   (assert (not *first-pass*))
-  (let ((key (link-key dref)))
-    (or (get-link key)
-        (when (or *document-open-linking* (external-dref-p dref)
-                  ;; KLUDGE: For @TITLEd definitions, fake a PAX link,
-                  ;; so that they make it to MAKE-REFLINKS, which
-                  ;; replaces the fake link with the title.
-                  (doctitle dref)
-                  ;; Similarly for NOTEs, except that MAKE-REFLINKS
-                  ;; will auto-include the note.
-                  (typep dref 'note-dref))
-          (set-link key (make-link* dref nil)))
+  (let ((key (dref-ht-key dref)))
+    (or (get-target key)
+        (when-let (url (external-dref-url dref))
+          (set-target key (make-target :dref dref :page url)))
+        (maybe-add-pax-target key dref)
         ;; Maybe fall back on the CLHS definition.
-        (when-let (clhs-link (and *document-link-to-hyperspec*
-                                  (clhs-link dref)))
-          (set-link key clhs-link)))))
+        (when-let (clhs-target (and *document-link-to-hyperspec*
+                                    (clhs-target dref)))
+          (set-target key clhs-target)))))
 
-(defun clhs-link (dref)
+;;; Create a "pax:" TARGET (null TARGET-PAGE) if open-linking.
+(defun maybe-add-pax-target (key dref)
+  (when (or (livep)
+            ;; Under the following conditions, we `fake' a PAX target,
+            ;; so that it makes to TARGETS-TO-TREE for relevant processing.
+            ;;
+            ;; For @TITLEd definitions, to get the link replaced with
+            ;; with their title.
+            (doctitle dref)
+            ;; For NOTEs, to get auto-included.
+            (typep dref 'note-dref)
+            ;; Finally, this is to allow indexing CONCEPTs (see
+            ;; MAYBE-INDEX-LINK).
+            (multiplexing-concept-keys dref))
+    (set-target key (make-target :dref dref :page nil))))
+
+(defun fake-pax-target-p (target)
+  (and (not (livep))
+       (null (target-page target))))
+
+(defun clhs-target (dref)
   (let ((clhs-dref (clhs-dref (dref-name dref) (dref-locative dref))))
     (when clhs-dref
-      (or (get-link (link-key clhs-dref))
+      (or (get-target (dref-ht-key clhs-dref))
           ;; Ensure that if two CLHS DREFs are XREF=, then they are
-          ;; EQ, so they have the same id (see ENSURE-LINK-ID).
-          (set-link (link-key clhs-dref) (make-link* clhs-dref nil))))))
+          ;; EQ, so they have the same id (see ENSURE-TARGET-ID).
+          (set-target (dref-ht-key clhs-dref)
+                      (make-target :dref clhs-dref
+                                   :page (find-clhs-url clhs-dref)))))))
 
 
-;;; Increment the link counter for the current page and return the
-;;; link id.
-(defun link-to (link)
-  (declare (type link link))
-  (when (let ((page (link-page link)))
-          (or (null page)
-              (eq *page* page)
-              (stringp page)
-              (and (page-uri-fragment *page*)
-                   (page-uri-fragment page))))
-    (setf (gethash link (page-used-links *page*)) t)
-    (ensure-link-id link)))
+;;; Record that a link is made from *DREF-BEING-DOCUMENTED* on *PAGE*
+;;; to TARGET and return the TARGET-ID for TARGET. TARGET must be
+;;; @LINKABLE.
+(defun link-to-target (target)
+  (declare (type target target))
+  (assert (not *first-pass*))
+  (assert (not (typep (target-dref target) 'concept-dref)))
+  (let ((page (target-page target)))
+    (assert (linkable-page-p page))
+    (setf (gethash target (page-linked-to *page*)) t)
+    (ensure-target-id target)))
+
+(defun maybe-index (target)
+  (let ((target-dref (target-dref target))
+        (source-dref *dref-being-documented*))
+    (when (and source-dref
+               ;; We currently do not index external definitions.
+               (not (stringp (target-page target))))
+      (maybe-index-link source-dref target-dref))))
 
 (defun link-to-definition (dref)
-  (link-to (find-link dref)))
+  (link-to-target (find-target dref)))
 
-;;; Link ids are short hashes (as STRINGs), and they go into Markdown
-;;; reference links. Due to possible collisions, they are
-;;; context-dependent, so to keep LINKs immutable, ids are in this
-;;; hash table.
-(defvar *link-to-id*)
-;;; A LINK-ID to LINK hash table for MD5 collision detection.
-(defvar *id-to-link*)
+(defun target-id (target)
+  (gethash target (page-target-to-id *page*)))
 
-(defun link-id (link)
-  (gethash link *link-to-id*))
+(defun ensure-target-id (target)
+  (let ((target-to-id (page-target-to-id *page*))
+        (id-to-target (page-id-to-target *page*)))
+    (or (gethash target target-to-id)
+        (let ((id (hash-target-anchor (dref-to-anchor (target-dref target))
+                                      #'find-target-by-id)))
+          (setf (gethash id id-to-target) target)
+          (setf (gethash target target-to-id) id)))))
 
-(defun ensure-link-id (link)
-  (or (gethash link *link-to-id*)
-      (let ((id (hash-link (dref-to-anchor (link-definition link))
-                           #'find-link-by-id)))
-        (setf (gethash id *id-to-link*) link)
-        (setf (gethash link *link-to-id*) id))))
-
-(defun find-link-by-id (id)
-  (gethash id *id-to-link*))
+(defun find-target-by-id (id)
+  (gethash id (page-id-to-target *page*)))
 
 (defun definition-page (dref)
-  (when-let (link (find-link dref))
-    (link-page link)))
+  (when-let (target (find-target dref))
+    (target-page target)))
 
-(defmacro with-link-maps (() &body body)
-  `(let ((*links* (make-hash-table :test #'equal))
-         (*link-to-id* (make-hash-table :test #'eq))
-         (*id-to-link* (make-hash-table :test #'equal)))
+(defmacro with-target-maps (() &body body)
+  `(let ((*targets* (make-hash-table :test #'equal)))
      (locally ,@body)))
 
 
 (defsection @documentable (:title "DOCUMENTABLE")
   "The DOCUMENTABLE argument of DOCUMENT may be a single object (e.g.
-  `#'PRINT`'), a DREF::@DEFINITION such as `(DREF 'PRINT 'FUNCTION)`,
-  a string, or a nested list of these. More precisely, DOCUMENTABLE is
+  `#'PRINT`), a DREF::@DEFINITION such as `(DREF 'PRINT 'FUNCTION)`, a
+  string, or a nested list of these. More precisely, DOCUMENTABLE is
   one of the following:
 
   - _single definition designator_: A [DREF][class] or anything else
@@ -393,66 +421,56 @@
     The structure of the list is otherwise unimportant."
   (*document-tight* variable))
 
-(defvar/autoloaded *document-tight* nil
-  "If NIL, then DOCUMENT adds a newline between consecutive
-  [atomic][clhs] documentables on the same [page][@pages].")
+(defvar/auto *document-tight* nil
+  "Normally, DOCUMENT calls ENSURE-MD-PARAGRAPH before and after
+  documenting each [atomic][clhs] @DOCUMENTABLE. If *DOCUMENT-TIGHT*
+  is true, then this doesn't happen for top-level string
+  documentables.")
 
 (defvar *objects-being-documented* ())
 
 (defun about-to-write-to-page ()
   (assert (not *first-pass*))
   (if (page-written-in-second-pass-p *page*)
-      (when (and (not *document-tight*)
-                 (list-of-one-p *objects-being-documented*))
-        (terpri *page-stream*))
+      (unless (and *document-tight*
+                   (list-of-one-p *objects-being-documented*)
+                   (stringp (first *objects-being-documented*)))
+        (%ensure-md-paragraph *page-stream*))
       (setf (page-written-in-second-pass-p *page*) t)))
 
 ;;; Stuff a description of *OBJECTS-BEING-DOCUMENTED* into known
-;;; conditions.
+;;; conditions. Resignal the rest as SIMPLE-ERROR or SIMPLE-WARNING
+;;; with the context in the message.
 (defmacro with-document-context (&body body)
-  `(handler-bind ((locate-error
-                    (lambda (e)
-                      #-cmucl
-                      (let ((args (list (slot-value e 'dref::message)
-                                        (slot-value e 'dref::message-args)
-                                        (print-document-context nil))))
-                        (setf (slot-value e 'dref::message) "~?~A"
-                              (slot-value e 'dref::message-args) args))))
-                  (transcription-error
-                    (lambda (e)
-                      #-cmucl
-                      (let ((args (list (slot-value e 'message)
-                                        (slot-value e 'message-args)
-                                        (print-document-context nil))))
-                        (setf (slot-value e 'message) "~?~A"
-                              (slot-value e 'message-args) args))))
-                  (simple-error
+  `(handler-bind ((condition-context-mixin
+                    (lambda (c)
+                      (append-condition-context
+                       c "~A" (print-document-context nil))))
+                  ((and error (not condition-context-mixin))
                     (lambda (e)
                       (if (find-restart 'continue e)
-                          (cerror "Continue."
-                                  "~?~A" (simple-condition-format-control e)
-                                  (simple-condition-format-arguments e)
+                          (cerror "Continue." "~S:~%~A~A" (type-of e) e
                                   (print-document-context nil))
-                          (error "~?~A" (simple-condition-format-control e)
-                                 (simple-condition-format-arguments e)
+                          (error "~S:~%~A~A" (type-of e) e
                                  (print-document-context nil)))))
-                  (simple-warning
+                  ((and warning (not condition-context-mixin))
                     (lambda (w)
-                      (warn "~?~A" (simple-condition-format-control w)
-                            (simple-condition-format-arguments w)
-                            (print-document-context nil))
-                      (muffle-warning w))))
+                      (unless (search "While documenting" (princ-to-string w))
+                        (warn "~S~%~A~A" (type-of w) w
+                              (print-document-context nil))
+                        (muffle-warning w)))))
      ,@body))
 
-(defun print-document-context (stream)
+(defun print-document-context (destination)
   (let ((*package* (find-package :keyword))
         (context (loop for object in *objects-being-documented*
                        when (typep object 'dref)
                          collect (list (dref-name object)
                                        (dref-locative object)))))
     (if context
-        (format stream "~%  [While documenting ~{~S~^~%   in ~}]~%" context)
-        (format stream ""))))
+        (format destination "~%  [While documenting ~{~S~^~%   in ~}]~%"
+                context)
+        (format destination ""))))
 
 (defun document-documentable (documentable stream)
   (with-document-context
@@ -468,11 +486,10 @@
                                       (declare (ignorable ,documentable))
                                       ,@body)))
 
-;;; Call FN with each thing within DOCUMENTABLE (an argument of the
-;;; same name of DOCUMENT). Handle special PROGV forms, which allow
-;;; controlling the dynamic environment around DOCUMENT-OBJECT calls.
-;;; This is only used by PAX-APROPOS* and is not part of DOCUMENT's
-;;; contract.
+;;; Call FN with each thing within DOCUMENTABLE (see @DOCUMENTABLE).
+;;; Handle special PROGV forms, which allow controlling the dynamic
+;;; environment around DOCUMENT-OBJECT calls. This is not part of
+;;; DOCUMENT's contract.
 (defun map-documentable (fn documentable)
   (if (not (listp documentable))
       (funcall fn documentable)
@@ -500,7 +517,6 @@
         (progv (eval symbols-form) (eval values-form)
           (funcall fn (rest documentable))))
       (funcall fn documentable)))
-
 
 
 (defsection @document-function (:title "The DOCUMENT Function")
@@ -520,10 +536,10 @@
 ;;; possibly with *FORMAT* :HTML or :MARKDOWN)
 (defvar *subformat* nil)
 
-(defun/autoloaded document (documentable &key (stream t) pages (format :plain))
+(defun/auto document (documentable &key (stream t) pages (format :plain))
   """Write DOCUMENTABLE in FORMAT to STREAM diverting some output to PAGES.
   FORMAT is one of [:PLAIN][@plain-output],
-  [:MARKDOWN][@markdown-output], [:HTML][@html-output] and
+  [:MARKDOWN][@markdown-output], [:HTML][@html-output],
   [:PDF][@pdf-output] or [NIL][@dummy-output]. STREAM may be a
   [STREAM][type] object, T or NIL as with [CL:FORMAT][].
 
@@ -549,10 +565,10 @@
   Definitions that do not define a first-class object are supported
   via [DRef][dref::@dref-manual]:
 
-      (document (dref:locate 'foo 'type))
+      (document (dref:dref 'foo 'type))
 
   There are quite a few special variables that affect how output is
-  generated, see @CODIFICATION, @LINKING-TO-THE-HYPERSPEC,
+  generated. See @CODIFICATION, @LINKING-TO-THE-HYPERSPEC,
   @LINKING-TO-SECTIONS, @LINK-FORMAT and @OUTPUT-FORMATS.
 
   For the details, see the following sections, starting with
@@ -561,92 +577,102 @@
   ;; situations, but when documenting PAX itself, it would cause the
   ;; documentables to change from the 1st pass to the 2nd.
   (ensure-transcribe-loaded)
-  (with-sections-cache ()
-    (with-definitions-cached
-      (dref::with-cover-dtype-cache
-        (with-format (format)
-          (let* ((*print-right-margin* (or *print-right-margin* 80))
-                 (3bmd-grammar:*smart-quotes* nil)
-                 (3bmd-math:*math* t)
-                 (3bmd-code-blocks:*code-blocks* t)
-                 (3bmd-code-blocks:*code-blocks-default-colorize*
-                   (and (not (eq *subformat* :w3m))
-                        :common-lisp))
-                 (3bmd-code-blocks::*colorize-name-map*
-                   (if (eq *subformat* :w3m)
-                       (make-hash-table)
-                       3bmd-code-blocks::*colorize-name-map*)))
-            (document-return stream (%document documentable stream pages))))))))
+  (with-definitions-cached (:dtype '(not (or argument dislocated)))
+    (with-sections-cache ()
+      (with-format (format)
+        (let* ((*print-right-margin* (or *print-right-margin* 80))
+               (3bmd-grammar:*smart-quotes* nil)
+               (3bmd-math:*math* t)
+               (3bmd-code-blocks:*code-blocks* t)
+               (3bmd-code-blocks:*code-blocks-default-colorize*
+                 (and (not (eq *subformat* :w3m))
+                      :common-lisp))
+               (3bmd-code-blocks::*colorize-name-map*
+                 (if (eq *subformat* :w3m)
+                     (make-hash-table)
+                     3bmd-code-blocks::*colorize-name-map*))
+               (*dref-being-documented* nil)
+               ;; Prevent leaking context into a nested DOCUMENT call.
+               ;; See the transcript in TRANSLATE-DOCSTRING-LINKS,
+               ;; which does (DOCUMENT #'DIV2).
+               (*section* nil)
+               (*top-level-section* nil)
+               (*indexing-section* nil)
+               (*indexing-definitions* nil)
+               (*indexing-dref-to-referrers* nil)
+               (*indexing-concept-key-to-referrers* nil)
+               (*document-title-cache* (make-hash-table :test #'equal)))
+          (declare (special *document-title-cache*))
+          (progv/find-symbol (("*NORMALIZE-SBCL-DOCSTRINGS*" "SB-PCL") nil)
+            (document-return stream (%document documentable stream
+                                               pages))))))))
 
 (defun call-with-format (format fn)
-  (case format
-    (:plain
-     ;; 3BMD's :PLAIN is very broken. Take matters into our hands, and
-     ;; make :PLAIN equivalent to :MARKDOWN without all the bells and
-     ;; whistles.
-     (note @plain-format
-       "@PLAIN-STRIP-MARKUP
+  (let ((*real-format* format))
+    (case format
+      (:plain
+       ;; 3BMD's :PLAIN is very broken. Take matters into our hands, and
+       ;; make :PLAIN equivalent to :MARKDOWN without all the bells and
+       ;; whistles.
+       (note /plain-format
+         "/PLAIN-STRIP-MARKUP
 
-       - No link anchors are emitted.
+         - No link anchors are emitted.
 
-       - No [section numbering][*document-max-numbering-level*].
+         - No [section numbering][*document-max-numbering-level*].
 
-       - No [table of contents][*document-max-table-of-contents-level*]."
-       (let ((*format* :markdown)
-             (*subformat* :plain)
-             (*document-mark-up-signatures* nil)
+         - No [table of contents][*document-max-table-of-contents-level*]."
+         (let ((*format* :markdown)
+               (*subformat* :plain)
+               (*document-mark-up-signatures* nil)
+               (*document-max-numbering-level* 0)
+               (*document-max-table-of-contents-level* 0)
+               (*document-text-navigation* nil))
+           (handler-bind ((unresolvable-reflink #'output-label))
+             (funcall fn)))))
+      (:pdf
+       (let ((*format* format)
+             (*subformat* nil)
+             (*document-pandoc-pdf-metadata-block*
+               (concatenate
+                'string
+                (if (plusp *document-max-numbering-level*)
+                    (format nil "numbersections: true~%secnumdepth: ~A~%"
+                            *document-max-numbering-level*)
+                    (format nil "numbersections: false~%"))
+                (if (plusp *document-max-table-of-contents-level*)
+                    (format nil "toc: true~%toc-depth: ~A~%"
+                            *document-max-table-of-contents-level*)
+                    (format nil "toc: false~%"))
+                *document-pandoc-pdf-metadata-block*))
              (*document-max-numbering-level* 0)
              (*document-max-table-of-contents-level* 0)
-             (*document-text-navigation* nil))
-         (handler-bind ((unresolvable-reflink #'output-label))
-           (funcall fn)))))
-    (:pdf
-     (let ((*format* format)
-           (*subformat* nil)
-           (*document-pandoc-pdf-metadata-block*
-             (concatenate
-              'string
-              (cond ((plusp *document-max-numbering-level*)
-                     (format nil "numbersections: true~%secnumdepth: ~A~%"
-                             *document-max-numbering-level*))
-                    (t
-                     (format nil "numbersections: false~%")))
-              (cond ((plusp *document-max-table-of-contents-level*)
-                     (format nil "toc: true~%toc-depth: ~A~%"
-                             *document-max-table-of-contents-level*))
-                    (t
-                     (format nil "toc: false~%")))
-              *document-pandoc-pdf-metadata-block*))
-           (*document-max-numbering-level* 0)
-           (*document-max-table-of-contents-level* 0)
-           (*document-text-navigation* nil)
-           (*document-url-versions* '(1)))
-       (funcall fn)))
-    (:w3m
-     (let ((*format* :html)
-           (*subformat* :w3m)
-           (*document-fancy-html-navigation* nil))
-       (funcall fn)))
-    ;; Testing only
-    (:md-w3m
-     (let ((*format* :markdown)
-           (*subformat* :w3m)
-           (*document-fancy-html-navigation* nil))
-       (funcall fn)))
-    (t
-     (let ((*format* format)
-           (*subformat* nil))
-       (funcall fn)))))
+             (*document-text-navigation* nil)
+             (*document-url-versions* '(1)))
+         (funcall fn)))
+      (:w3m
+       (let ((*format* :html)
+             (*subformat* :w3m)
+             (*document-fancy-html-navigation* nil))
+         (funcall fn)))
+      ;; For testing only
+      (:md-w3m
+       (let ((*format* :markdown)
+             (*subformat* :w3m)
+             (*document-fancy-html-navigation* nil))
+         (funcall fn)))
+      (t
+       (let ((*format* format)
+             (*subformat* nil))
+         (funcall fn))))))
 
 
 (defsection @pages (:title "PAGES")
   """The PAGES argument of DOCUMENT is to create multi-page documents
   by routing some of the generated output to files, strings or
-  streams. PAGES is a list of page specification elements. A page spec
-  is a [property list][clhs] with keys :OBJECTS, :OUTPUT,
-  :URI-FRAGMENT, :SOURCE-URI-FN, :HEADER-FN and :FOOTER-FN. OBJECTS is
-  a list of objects (references are allowed but not required) whose
-  documentation is to be sent to :OUTPUT.
+  streams. PAGES is a list of page specs. A page spec is a [property
+  list][clhs] with keys :OBJECTS, :OUTPUT, :URI-FRAGMENT,
+  :SOURCE-URI-FN, :HEADER-FN and :FOOTER-FN.
 
   PAGES may look something like this:
 
@@ -685,50 +711,55 @@
   ```
 
   Documentation is initially sent to a default stream (the STREAM
-  argument of DOCUMENT), but output is redirected if the thing being
-  currently documented is the :OBJECT of a PAGE-SPEC.
+  argument of DOCUMENT), but output is temporary redirected to :OUTPUT
+  for the duration of generating documentation for a docstring or
+  DREF::@DEFINITION that matches :OBJECTS, shadowing any existing
+  redirection if any. This nesting typically happens when a SECTION
+  references another definition and they both have their own page
+  specs.
 
-  - :OUTPUT can be a number things:
+  [page-spec-objects-to-boundaries function][docstring]
 
-      - If it's NIL, then output will be collected in a string.
+  - __:OUTPUT__ can be a number of things:
 
-      - If it's T, then output will be sent to *STANDARD-OUTPUT*.
+      - NIL: collect output into a string.
 
-      - If it's a stream, then output will be sent to that stream.
+      - T: send output to *STANDARD-OUTPUT*.
 
-      - If it's a list whose first element is a string or a pathname, then
-        output will be sent to the file denoted by that and the rest of
-        the elements of the list are passed on to CL:OPEN. One extra
-        keyword argument is :ENSURE-DIRECTORIES-EXIST. If it's true,
-        ENSURE-DIRECTORIES-EXIST will be called on the pathname before
-        it's opened.
+      - a STREAM: send output to that stream.
 
-      Note that even if PAGES is specified, STREAM acts as a catch all,
-      absorbing the generated documentation for references not claimed by
-      any pages.
+      - a LIST: send output to a file. The file is opened by APPLYing
+        CL:OPEN to the list. One extra keyword argument is
+        :ENSURE-DIRECTORIES-EXIST. If it's true,
+        ENSURE-DIRECTORIES-EXIST will be called on the pathname (the
+        first element) before it's opened.
 
-  - :HEADER-FN, if not NIL, is a function of a single stream argument,
-    which is called just before the first write to the page. Since
-    :FORMAT :HTML only generates HTML fragments, this makes it
+      Note that even if PAGES is specified, STREAM acts as a catch
+      all, absorbing the generated documentation for references not
+      claimed by any pages.
+
+  - __:HEADER-FN__, if not NIL, is a function of a single stream
+    argument, which is called just before the first write to the page.
+    Since :FORMAT :HTML only generates HTML fragments, this makes it
     possible to print arbitrary headers, typically setting the title,
     CSS stylesheet, or charset.
 
-  - :FOOTER-FN is similar to :HEADER-FN, but it's called after the
-     last write to the page. For HTML, it typically just closes the
-     body.
+  - __:FOOTER-FN__ is similar to :HEADER-FN, but it's called after the
+    last write to the page. For HTML, it typically just closes the
+    body.
 
-  - :URI-FRAGMENT is a string such as `"doc/manual.html"` that specifies
-    where the page will be deployed on a webserver. It defines how
-    links between pages will look. If it's not specified and :OUTPUT
-    refers to a file, then it defaults to the name of the file. If
-    :URI-FRAGMENT is NIL, then no links will be made to or from that
-    page.
+  - __:URI-FRAGMENT__ is a string such as `"doc/manual.html"` that
+    specifies where the page will be deployed on a webserver. It
+    defines how links between pages will look. If it's not specified
+    and :OUTPUT refers to a file, then it defaults to the name of the
+    file. If :URI-FRAGMENT is NIL, then no links will be made to or
+    from that page.
 
-  - :SOURCE-URI-FN is a function of a single, [DREF][class] argument.
-    If it returns a value other than NIL, then it must be a string
-    representing an \URI. This affects *DOCUMENT-MARK-UP-SIGNATURES*
-    and *DOCUMENT-FANCY-HTML-NAVIGATION*. Also see
-    MAKE-GIT-SOURCE-URI-FN.""")
+  - __:SOURCE-URI-FN__ is a function of a single, [DREF][class]
+    argument. If it returns a value other than NIL, then it must be a
+    string representing an \URI. This affects
+    *DOCUMENT-MARK-UP-SIGNATURES* and
+    *DOCUMENT-FANCY-HTML-NAVIGATION*. Also see MAKE-GIT-SOURCE-URI-FN.""")
 
 ;;; Convert the PAGES argument of DOCUMENT to PAGE objects.
 (defun page-specs-to-pages (documentable stream page-specs)
@@ -752,19 +783,13 @@
 
 (defun page-spec-to-page (page)
   (destructuring-bind (&key objects output header-fn footer-fn
-                         (uri-fragment nil uri-fragment-p)
-                         source-uri-fn)
+                       (uri-fragment nil uri-fragment-p)
+                       source-uri-fn)
       page
     (let ((stream-spec (make-stream-spec-from-page-spec-output output)))
       (make-page
-       :boundaries (page-spec-objects-to-definitions objects)
-       ;; See FINALIZE-PAGE-OUTPUT.
-       :temp-stream-spec (if (and (eq *format* :markdown)
-                                  (null *subformat*)
-                                  (null header-fn)
-                                  (null footer-fn))
-                             stream-spec
-                             (make-instance 'string-stream-spec))
+       :boundaries (page-spec-objects-to-boundaries objects)
+       :temp-stream-spec (make-instance 'string-stream-spec)
        :final-stream-spec stream-spec
        :uri-fragment (or uri-fragment
                          (if (and (not uri-fragment-p)
@@ -779,7 +804,7 @@
                           ;; MAKE-GIT-SOURCE-URI-FN is slow as it
                           ;; invokes git. Don't call it if the
                           ;; PAGE-SOURCE-URI-FN won't be used.
-                          (when (or (mark-up-signatures-p)
+                          (when (or (mark-up-signatures-with-links-p)
                                     (fancy-navigation-p))
                             (funcall (second source-uri-fn)))
                           source-uri-fn)))))
@@ -794,36 +819,82 @@
                (append args '(:element-type (unsigned-byte 8)))
                args))))
 
-(defun page-spec-objects-to-definitions (objects)
+(defun page-spec-objects-to-boundaries (objects)
+  "- __:OBJECTS__ is a list of objects whose definitions are LOCATEable.
+  In addition, docstrings can be included. The latter can be useful if
+  @DOCUMENTABLE includes a docstring.
+
+      [boundary-page function][docstring]"
   (loop for object in (ensure-list objects)
-        for dref = (and (not (stringp object))
-                        (locate object nil))
-        when dref
-          collect dref))
+        for maybe-located = (if (stringp object)
+                                object
+                                (locate object nil))
+        when maybe-located
+          collect maybe-located))
+
+;;; Return the first page whose PAGE-BOUNDARIES have DREF.
+(defun boundary-page (dref-or-string)
+  "- A docstring matches :OBJECTS if it is EQ to one of its elements.
+
+  - A DREF::@DEFINITION matches :OBJECTS if it is XREF= to one of its
+    [DREF][class] elements.
+
+  If multiple page specs match, then the first one has precedence."
+  (etypecase dref-or-string
+    (string
+     (dolist (page *pages*)
+       (when (find dref-or-string (page-boundaries page))
+         (return page))))
+    (dref
+     (dolist (page *pages*)
+       (dolist (boundary (page-boundaries page))
+         (when (and (typep boundary 'dref)
+                    (xref= boundary dref-or-string))
+           (return-from boundary-page page)))))))
 
 
 (defsection @package-and-readtable (:title "Package and Readtable")
-  "While generating documentation, symbols may be read (e.g. from
-  docstrings) and printed. What values of *PACKAGE* and *READTABLE*
-  are used is determined separately for each definition being
-  documented.
+  "While generating documentation, symbols may be read from docstrings
+  and printed. Our goal in general is to use the *PACKAGE* and
+  *READTABLE* in effect at the time the docstring was READ. This keeps
+  the correspondence between
 
-  - If the values of *PACKAGE* and *READTABLE* in effect at the time
-    of definition were captured (e.g. by DEFINE-LOCATIVE-TYPE and
-    DEFSECTION), then they are used.
+  - @M-. and @LINKING, and
+  - interned symbols and @CODIFICATION.
 
-  - Else, if the definition has a @HOME-SECTION (see below), then the
+  What values of *PACKAGE* and *READTABLE* are used is determined
+  separately for each definition being documented. For a SECTION, its
+  SECTION-PACKAGE and SECTION-READTABLE are in effect.
+
+  For non-SECTION definitions, the package and the readtable are given
+  by the following rules. If multiple rules provide a non-NIL package,
+  then the first such rule takes precedence and similarly for the
+  readtable.
+
+  - `\\DOCSTRING`: The second value returned by DOCSTRING for the
+    definition provides the package.
+
+      - If the value of *PACKAGE* in effect at the time of definition
+        was captured (e.g. by DEFINE-LOCATIVE-TYPE), then DOCSTRING
+        returns that.
+
+      - The user may provide defaults for the package. See
+        DREF-EXT:DOCSTRING* (especially the _package-wide default_).
+
+  - _Home section_: If the definition has a HOME-SECTION, then the
     home section's SECTION-PACKAGE and SECTION-READTABLE are used.
 
-  - Else, if the definition has an argument list, then the package of
-    the first argument that's not external in any package is used.
+  - _Arglist heuristic_: If the definition has an argument list, then
+    the package of the first argument that's not external in any
+    package is used.
 
-  - Else, if the definition is DREF::@NAMEd by a symbol, then its
-    SYMBOL-PACKAGE is used, and *READTABLE* is set to the standard
-    readtable `(NAMED-READTABLES:FIND-READTABLE :COMMON-LISP)`.
+  - _Name heuristic_: If the definition is DREF::@NAMEd by a symbol,
+    then its SYMBOL-PACKAGE is used, and *READTABLE* is set to the
+    standard readtable `(NAMED-READTABLES:FIND-READTABLE
+    :COMMON-LISP)`.
 
-  - Else, *PACKAGE* is set to the `CL-USER` package and *READTABLE* to
-    the standard readtable.
+  - _Default_: *PACKAGE* is set to the `CL-USER` package and
+    *READTABLE* to the standard readtable.
 
   The values thus determined come into effect after the name itself is
   printed, for printing of the arglist and the docstring.
@@ -835,34 +906,67 @@
 
   In the above, the `<!>` marks the place where *PACKAGE* and
   *READTABLE* are bound."
-  (@home-section section)
+  (home-section function)
   (*document-normalize-packages* variable))
 
-(defsection @home-section (:title "Home Section")
-  "[home-section function][docstring]")
+(defun/auto home-section (object)
+  """The home section of an object is a SECTION that contains the
+  object's definition in its SECTION-ENTRIES or NIL. In the
+  overwhelming majority of cases there should be at most one
+  containing section.
 
-(defun guess-package-and-readtable (requested-package requested-readtable
-                                    reference arglist)
+  If there are multiple containing sections, the following apply.
+
+  - If the DREF::@NAME of the definition is a non-keyword symbol, only
+    those containing sections are considered whose package is closest
+    to the SYMBOL-PACKAGE of the name, where closest is defined as
+    having the longest common prefix between the two PACKAGE-NAMEs.
+
+  - If there are multiple sections with equally long matches or the
+    name is not a non-keyword symbol, then it's undefined which one is
+    the home section.
+
+  For example, `(MGL-PAX:DOCUMENT FUNCTION)` is an entry in the
+  `\MGL-PAX::@BASICS` section. Unless another section that contains it
+  is defined in the `MGL-PAX` package, the home section is guaranteed
+  to be `\MGL-PAX::@BASICS` because the SYMBOL-PACKAGEs of
+  MGL-PAX:DOCUMENT and `\MGL-PAX::@BASICS` are the same (hence their
+  common prefix is maximally long).
+
+  This scheme would also work, for example, if the [home package][clhs]
+  of DOCUMENT were `MGL-PAX/IMPL`, and it were reexported from
+  `MGL-PAX` because the only way to externally change the home package
+  would be to define a containing section in a package like
+  `MGL-PAX/IMP`.
+
+  Thus, relying on the package system makes it possible to find the
+  intended home section of a definition among multiple containing
+  sections with high probability. However, for names which are not
+  symbols, there is no package system to take advantage of."""
+  (with-sections-cache ()
+    (first (find-parent-sections object))))
+
+(defun guess-package-and-readtable (dref requested-package requested-readtable)
   (if (and requested-package requested-readtable)
+      ;; Avoid the high cost of HOME-SECTION.
       (values requested-package requested-readtable)
-      (let ((home-section (first (find-parent-sections reference))))
-        (if home-section
-            (values (or requested-package (section-package home-section))
-                    (or requested-readtable (section-readtable home-section)))
-            (values (or requested-package
-                        (guess-package-from-arglist arglist)
-                        (and (symbolp (xref-name reference))
-                             (symbol-package (xref-name reference)))
-                        (find-package :cl-user))
-                    (or requested-readtable
-                        named-readtables::*standard-readtable*))))))
+      (let ((home-section (home-section dref)))
+        (values (or requested-package
+                    (and home-section (section-package home-section))
+                    (multiple-value-call #'guess-package-from-arglist
+                      (arglist dref))
+                    (and (symbolp (dref-name dref))
+                         (symbol-package (dref-name dref)))
+                    (find-package :cl-user))
+                (or requested-readtable
+                    (and home-section (section-readtable home-section))
+                    named-readtables::*standard-readtable*)))))
 
 ;;; Unexported argument names are highly informative about *PACKAGE*
 ;;; at read time. No one ever uses fully-qualified internal symbols
 ;;; from another package for arguments, right?
-(defun guess-package-from-arglist (arglist)
-  (let ((args (or (ignore-errors (dref::function-arg-names arglist))
-                  (ignore-errors (dref::macro-arg-names arglist)))))
+(defun guess-package-from-arglist (arglist &optional arglist-type)
+  (let ((args (or (ignore-errors (arglist-parameters arglist arglist-type)))))
     (dolist (arg args)
       (when (and (symbolp arg)
                  (not (external-symbol-in-any-package-p arg)))
@@ -871,11 +975,11 @@
 (defmacro with-dref-doc-package-and-readtable ((dref) &body body)
   (alexandria:once-only (dref)
     `(multiple-value-bind (*package* *readtable*)
-         (guess-package-and-readtable (nth-value 1 (docstring ,dref))
-                                      *readtable* ,dref (arglist ,dref))
+         (guess-package-and-readtable ,dref (nth-value 1 (docstring ,dref))
+                                      *readtable*)
        ,@body)))
 
-(defvar/autoloaded *document-normalize-packages* t
+(defvar/auto *document-normalize-packages* t
   "Whether to print `[in package <package-name>]` in the documentation
   when the package changes.")
 
@@ -886,29 +990,32 @@
   (:method :around (object stream)
     (declare (ignorable stream))
     (let ((*objects-being-documented* (cons object *objects-being-documented*)))
-      (call-next-method)))
+      (if (typep object 'dref)
+          (let ((*dref-being-documented* object))
+            (maybe-index-dref object)
+            (call-next-method))
+          (call-next-method))))
   (:method (object stream)
     (document-object (locate object) stream))
   (:method ((string string) stream)
-    (cond (*first-pass*
-           (setf (page-written-in-first-pass-p *page*) t))
-          (t
-           (about-to-write-to-page)
-           (document-docstring string stream :indentation "" :paragraphp nil)
-           (terpri stream))))
-  (:method :around ((xref xref) stream)
-    (let ((*documenting-dref* xref))
-      (call-next-method)))
+    (let ((page (boundary-page string)))
+      (if *first-pass*
+          (let ((*page* (or page *page*)))
+            (setf (page-written-in-first-pass-p *page*) t))
+          (with-temp-output-to-page (stream page)
+            (about-to-write-to-page)
+            (document-docstring string stream :indentation ""
+                                :paragraphp nil)))))
   ;; LOCATE non-DREF XREFs.
   (:method ((xref xref) stream)
     (let ((warn-if-undefined
-            (and *document-open-linking*
+            (and (livep)
                  ;; It is an error for explicit arguments to DOCUMENT
                  ;; to have no definition even when open-linking (so
                  ;; that `mgl-pax-document' produces errors when it
                  ;; must), but we want to document what we can even if
                  ;; a section contains undefined stuff.
-                 (boundp '*section*))))
+                 *section*)))
       (if warn-if-undefined
           (multiple-value-bind (dref error)
               (handler-case
@@ -923,8 +1030,11 @@
     (handler-bind
         (((and warning (not title-parsing-failure))
            (lambda (warning)
-             (when (sanitize-aggressively-p)
+             (when (and (sanitize-aggressively-p)
+                        ;; KLUDGE
+                        (not (search "Transcript" (princ-to-string warning))))
                (muffle-warning warning)))))
+      (maybe-record-index-referent dref)
       (let ((page (boundary-page dref)))
         (if *first-pass*
             (let ((*page* (or page *page*)))
@@ -933,81 +1043,73 @@
               (document-object* (or (resolve dref nil) dref) stream))
             (with-temp-output-to-page (stream page)
               (about-to-write-to-page)
-              (document-object* (or (resolve dref nil) dref) stream)))))))
+              (document-object* (or (resolve dref nil) dref) stream)
+              (%ensure-md-paragraph stream)))))))
 
 
 (defun finalize-page-output (page)
   (when (and (page-written-in-first-pass-p page)
              ;; With @DUMMY-OUTPUT, discard anything that might be written.
              *format*)
-    ;; Now that Markdown output for this PAGE is complete, we may
-    ;; want to convert it to the requested *FORMAT*.
-    (if (and (eq *format* :markdown)
-             (null *subformat*)
-             (null (page-header-fn page))
-             (null (page-footer-fn page)))
-        (with-temp-output-to-page (stream page)
-          (write-markdown-reference-style-link-definitions stream))
-        (let ((markdown-string
-                (if (typep (page-temp-stream-spec page) 'string-stream-spec)
-                    (string-stream-spec-string (page-temp-stream-spec page))
-                    (with-temp-input-from-page (stream page)
-                      (read-stream-content-into-string stream))))
-              (markdown-reflinks
-                (with-output-to-string (stream)
-                  (unless (eq *subformat* :plain)
-                    (let ((*page* page))
-                      (write-markdown-reference-style-link-definitions stream))))))
-          (delete-stream-spec (page-temp-stream-spec page))
-          (with-final-output-to-page (stream page)
-            (when (page-header-fn page)
-              (funcall (page-header-fn page) stream))
-            (cond ((and (eq *format* :markdown)
-                        (null *subformat*))
-                   (write-string markdown-string stream)
-                   (write-string markdown-reflinks stream))
-                  (t
-                   (reprint-in-format markdown-string markdown-reflinks
-                                      stream)))
-            (when (page-footer-fn page)
-              (funcall (page-footer-fn page) stream)))))
+    (let ((markdown-string
+            (if (typep (page-temp-stream-spec page) 'string-stream-spec)
+                (string-stream-spec-string (page-temp-stream-spec page))
+                (with-temp-input-from-page (stream page)
+                  (read-stream-content-into-string stream))))
+          (reflink-definitions (reflink-definitions page)))
+      (delete-stream-spec (page-temp-stream-spec page))
+      (with-final-output-to-page (stream page)
+        (when (page-header-fn page)
+          (funcall (page-header-fn page) stream))
+        ;; To see the raw WRITE-MARKDOWN-PT output.
+        #+nil
+        (write-string markdown-string stream)
+        (reprint-in-format markdown-string reflink-definitions stream)
+        (when (page-footer-fn page)
+          (funcall (page-footer-fn page) stream))))
     (unmake-stream-spec (page-final-stream-spec page))))
+
 
-;;; Emit Markdown definitions for links that were linked to on the
-;;; current page.
-(defun write-markdown-reference-style-link-definitions (stream)
-  (let ((used-links (sort (hash-table-keys (page-used-links *page*))
-                          #'string< :key #'link-id))
-        (*package* (find-package :keyword)))
-    (when used-links
-      (format stream "~%")
-      (dolist (link used-links)
-        (assert (not (link-p (link-page link))))
-        ;; The format is [label]: url "title"
-        ;; E.g.  [1]: http://example.org/Hobbit#Lifestyle "Hobbit lifestyles"
-        (format stream "  [~A]: ~A ~S~%"
-                (link-id link)
-                (if (stringp (link-page link))
-                    ;; Link to external page.
-                    (link-page link)
-                    ;; Link to documentation generated in the same run.
-                    (link-to-uri link))
-                (reflink-definition-title link))))))
+;;; Return a list definitions for reference links that were linked to
+;;; on the current page.
+(defun reflink-definitions (page)
+  (unless (eq *subformat* :plain)
+    (let* ((*page* page)
+           (targets (sort (hash-table-keys (page-linked-to *page*))
+                          #'string< :key #'target-id))
+           (*package* (find-package :keyword)))
+      (loop for target in targets
+            do (assert (not (target-p (target-page target))))
+            collect `(:reference
+                      :label (,(target-id target))
+                      :source ,(if (stringp (target-page target))
+                                   (target-page target)
+                                   (target-uri target))
+                      :title ,(reflink-definition-title target))))))
 
-(defun reflink-definition-title (link)
-  (let ((dref (link-definition link)))
+(defun reflink-definition-title (target)
+  (let ((dref (target-dref target)))
     (or (document-definition-title dref)
         (dref-to-anchor dref))))
 
+(declaim (ftype function prepare-parse-tree-for-printing-to-pandoc-pdf))
+(declaim (ftype function print-pandoc-pdf))
+
 ;;; Process MARKDOWN-STRING block by block to limit maximum memory usage.
 (defun reprint-in-format (markdown-string markdown-reflinks stream)
-  (if (eq *format* :pdf)
-      (print-pandoc-pdf (prepare-parse-tree-for-printing-to-pandoc-pdf
-                         (parse-markdown (concatenate 'string markdown-string
-                                                      markdown-reflinks)))
-                        stream)
-      (note @markdown-reflink-definitions
-        "- When @BROWSING-LIVE-DOCUMENTATION, the page displayed can be of,
+  (let ((markdown-pt (parse-mixed-markdown markdown-string))
+        (reflinks-pt (if (listp markdown-reflinks)
+                         markdown-reflinks
+                         (parse-markdown markdown-reflinks))))
+    (when reflinks-pt
+      (close-open-paragraph markdown-pt))
+    (if (eq *format* :pdf)
+        (print-pandoc-pdf (append (prepare-parse-tree-for-printing-to-pandoc-pdf
+                                   markdown-pt)
+                                  reflinks-pt)
+                          stream)
+        (note /markdown-reflink-definitions
+          "- When @BROWSING-LIVE-DOCUMENTATION, the page displayed can be of,
   say, a single function within what would constitute the offline
   documentation of a library. Because Markdown reference link
   definitions, for example
@@ -1022,21 +1124,21 @@
 
       See DEFINE-GLOSSARY-TERM for a better alternative to Markdown
       reference links."
-        (multiple-value-bind (3bmd::*md-default-block-chars-to-escape*
-                              3bmd::*md-default-inline-chars-to-escape*
-                              3bmd::*extension-to-md-block-chars-to-escape*
-                              3bmd::*extension-to-md-inline-chars-to-escape*)
-            (if (eq *subformat* :plain)
-                ;; Turn off all escaping.
-                (values "" "" (make-hash-table) (make-hash-table))
-                (values 3bmd::*md-default-block-chars-to-escape*
-                        3bmd::*md-default-inline-chars-to-escape*
-                        3bmd::*extension-to-md-block-chars-to-escape*
-                        3bmd::*extension-to-md-inline-chars-to-escape*))
-          (print-markdown (append (prepare-parse-tree-for-printing
-                                   (parse-markdown markdown-string))
-                                  (parse-markdown markdown-reflinks))
-                          stream :format *format*)))))
+          (multiple-value-bind (3bmd::*md-default-block-chars-to-escape*
+                                3bmd::*md-default-inline-chars-to-escape*
+                                3bmd::*extension-to-md-block-chars-to-escape*
+                                3bmd::*extension-to-md-inline-chars-to-escape*)
+              (if (eq *subformat* :plain)
+                  ;; Turn off all escaping.
+                  (values "" "" (make-hash-table) (make-hash-table))
+                  (values 3bmd::*md-default-block-chars-to-escape*
+                          3bmd::*md-default-inline-chars-to-escape*
+                          3bmd::*extension-to-md-block-chars-to-escape*
+                          3bmd::*extension-to-md-inline-chars-to-escape*))
+            (print-markdown (append (prepare-parse-tree-for-printing
+                                     markdown-pt)
+                                    reflinks-pt)
+                            stream :format *format*))))))
 
 (defun reflink-defs (tree)
   (remove-if-not (lambda (tree)
@@ -1052,7 +1154,7 @@
 
 
 (defsection @document-return (:title "Return Values")
-  "If PAGES are NIL, then DOCUMENT - like CL:FORMAT - returns a
+  "If PAGES are NIL, then DOCUMENT /M-- like CL:FORMAT /M-- returns a
   string (when STREAM is NIL) else NIL.
 
   If PAGES, then a list of output designators are returned, one for
@@ -1085,10 +1187,10 @@
 
 ;;;; URIs of stuff
 
-(defun object-to-uri (object)
+(defun object-uri (object)
   (when-let (dref (locate object))
-    (when-let (link (find-link dref))
-      (link-to-uri link))))
+    (when-let (target (find-target dref))
+      (target-uri target))))
 
 ;;; With w3m, the URLs are like "pax:clhs", but with MGL-PAX/WEB, they
 ;;; are like "http://localhost:8888/pax:clhs", so we need an extra /.
@@ -1097,28 +1199,32 @@
       url
       (format nil "/~A" url)))
 
-(defun link-to-uri (link)
-  (let ((target-page (link-page link)))
-    (if (null target-page)
-        (finalize-pax-url (dref-to-pax-url (link-definition link)))
-        (let ((target-page-definitions (page-definitions target-page))
-              (target-page-uri-fragment (page-uri-fragment target-page)))
-          ;; Don't generate anchors when linking to the first
-          ;; definition on the page.
-          (if (and (xref= (link-definition link)
-                          (first target-page-definitions))
-                   target-page-uri-fragment)
-              (if (eq target-page *page*)
-                  ;; "xxx.html"
-                  (format nil "~A.~A" (pathname-name target-page-uri-fragment)
-                          (pathname-type target-page-uri-fragment))
-                  ;; "../xxx.html"
-                  (relative-page-uri-fragment target-page *page*))
-              (format nil "~A#~A"
-                      (if (eq target-page *page*)
-                          ""
-                          (relative-page-uri-fragment target-page *page*))
-                      (anchor-id (link-definition link))))))))
+(defun target-uri (target)
+  (let ((target-page (target-page target)))
+    (typecase target-page
+      (null
+       (finalize-pax-url (dref-to-pax-url (target-dref target))))
+      (string
+       target-page)
+      (t
+       (let ((target-page-definitions (page-definitions target-page))
+             (target-page-uri-fragment (page-uri-fragment target-page)))
+         ;; Don't generate anchors when linking to the first
+         ;; definition on the page.
+         (if (and (xref= (target-dref target)
+                         (first target-page-definitions))
+                  target-page-uri-fragment)
+             (if (eq target-page *page*)
+                 ;; "xxx.html"
+                 (format nil "~A.~A" (pathname-name target-page-uri-fragment)
+                         (pathname-type target-page-uri-fragment))
+                 ;; "../xxx.html"
+                 (relative-page-uri-fragment target-page *page*))
+             (format nil "~A#~A"
+                     (if (eq target-page *page*)
+                         ""
+                         (relative-page-uri-fragment target-page *page*))
+                     (anchor-id (target-dref target)))))))))
 
 (defun relative-page-uri-fragment (page definition-page)
   (let ((fragment (page-uri-fragment page))
@@ -1137,7 +1243,7 @@
 (defsection @markdown-in-docstrings (:title "Markdown in Docstrings")
   """[ strip-docstring-indent function][docstring]
 
-  @MARKDOWN-REFLINK-DEFINITIONS
+  /MARKDOWN-REFLINK-DEFINITIONS
 
   [ sanitize-aggressively-p function][docstring]
 
@@ -1146,25 +1252,24 @@
   - [ escape-heading-in-docstring function][docstring]""")
 
 (defun sanitize-aggressively-p ()
-  "Docstrings of definitions which do not have a @HOME-SECTION and are
+  "Docstrings of definitions that do not have a HOME-SECTION and are
   not PAX constructs themselves (e.g SECTION, GLOSSARY-TERM, NOTE) are
   assumed to have been written with no knowledge of PAX and to conform
   to Markdown only by accident. These docstrings are thus sanitized
   more aggressively."
-  (and (not (boundp '*section*))
+  (and (null *section*)
        ;; This is implicit in the above, but docstrings passed
        ;; directly to DOCUMENT are not treated aggressively.
-       *documenting-dref*
-       (not (typep *documenting-dref* '(or glossary-term-dref note-dref)))
-       (null (home-section *documenting-dref*))))
+       *dref-being-documented*
+       (not (typep *dref-being-documented* '(or glossary-term-dref note-dref)))
+       (null (home-section *dref-being-documented*))))
 
 (defvar *document-docstring-key* nil)
 
-(defun/autoloaded document-docstring
-    (docstring stream &key (indentation "    ")
-               exclude-first-line-p (paragraphp t))
+(defun/auto document-docstring (docstring stream &key (indentation "    ")
+                                exclude-first-line-p (paragraphp t))
   "Write DOCSTRING to STREAM, [sanitizing the Markdown]
-  [@markdown-in-docstrings] from it, performing @CODIFICATION and
+  [@markdown-in-docstrings] in it, performing @CODIFICATION and
   @LINKING, finally prefixing each line with INDENTATION. The prefix
   is not added to the first line if EXCLUDE-FIRST-LINE-P. If
   PARAGRAPHP, then add a newline before and after the output."
@@ -1173,18 +1278,23 @@
              ;; If the output is going to /dev/null, then skip this
              ;; operation because it's costly.
              (not *first-pass*))
-    (let ((docstring (funcall (or *document-docstring-key* #'identity)
-                              docstring)))
-      (when docstring
-        (let* ((docstring (sanitize-docstring
-                           docstring :aggressivep (sanitize-aggressively-p)))
-               (reindented (prefix-lines
-                            indentation (codify-and-link docstring)
-                            :exclude-first-line-p exclude-first-line-p)))
-          (when (plusp (length docstring))
-            (if paragraphp
-                (format stream "~%~A~&" reindented)
-                (format stream "~A" reindented))))))))
+    (when-let (docstring (funcall (or *document-docstring-key* #'identity)
+                                  docstring))
+      (let ((docstring (sanitize-docstring
+                        docstring :aggressivep (sanitize-aggressively-p))))
+        (if (and exclude-first-line-p (plusp (length indentation)))
+            (let ((reindented (prefix-lines
+                               indentation
+                               (codify-and-link docstring)
+                               :exclude-first-line-p exclude-first-line-p)))
+              (when (plusp (length docstring))
+                (if paragraphp
+                    (format stream "~%~A~&" reindented)
+                    (format stream "~A" reindented))))
+            (write-markdown-pt (codify-and-link-tree
+                                (parse-markdown docstring))
+                               paragraphp (floor (length indentation) 4)
+                               stream))))))
 
 
 (defsection @markdown-in-titles (:title "Markdown in Titles")
@@ -1201,19 +1311,19 @@
 
 (define-glossary-term @markdown/image
     (:title "Markdown image"
-     :url "https://daringfireball.net/projects/markdown/syntax#em"))
+     :url "https://daringfireball.net/projects/markdown/syntax#img"))
 
 (define-glossary-term @title (:title "title")
   "A title is a STRING associated with a DREF::@DEFINITION (e.g. with
   the TITLE argument of DEFSECTION or DEFINE-GLOSSARY-TERM). Titles
-  are accessible DOCTITLE and processed according to
+  are accessible via DOCTITLE and processed according to
   @MARKDOWN-IN-TITLES.")
 
-(defun/autoloaded doctitle (object)
+(defun/auto doctitle (object)
   "Return the @TITLE of OBJECT if it has one or NIL. For
   @CODIFICATION, the title is interpreted in the package returned by
   DOCSTRING. DOCTITLE can be extended via DOCTITLE*."
-  (dref::nth-value-or-with-obj-or-def (object 0)
+  (nth-value-or-with-obj-or-def (object 0)
     (doctitle* object)))
 
 (defmethod doctitle* ((section section))
@@ -1222,14 +1332,23 @@
 (defmethod doctitle* ((glossary-term glossary-term))
   (glossary-term-title glossary-term))
 
+(defvar *document-title-cache*)
+
 ;;; *PACKAGE* and *READTABLE* is assumed to be set up.
 (defun document-title (string &key deemph (format :markdown) dref)
-  (let ((tree (codify (parse-markdown string) :leave-autolink-escape nil)))
+  (let ((tree (if (boundp '*document-title-cache*)
+                  (or (gethash string *document-title-cache*)
+                      (setf (gethash string *document-title-cache*)
+                            (codify (parse-markdown string)
+                                    :leave-autolink-escape nil)))
+                  (codify (parse-markdown string)
+                          :leave-autolink-escape nil))))
     (setq tree (check-title-parse-tree tree string :deemph deemph :dref dref))
     (if format
-        (with-output-to-string (out)
-          (print-markdown tree out :format format))
-        tree)))
+        (print-markdown tree nil :format format)
+        (or tree
+            ;; Return non-NIL for the empty string.
+            '((:plain ""))))))
 
 ;;; Sets up *PACKAGE* and *READTABLE*.
 (defun document-definition-title (dref &key deemph (format :markdown))
@@ -1238,26 +1357,33 @@
       (document-title title :deemph deemph :format format :dref dref))))
 
 (defun check-title-parse-tree (tree title &key deemph dref)
-  (transform-tree
-   (lambda (parent tree)
-     (declare (ignore parent))
-     (cond ((atom tree)
-            tree)
-           ((and deemph
-                 (member (first tree) '(:emph :strong)))
-            (values (rest tree) t t))
-           ((or (listp (first tree))
-                (member (first tree) '(:plain :emph :strong :code :entity
-                                       :image :explicit-link :math-inline-1
-                                       :math-inline-2 :math-inline-3)))
-            (values tree t))
-           (t
-            (warn 'title-parsing-failure :tag (first tree) :title title)
-            (return-from check-title-parse-tree
-              (parse-markdown (prin1-to-string* (dref-name dref)))))))
-   tree))
+  (flet ((fail ()
+           (warn 'title-parsing-failure :tag (first tree) :title title)
+           (return-from check-title-parse-tree
+             (parse-markdown (prin1-to-string* (dref-name dref))))))
+    (unless (and (listp tree)
+                 (= (length tree) 1)
+                 (parse-tree-p (first tree) :plain))
+      (fail))
+    (cdar (transform-tree
+           (lambda (parent tree)
+             (declare (ignore parent))
+             (cond ((atom tree)
+                    tree)
+                   ((and deemph
+                         (member (first tree) '(:emph :strong)))
+                    (values (rest tree) t t))
+                   ((or (listp (first tree))
+                        (member (first tree) '(:plain :emph :strong :code
+                                               :entity :image :explicit-link
+                                               :math-inline-1 :math-inline-2
+                                               :math-inline-3)))
+                    (values tree t))
+                   (t
+                    (fail))))
+           tree))))
 
-(define-condition title-parsing-failure (warning)
+(define-condition title-parsing-failure (warning condition-context-mixin)
   ((tag :initarg :tag :reader title-parsing-failure-tag)
    (title :initarg :title :reader title-parsing-failure-title))
   (:report print-title-parsing-failure))
@@ -1269,8 +1395,7 @@
     (format stream
             "~@<Unexpected tag ~S in the parse tree of title ~S. ~
             This means that the title does not follow the rules in ~S~:@>"
-            tag title '@markdown-in-titles)
-    (print-document-context stream)))
+            tag title '@markdown-in-titles)))
 
 
 (defsection @markdown-syntax-highlighting (:title "Syntax Highlighting")
@@ -1298,8 +1423,7 @@
      :url "https://help.github.com/articles/github-flavored-markdown#fenced-code-blocks"))
 
 (defsection @mathjax (:title "MathJax")
-  """Displaying pretty mathematics between in TeX format is
-  supported via MathJax.
+  """Displaying pretty mathematics in TeX format is supported via MathJax.
 
   - _Inline_
 
@@ -1387,12 +1511,12 @@
 ;;; passed to MAP-MARKDOWN-PARSE-TREE. See TRANSFORM-TREE for the
 ;;; semantics the return values.
 (defun translate-docstring-links (parent tree)
-  """DOCSTRING is a PSEUDO locative for including the parse tree of
-  the Markdown [DOCSTRING][function] of a definition in the parse tree
-  of a docstring when generating documentation. It has no source
-  location information and only works as an explicit link. This
-  construct is intended to allow docstrings to live closer to their
-  implementation, which typically involves a non-exported definition.
+  """Includes the parse tree of the Markdown [DOCSTRING][function] of a
+  definition in the parse tree of a docstring when generating
+  documentation. It has no source location information and only works
+  as an explicit link. This construct is intended to allow docstrings
+  to live closer to their implementation, which typically involves a
+  non-exported definition.
 
   ```cl-transcript (:dynenv pax-std-env)
   (defun div2 (x)
@@ -1445,9 +1569,9 @@
   (@interesting glossary-term)
   (*document-downcase-uppercase-code* variable))
 
-(defvar/autoloaded *document-uppercase-is-code* t
+(defvar/auto *document-uppercase-is-code* t
   """When true, @INTERESTING @NAMEs extracted from @CODIFIABLE @WORDs
-  marked up as code with backticks. For example, this docstring
+  are marked up as code with backticks. For example, this docstring
 
       "T PRINT CLASSes SECTION *PACKAGE* MGL-PAX ASDF
       CaMeL Capital"
@@ -1468,17 +1592,20 @@
 (define-glossary-term @codifiable (:title "codifiable")
   "A @WORD is _codifiable_ if
 
-  - it has a single uppercase character (e.g. it's `T`) and no
+  - it has a single uppercase character (e.g. it's `\\\\T`) and no
     lowercase characters at all, or
 
   - there is more than one uppercase character and no lowercase
-    characters between them (e.g. `\\CLASSes`, `\\nonREADable`,
-    `\\CLASS-NAMEs` but not `\\Classes` or `\\aTe`.")
+    characters between them (e.g. `\\CLASSes`, `\\unREADable`,
+    `\\CLASS-NAMEs` but not `\\Classes` or `\\aTe`).")
 
 (defun codifiable-word-p (string)
+  (declare (type simple-string string)
+           (optimize speed))
   (and
    ;; Check that it's a @WORD too.
-   (notany #'whitespacep string)
+   (loop for char across string
+         never (whitespacep char))
    (uppercase-core-bounds string)))
 
 (define-glossary-term @interesting (:title "interesting")
@@ -1496,7 +1623,7 @@
   (or (and (symbolp name)
            (or (<= 3 (length raw))
                (external-symbol-p name)))
-      (has-local-reference-p name)))
+      (has-local-definition-p name)))
 
 ;;; The core of the implementation of *DOCUMENT-UPPERCASE-IS-CODE*.
 ;;;
@@ -1505,7 +1632,8 @@
 ;;; return value, the new tree.
 (defun translate-uppercase-word (parent tree word)
   (declare (ignore parent))
-  (let ((emph (and (listp tree) (eq :emph (first tree))))
+  (let ((emph (and (parse-tree-p tree :emph)
+                   (= (length tree) 2)))
         (codifiablep (codifiable-word-p word)))
     (nth-value-or 0
       (handle-codification-escapes emph codifiablep word)
@@ -1514,7 +1642,14 @@
              ;; Don't change anything.
              nil)
             (emph
-             (codify-uppercase-word (format nil "*~A*" word)))
+             (nth-value-or 0
+               (codify-uppercase-word (format nil "*~A*" word))
+               (multiple-value-bind (new-tree slicep)
+                   (codify-uppercase-word (format nil "~A" word))
+                 (when new-tree
+                   (if slicep
+                       `(:emph ,@new-tree)
+                       `(:emph ,new-tree))))))
             (t
              (codify-uppercase-word word))))))
 
@@ -1539,15 +1674,16 @@
 
 ;;; Find the [approximately] longest @NAME in WORD. Return a 3BMD
 ;;; parse tree fragment with that substring marked up as code and the
-;;; suffixes downcased (so that CLASSES turns into `CLASS`es).
+;;; suffixes downcased (to turn CLASSES into `CLASS`es).
 ;;;
 ;;; Handles the rules laid out in *DOCUMENT-UPPERCASE-IS-CODE* not
 ;;; already handled in the caller TRANSLATE-UPPERCASE-WORD. Trims
 ;;; separators and depluralizes.
 (defun codify-uppercase-word (word)
+  (declare (type simple-string word))
   (when-let (match (parse-uppercase-word word))
     (destructuring-bind (raw name) match
-      (when (and raw (interesting-name-p raw name))
+      (when (interesting-name-p raw name)
         (let ((pos (search raw word :test #'char-equal)))
           (assert pos)
           (values `(,@(when (plusp pos)
@@ -1561,6 +1697,8 @@
 
 (defun parse-uppercase-word (word)
   (flet ((match (raw name)
+           (declare (optimize speed (space 0) (debug 0))
+                    (type simple-string raw))
            (when (and (notany #'lower-case-p raw)
                       (interesting-name-p raw name))
              (list raw name))))
@@ -1613,43 +1751,31 @@
 ;;;     (3BMD-CODE-BLOCKS::CODE-BLOCK :LANG "commonlisp" :CONTENT "42")
 (defun translate-code-block (parent code-block)
   (declare (ignore parent))
-  (let ((lang (getf (rest code-block) :lang)))
-    (if (starts-with-subseq "cl-transcript" lang)
-        (let* ((suffix (subseq lang (length "cl-transcript")))
-               (args (read-from-string suffix nil nil))
-               (original (getf (rest code-block) :content)))
-          ;; The possibly manually tweaked (e.g. comments in output)
-          ;; original goes to the output, but retranscribe it just for
-          ;; consistency checking.
-          (transcribe-code-block original args)
-          `(3bmd-code-blocks::code-block :lang "common-lisp"
-                                         :content ,original))
+  (let ((block-lang (getf (rest code-block) :lang)))
+    (if (starts-with-subseq "cl-transcript" block-lang)
+        (let ((transcript (getf (rest code-block) :content))
+              (args-string (subseq block-lang (length "cl-transcript"))))
+          (note /transcription-error-downgrade
+            "When @BROWSING-LIVE-DOCUMENTATION, any errors signalled during
+            transcription are downgraded to warnings."
+            (with-errors-downgraded-when-browsing
+                (:on-error `(3bmd-code-blocks::code-block
+                             :lang "common-lisp"
+                             :content ,transcript))
+              (multiple-value-bind (dynenv expect output-lang args)
+                  (parse-cl-transcribe-args args-string)
+                (let ((*transcribe-check-consistency* t))
+                  ;; Check consistency and ignore the output.
+                  (call-in-dynenv dynenv
+                                  (lambda ()
+                                    (check-cl-transcript expect transcript
+                                                         args))))
+                ;; The possibly manually tweaked (e.g. comments in
+                ;; output) original goes to the output.
+                `(3bmd-code-blocks::code-block
+                  :lang ,(transcript-output-lang output-lang)
+                  :content ,transcript)))))
         code-block)))
-
-;;; FIXME: Export this? One can also CONTINUE on
-;;; TRANSCRIPTION-CONSISTENCY-ERROR.
-(defvar *document-transcribe-check-consistency* t)
-
-(defun transcribe-code-block (transcript args)
-  (let ((dynenv (getf args :dynenv))
-        (*transcribe-check-consistency*
-          *document-transcribe-check-consistency*))
-    (remf args :dynenv)
-    (flet ((call-it ()
-             (if *document-open-linking*
-                 (handler-case
-                     (apply #'transcribe transcript nil :update-only t args)
-                   (transcription-error (e)
-                     (warn "~A" e)
-                     transcript))
-                 (apply #'transcribe transcript nil :update-only t args))))
-      (cond ((and dynenv (ignore-errors (fdefinition dynenv)))
-             (funcall dynenv #'call-it))
-            (t
-             (when dynenv
-               (funcall (if *document-open-linking* 'warn 'error)
-                        "Undefined :DYNENV function ~S" dynenv))
-             (call-it))))))
 
 ;;; Undo the :EMPH parsing for code references. E.g. (:EMPH "XXX") ->
 ;;; "*XXX*" if "*XXX*" is to be codified according to
@@ -1657,22 +1783,22 @@
 (defun translate-emph (parent tree)
   (if (and (= 2 (length tree))
            (stringp (second tree)))
-      (let ((translation (translate-uppercase-word parent tree (second tree))))
-        (if translation
+      (multiple-value-bind (new-tree slicep)
+          (translate-uppercase-word parent tree (second tree))
+        (if new-tree
             ;; Replace TREE with TRANSLATION, don't process
-            ;; TRANSLATION again recursively, slice the return value
-            ;; into the list of children of PARENT.
-            (values translation nil t)
-            ;; leave it alone, don't recurse, don't slice
+            ;; TRANSLATION again recursively.
+            (values new-tree nil slicep)
+            ;; Leave it alone, don't recurse, don't slice.
             (values tree nil nil)))
       ;; Tell MAP-MARKDOWN-PARSE-TREE to leave TREE unchanged,
       ;; recurse, don't slice.
       (values tree t nil)))
 
 
-(defvar/autoloaded *document-downcase-uppercase-code* nil
-  """If true, then all @MARKDOWN/INLINE-CODE (e.g. \`code\`, _which
-  renders as_ `\code`) – including @CODIFICATION – which has no
+(defvar/auto *document-downcase-uppercase-code* nil
+  """If true, then all @MARKDOWN/INLINE-CODE (e.g. `` `code` ``, _which
+  renders as_ `\code`) /M-- including @CODIFICATION /M-- which has no
   lowercase characters is downcased in the output. Characters of
   literal strings in the code may be of any case. If this variable is
   :ONLY-IN-MARKUP and the output format does not support markup (e.g.
@@ -1701,7 +1827,7 @@
     (:title "Markdown inline code"
      :url "https://daringfireball.net/projects/markdown/syntax#code"))
 
-(defun/autoloaded downcasingp ()
+(defun/auto downcasingp ()
   (or (and *document-downcase-uppercase-code*
            (not (eq *document-downcase-uppercase-code*
                     :only-in-markup)))
@@ -1715,7 +1841,7 @@
                           :upcase)))
     (prin1-to-string object)))
 
-(defun/autoloaded prin1-to-markdown
+(defun/auto prin1-to-markdown
     (object &key (escape-inline t) (escape-mathjax t) (escape-html t)
             (escape-block t))
   "Like PRIN1-TO-STRING, but bind *PRINT-CASE* depending on
@@ -1828,30 +1954,33 @@
 
 (defsection @filtering-links (:title "Filtering Links")
   (*document-link-code* variable)
+  (@possibly-linkable glossary-term)
+  ;; FIXME: This is misplaced as it applies to sections as well. Maybe
+  ;; *DOCUMENT-LINK-SECTIONS* belongs here.
   (@linkable glossary-term)
   (@specific-link section)
   (@unspecific-link section))
 
-(defvar/autoloaded *document-link-code* t
-  """Whether definitions of things other than [SECTION][class]s
+(defvar/auto *document-link-code* t
+  """Whether definitions of things other than SECTIONs
   are allowed to be @LINKABLE.""")
+
+(defvar *linked-names*)
 
 ;;; Handle *DOCUMENT-LINK-CODE* (:CODE for `SYMBOL` and
 ;;; :REFERENCE-LINK for [symbol][locative]). Don't hurt other links.
 (defun link (parse-tree)
-  (let ((linked-refs (make-array 0 :fill-pointer t :adjustable t
-                                   :element-type 'dref)))
-    (map-markdown-parse-tree
-     '(:code :reference-link)
-     '(:explicit-link :image :mailto :raw-html)
-     nil
-     (rcurry #'translate-to-links linked-refs)
-     parse-tree)))
+  (let ((*linked-names* ()))
+    (map-markdown-parse-tree '(:code :reference-link)
+                             '(:explicit-link :image :mailto :raw-html)
+                             nil
+                             (rcurry #'translate-to-links)
+                             parse-tree)))
 
-(defun translate-to-links (parent tree linked-refs)
+(defun translate-to-links (parent tree)
   (nth-value-or 0
-    (maybe-unescape-or-autolink parent tree linked-refs)
-    (maybe-translate-reflink tree linked-refs)
+    (maybe-unescape-or-autolink parent tree)
+    (maybe-translate-reflink tree)
     (assert nil)))
 
 (define-glossary-term @linkable (:title "linkable")
@@ -1864,11 +1993,11 @@
 
   ... and
 
-  - We are @BROWSING-LIVE-DOCUMENTATION, or
+  - we are @BROWSING-LIVE-DOCUMENTATION, or
   - D is an external definition ([CLHS][locative] or denotes a
-    [GLOSSARY-TERM][class] with a [\URL][define-glossary-term]), or
-  - D's page is C, or
-  - D's page is relativizable to C.
+    [GLOSSARY-TERM][class] with a [URL][define-glossary-term]), or
+  - D has a page and it's C, or
+  - D has a page that's relativizable to C.
 
   In the above, _D's page_ is the last of the pages in the
   @DOCUMENTABLE to which D's documentation is written (see :OBJECTS in
@@ -1878,40 +2007,60 @@
 
 ;;; See if we are allowed to link to DREF and that we know how to.
 (defun linkable-dref-p (dref &key page)
-  (let ((dref (replace-go-target dref)))
+  (let ((dref (resolve-redirect dref)))
     (and (if (typep dref 'section-dref)
              *document-link-sections*
              *document-link-code*)
-         (let ((page (or page (definition-page dref))))
-           (or
-            ;; pax: URLs are always linkable.
-            (null page)
-            ;; Intrapage links always work.
-            (eq *page* page)
-            ;; Absolute URLs always work.
-            (stringp page)
-            ;; PAGE is a PAGE structure. We need to know the
-            ;; URI-FRAGMENT of both pages. See
-            ;; RELATIVE-PAGE-URI-FRAGMENT.
-            (and (page-uri-fragment *page*)
-                 (page-uri-fragment page)))))))
+         (linkable-page-p (or page (definition-page dref))))))
 
-(defun linkablep (link)
-  (linkable-dref-p (link-definition link) :page (link-page link)))
+(defun linkable-page-p (page)
+  (or
+   ;; "pax:" URLs are always linkable.
+   (null page)
+   ;; Intrapage links always work.
+   (eq *page* page)
+   ;; Absolute URLs always work.
+   (stringp page)
+   ;; PAGE is a PAGE structure. We need to know the
+   ;; URI-FRAGMENT of both pages. See
+   ;; RELATIVE-PAGE-URI-FRAGMENT.
+   (and (page-uri-fragment *page*)
+        (page-uri-fragment page))))
+
+(defun linkablep (target)
+  (linkable-dref-p (target-dref target) :page (target-page target)))
 
 (defun linkable-drefs (drefs)
   (remove-if-not #'linkable-dref-p drefs))
 
-(defun drefs-to-links (drefs)
-  ;; FIND-LINK may fall back on the CLHS definition, not knowing if
+(defun drefs-to-targets (drefs)
+  ;; FIND-TARGET may fall back on the CLHS definition, not knowing if
   ;; that CLHS definition is already present.
-  (delete-duplicates
-   (loop for dref in drefs
-         for link = (find-link dref)
-         when (and link (linkablep link))
-           collect link)
-   :key #'link-definition
-   :test #'xref=))
+  (delete-duplicate-xrefs (loop for dref in drefs
+                                for target = (find-target dref)
+                                when (and target (linkablep target))
+                                  collect target)
+                          :key #'target-dref))
+
+(define-glossary-term @possibly-linkable (:title "possibly linkable")
+  "A definition is said to be possibly linkable in the context of a
+  currently executing call to DOCUMENT if
+
+  - we are LIVEP, or
+
+  - the definition identifies an external resource (e.g. it has a
+    [CLHS][locative]), or
+
+  - the definition is reachable from the @DOCUMENTABLE argument of
+    DOCUMENT (see also *BROWSE-CONTEXT*).")
+
+(defun possibly-linkable-p (dref)
+  (and (boundp '*targets*)
+       (let ((dref (resolve-redirect dref)))
+         (or (livep)
+             (external-dref-p dref)
+             (typep dref 'dislocated-dref)
+             (get-target (dref-ht-key dref))))))
 
 (defsection @specific-link (:title "Specific Link")
   """Specific links are those @REFLINKs and @AUTOLINKs that have a
@@ -1928,13 +2077,17 @@
 ;;; is not predictable (consider PAX World and the value of
 ;;; *DOCUMENT-LINK-TO-HYPERSPEC*).
 (defun specific-link-dref (name locative)
-  (if (member (locative-type locative) '(dislocated argument))
+  (if (eq (locative-type locative) 'argument)
       (xref name 'dislocated)
-      (substitute-clhs-for-missing-standard-definition
-       (dref name locative nil) name locative)))
+      (let ((dref (dref name locative nil)))
+        (when dref
+          (setq dref (resolve-redirect dref)))
+        (substitute-clhs-for-missing-standard-definition dref name locative))))
 
-(defun dref-to-links/specific (dref)
-  (drefs-to-links (filter-clhs-dref (replace-go-targets (list dref)))))
+(defun dref-to-targets/specific (dref)
+  (drefs-to-targets
+   (maybe-filter-clhs-drefs
+    (resolve-redirects (list dref)))))
 
 (defsection @unspecific-link (:title "Unspecific Link")
   """Unspecific links are those @REFLINKs and @AUTOLINKs that do not
@@ -1947,19 +2100,27 @@
 
   1. [filter-string-based-drefs function][docstring]
 
-  2. [filter-locative-drefs function][docstring]
+  2. /FILTER-CLHS-FOR-STUFF-BEING-DOCUMENTED
 
-  3. Non-[@LINKABLE][] definitions are removed.
+  3. [filter-locative-drefs function][docstring]
 
-  4. [filter-method-links function][docstring]
+  4. Non-[@LINKABLE][] definitions are removed.
+
+  5. [filter-setf-targets function][docstring]
+
+  6. [filter-method-targets function][docstring]
 
   If at most a single definition remains, then the output is the same
-  as with a @SPECIFIC-LINK. If multiple definitions remain, then the
-  link text is output followed by a number of numbered links, one to
-  each definition.""")
+  as with a @SPECIFIC-LINK.
+
+  If multiple definitions remain, then the link text is output
+  followed by a number of numbered links, one to each definition. When
+  @BROWSING-LIVE-DOCUMENTATION, ambiguities can be much more frequent;
+  and thus a single disambiguation page is linked to instead (but see
+  *BROWSE-CONTEXT*).""")
 
 ;;; Get the DEFINITIONS* for NAME. This includes ARGUMENTs (which
-;;; depend on the documentation context via *LOCAL-REFERENCES*) and
+;;; depend on the documentation context via *LOCAL-DEFINITIONS*) and
 ;;; CLHS.
 (defun unspecific-link-definitions* (name)
   ;; Although this is called only through FIND-NAME with :SYMBOLS-ONLY
@@ -1967,20 +2128,22 @@
   ;; (DREF 'MGL-PAX 'PACKAGE).
   (filter-string-based-drefs (definitions* name)))
 
-(defun drefs-to-links/unspecific (drefs)
-  (filter-method-links
-   (drefs-to-links
-    (filter-locative-drefs
-     (filter-clhs-dref
-      (replace-go-targets drefs))))))
+(defun drefs-to-targets/unspecific (drefs)
+  (filter-method-targets
+   (filter-setf-targets
+    (drefs-to-targets
+     (filter-locative-drefs
+      (maybe-filter-clhs-drefs
+       (resolve-redirects drefs)))))))
 
-(defun replace-go-targets (drefs)
-  (mapcar #'replace-go-target drefs))
+(defun resolve-redirects (drefs)
+  (mapcar #'resolve-redirect drefs))
 
-(defun replace-go-target (dref)
-  (if (eq (xref-locative-type dref) 'go)
-      (go-target-dref dref)
-      dref))
+(defun resolve-redirect (dref)
+  (typecase dref
+    (go-dref (resolve-redirect (go-target-dref dref)))
+    (or-dref (resolve-redirect (or-target-dref dref)))
+    (t dref)))
 
 (defun filter-string-based-drefs (drefs)
   "Definitions that are not symbol-based (i.e. whose DREF-NAME
@@ -1993,27 +2156,39 @@
 (defun string-based-dref-p (dref)
   (stringp (dref-name dref)))
 
-(defun filter-method-links (links)
+(defun filter-setf-targets (targets)
+  "If there is a definition with a non-SETF locative, then all
+  definitions with a SETF locative are filtered out."
+  (flet ((setf-target-p (target)
+           (let ((dref (target-dref target)))
+             (or (typep dref 'setf-dref)
+                 (and (typep dref 'clhs-dref)
+                      (member (locative-type (dref-locative-args dref))
+                              '(setf setf-function setf-generic-function)))))))
+    (when (find-if-not #'setf-target-p targets)
+      (setq targets (remove-if #'setf-target-p targets)))
+    targets))
+
+(defun filter-method-targets (targets)
   "If the definitions include a [GENERIC-FUNCTION][locative], then
   all definitions with LOCATIVE-TYPE [METHOD][locative],
   [ACCESSOR][locative], [READER][locative] and [WRITER][locative] are
   removed to avoid linking to a possibly large number of methods."
-  (flet ((non-method-links ()
-           (remove-if (lambda (link)
-                        (member (link-locative-type link)
-                                '(accessor reader writer method)))
-                      links)))
+  (flet ((non-method-targets ()
+           (remove-if (lambda (target)
+                        (typep (target-dref target) 'method-dref))
+                      targets)))
     (cond
       ;; If in doubt, prefer the generic function to methods.
-      ((find 'generic-function links :key #'link-locative-type)
-       (non-method-links))
+      ((find 'generic-function targets :key #'target-locative-type)
+       (non-method-targets))
       ;; No generic function, prefer non-methods to methods.
-      ((non-method-links))
+      ((non-method-targets))
       (t
-       links))))
+       targets))))
 
-(defun link-locative-type (link)
-  (dref-locative-type (link-definition link)))
+(defun target-locative-type (target)
+  (dref-locative-type (target-dref target)))
 
 (defun filter-locative-drefs (drefs)
   "All references with LOCATIVE-TYPE LOCATIVE are filtered out."
@@ -2031,10 +2206,10 @@
   (@markdown-reflink section)
   (@unresolvable-reflinks section))
 
-(defun maybe-translate-reflink (tree linked-refs)
+(defun maybe-translate-reflink (tree)
   (when (eq :reference-link (first tree))
     (if (or (pt-get tree :definition) (pt-get tree :tail))
-        (translate-reflink tree linked-refs)
+        (translate-reflink tree)
         ;; (:REFERENCE-LINK :LABEL ("xxx") :TAIL NIL), the parse of [xxx].
         (values `(:plain "[" ,@(pt-get tree :label) "]") t nil))))
 
@@ -2046,22 +2221,23 @@
 ;;;
 ;;; - and those with no locative (:REFERENCE-LINK :LABEL ((:CODE
 ;;;   "SOMETHING")) :TAIL "[]"), the parse of [`SOMETHING`][].
-(defun translate-reflink (reflink linked-refs)
-  (multiple-value-bind (links title-override replacement-tree)
-      (dissect-reflink reflink linked-refs)
+(defun translate-reflink (reflink)
+  (multiple-value-bind (targets title-override replacement-tree)
+      (dissect-reflink reflink)
     (cond (replacement-tree
            ;; A non-PAX link like [something][user-defined-id] or
            ;; [something] or the return value of
            ;; SIGNAL-UNRESOLVABLE-REFLINK.
            (values replacement-tree nil t))
           (t
-           (dolist (link links)
-             (vector-push-extend (link-definition link) linked-refs))
-           (values (make-reflinks (or title-override (pt-get reflink :label))
-                                  title-override links)
+           (dolist (target targets)
+             (pushnew (dref-name (target-dref target)) *linked-names*
+                      :test #'equal))
+           (values (targets-to-tree (or title-override (pt-get reflink :label))
+                                    title-override targets)
                    nil t)))))
 
-(defun dissect-reflink (reflink linked-refs)
+(defun dissect-reflink (reflink)
   (assert (parse-tree-p reflink :reference-link))
   (destructuring-bind (&key label definition tail) (rest reflink)
     (let* ((empty-definition-p (and (zerop (length definition))
@@ -2072,10 +2248,10 @@
            (locative-from-def (and definition (parse-locative definition)))
            (label-string (trim-whitespace
                           (parse-tree-to-text label :deemph nil))))
-      (multiple-value-bind (links foundp label)
+      (multiple-value-bind (targets foundp label)
           (nth-value-or 1
             (when (and label-string locative-from-def)
-              (specific-reflink label-string locative-from-def linked-refs))
+              (specific-reflink label-string locative-from-def))
             (when (and definition (null locative-from-def))
               (specific-reflink-with-text label definition))
             (when (and label-string empty-definition-p)
@@ -2083,9 +2259,9 @@
             (when (null locative-from-def)
               (unspecific-reflink-with-text label definition)))
         (if foundp
-            (values links label)
+            (values targets label)
             (values nil nil
-                    ;; [print][], [xxx][clhs] and
+                    ;; [][xxx], [print][], [xxx][clhs] and
                     ;; [Try][try::@try-manual section] are almost
                     ;; definitely PAX links.
                     (if (or empty-definition-p
@@ -2107,7 +2283,7 @@
 ;;; However, if *DOCUMENT-LINK-TO-HYPERSPEC* is NIL, this substitution
 ;;; must be later filtered out, but an explicit [EQL][(clhs type)]
 ;;; must be always kept, so we mark explicit CLHS links for
-;;; FILTER-CLHS-REFERENCES.
+;;; MAYBE-FILTER-CLHS-DREFS.
 (defun substitute-clhs-for-missing-standard-definition (dref name locative)
   (cond (dref
          (when (eq (dref-locative-type dref) 'clhs)
@@ -2127,23 +2303,22 @@
 
   _Examples:_
 
-  - ``[`EQL`][type]`` _renders as_ [EQL][type].
+  - ``[`EQL`][type]`` /RENDERS-AS [EQL][type]
 
-  - `[EQL][type]` _renders as_ [EQL][type].
+  - `[EQL][type]` /RENDERS-AS [EQL][type]
 
   The Markdown link definition (i.e. `type` above) needs no backticks
   to mark it as code, but here and below, the second example relies on
-  *DOCUMENT-UPPERCASE-IS-CODE* being true.
-  """)
+  *DOCUMENT-UPPERCASE-IS-CODE* being true.""")
 
-(defun specific-reflink (label-string locative-from-def linked-refs)
+(defun specific-reflink (label-string locative-from-def)
   (when-let (xref (find-name (rcurry #'specific-link-dref locative-from-def)
                              label-string :depluralize t))
     (values (cond ((eq (xref-locative-type xref) 'dislocated)
-                   (vector-push-extend xref linked-refs)
+                   (pushnew (xref-name xref) *linked-names* :test #'equal)
                    ())
                   (t
-                   (dref-to-links/specific xref)))
+                   (dref-to-targets/specific xref)))
             t)))
 
 (defsection @specific-reflink-with-text (:title "Specific Reflink with Text")
@@ -2158,14 +2333,15 @@
 
   _Examples:_
 
-  - `[see this][eql type]` _renders as_ [see this][eql type].
+  - `[see this][output-label restart]` /RENDERS-AS [see
+    this][output-label restart]
 
-  - `[see this]["MGL-PAX" package]` _renders as_ [see this]["MGL-PAX" package].
+  - `[see this]["MGL-PAX" package]` /RENDERS-AS [see this]["MGL-PAX" package]
   """)
 
 (defun specific-reflink-with-text (label definition)
   (when-let (dref (parse-dref definition))
-    (values (dref-to-links/specific dref) t label)))
+    (values (dref-to-targets/specific dref) t label)))
 
 (defsection @unspecific-reflink (:title "Unspecific Reflink")
   """_Format:_ `[` [WORD][@WORD] `][]`
@@ -2177,17 +2353,16 @@
 
   _Examples:_
 
-  - single link: `[PRINT][]` _renders as_ [PRINT][].
+  - single link: `[PRINT][]` /RENDERS-AS [PRINT][]
 
-  - multiple links: `[EQL][]` _renders as_ [EQL][].
+  - multiple links: `[OUTPUT-LABEL][]` /RENDERS-AS [OUTPUT-LABEL][]
 
-  - no definitions: `[BAD-NAME][]` _renders as_ BAD-NAME.
-  """)
+  - no definitions: `[BAD-NAME][]` /RENDERS-AS BAD-NAME""")
 
 (defun unspecific-reflink (label-string)
   (when-let (drefs (find-name #'unspecific-link-definitions* label-string
                               :symbols-only t :depluralize t))
-    (values (drefs-to-links/unspecific drefs) t)))
+    (values (drefs-to-targets/unspecific drefs) t)))
 
 (defsection @unspecific-reflink-with-text
     (:title "Unspecific Reflink with Text")
@@ -2197,68 +2372,67 @@
   linked to. If NAME has no definitions, then an UNRESOLVABLE-REFLINK
   warning is signalled.
 
-  In this form, if NAME starts with `#\"`, then it's read as a string,
-  else as as symbol.
-
   _Examples:_
 
-  - `[see this][print]` _renders as_ [see this][print].
+  - `[see this][print]` /RENDERS-AS [see this][print]
 
-  - `[see this][eql]` _renders as_ [see this][eql].
-  """)
+  - `[see this][output-label]` /RENDERS-AS [see this][output-label]""")
 
 (defun unspecific-reflink-with-text (label definition)
   (when-let (drefs (find-name #'unspecific-link-definitions* definition
                               :symbols-only t))
-    (values (drefs-to-links/unspecific drefs) t label)))
+    (values (drefs-to-targets/unspecific drefs) t label)))
 
 (defsection @markdown-reflink (:title "Markdown Reflink")
   """_Format:_ `[label][id]`
 
   This is a normal @MARKDOWN/REFLINK if `id` is not a valid locative.
 
-   - `[see this][user-defined]` renders unchanged.
+  ```cl-transcript (:dynenv pax-std-env)
+  (dref:dref 'user-defined 'locative)
+  .. debugger invoked on LOCATE-ERROR:
+  ..   Could not locate USER-DEFINED LOCATIVE.
+  ..   USER-DEFINED is not a valid locative type or locative alias.
+  ```
+  ```cl-transcript (:dynenv pax-std-env)
+  (document "[see this][user-defined]
 
-      ```cl-transcript (:dynenv pax-std-env)
-      (dref:dref 'user-defined 'locative)
-      .. debugger invoked on LOCATE-ERROR:
-      ..   Could not locate USER-DEFINED LOCATIVE.
-      ..   USER-DEFINED is not a valid locative type or locative alias.
-      ```
-      ```cl-transcript (:dynenv pax-std-env)
-      (document "[see this][user-defined]" :format :markdown)
-      .. [see this][user-defined]
-      ..
-      ```
+  [user-defined]: http://x.y" :format :html)
+  .. <p><a href="http://x.y" >see this</a></p>
+  ..
+  ```
+  ```
+  (document "[see this][user-defined]" :format :html)
+  .. WARNING:
+  ..    Unresolvable reference link (:LABEL ("see" " " "this") :DEFINITION
+  ..                                 ("user-defined"))
+  ..
+  .. [see this][user-defined]
+  ..
+  ```
 
   Use URLs with DEFINE-GLOSSARY-TERM as a better alternative to
-  Markdown reference links (see @MARKDOWN-IN-DOCSTRINGS).
-  """)
+  Markdown reference links (see @MARKDOWN-IN-DOCSTRINGS).""")
 
 
 (defsection @unresolvable-reflinks (:title "Unresolvable Links")
   (unresolvable-reflink condition)
+  (output-reflink restart)
+  (output-label restart)
   (output-reflink function)
   (output-label function))
 
-(define-condition unresolvable-reflink (warning)
+(define-condition unresolvable-reflink (warning condition-context-mixin)
   ((reflink :initarg :reflink :reader unresolvable-reflink-string)
    (locative :initarg :locative :reader unresolvable-reflink-locative))
   (:report print-unresolvable-reflink)
   (:documentation """When DOCUMENT encounters a @REFLINK that looks
   like a PAX construct but has no matching definition, it signals an
-  UNRESOLVABLE-REFLINK warning.
+  UNRESOLVABLE-REFLINK warning with the [OUTPUT-REFLINK][restart] and
+  OUTPUT-LABEL restarts available.
 
-  - If the OUTPUT-REFLINK restart is invoked, then no warning is
-    printed and the Markdown link is left unchanged. MUFFLE-WARNING is
-    equivalent to OUTPUT-REFLINK.
-
-  - If the OUTPUT-LABEL restart is invoked, then no warning is printed
-    and the Markdown link is replaced by its label. For example,
-    `[NONEXISTENT][function]` becomes `NONEXISTENT`.
-
-  - If the warning is not handled, then it is printed to
-    *ERROR-OUTPUT*, and it behaves as if OUTPUT-LABEL was invoked."""))
+  If the warning is not handled, then it is printed to *ERROR-OUTPUT*,
+  and it behaves as if [OUTPUT-LABEL][restart] was invoked."""))
 
 (defun print-unresolvable-reflink (unresolvable-reflink stream)
   (let* ((c unresolvable-reflink)
@@ -2273,34 +2447,42 @@
         (format stream "~@<No ~S found for ~S although ~S looks ~
                        like a ~S.~:@>"
                 'dref reflink locative '@locative)
-        (format stream "~@<No ~S found for ~S.~:@>" 'definitions reflink))
-    (print-document-context stream)))
+        (format stream "~@<No ~S found for ~S.~:@>" 'definitions reflink))))
 
 (defun signal-unresolvable-reflink (reflink locative)
   (restart-case
       (let ((string (reflink-to-string reflink)))
         (warn 'unresolvable-reflink :reflink string :locative locative)
-        (pt-get reflink :label))
+        (or (pt-get reflink :label) '("")))
     (output-label ()
       :report "Output only the label."
-      (pt-get reflink :label))
+      (or (pt-get reflink :label) '("")))
     (output-reflink ()
       :report "Output the whole reflink."
       reflink)))
 
+(define-restart output-reflink ()
+  "In the context of an UNRESOLVABLE-REFLINK, print no warning, and leave
+  the Markdown link unchanged. MUFFLE-WARNING is equivalent to
+  OUTPUT-REFLINK.")
+
 (defun output-reflink (&optional condition)
-  "Invoke the OUTPUT-REFLINK restart. See UNRESOLVABLE-REFLINK."
+  "Invoke the OUTPUT-REFLINK restart."
   (declare (ignore condition))
   (invoke-restart 'output-reflink))
 
+(define-restart output-label ()
+  "In the context of an UNRESOLVABLE-REFLINK, print no warning, and
+  replace the Markdown link by its label. For example,
+  `[NONEXISTENT][function]` becomes `NONEXISTENT`.")
+
 (defun output-label (&optional condition)
-  "Invoke the OUTPUT-LABEL restart. See UNRESOLVABLE-REFLINK."
+  "Invoke the OUTPUT-LABEL restart."
   (declare (ignore condition))
   (invoke-restart 'output-label))
 
 (defun reflink-to-string (tree)
-  (with-output-to-string (stream)
-    (print-markdown (list tree) stream)))
+  (print-markdown (list tree) nil))
 
 
 (defsection @autolink (:title "Autolink")
@@ -2319,17 +2501,18 @@
 ;;; it to, for example, (:REFERENCE-LINK :LABEL ((:CODE "SOMETHING"))
 ;;; :DEFINITION ("function")) if there is a single function reference
 ;;; to it.
-(defun autolink (parent tree word linked-refs)
-  (multiple-value-bind (links foundp)
+(defun autolink (parent tree word)
+  (multiple-value-bind (targets foundp)
       (nth-value-or 1
         ;; This prefers a @SPECIFIC-AUTOLINK with a shorter name to an
         ;; @UNSPECIFIED-LOCATIVE with a longer one.
-        (specific-autolink word parent tree linked-refs)
-        (unspecific-autolink word linked-refs))
+        (specific-autolink word parent tree)
+        (unspecific-autolink word))
     (cond (foundp
-           (dolist (link links)
-             (vector-push-extend (link-definition link) linked-refs))
-           (values (make-reflinks `(,tree) nil links)
+           (dolist (target targets)
+             (pushnew (dref-name (target-dref target)) *linked-names*
+                      :test #'equal))
+           (values (targets-to-tree `(,tree) nil targets)
                    nil t))
           (t
            tree))))
@@ -2346,28 +2529,26 @@
 
   _Examples:_
 
-  - `\PRINT function` _renders as_ PRINT function.
+  - `\PRINT function` /RENDERS-AS PRINT function
 
-  - `\type EQL` _renders as_ type EQL.
+  - `\type EQL` /RENDERS-AS type EQL
 
-  - `\type EQL function` _renders as_ type EQL function.
+  - `\type EQL function` /RENDERS-AS type EQL function
 
-  If LOCATIVE has spaces, then it needs to be marked up as code, too.
-  For example,
+  - ``DREF-NAME `(reader dref)` `` /RENDERS-AS DREF-NAME `(reader dref)`
 
-      DREF-NAME `(reader dref)`
+      In this example LOCATIVE has spaces, so it needs to be marked up
+      as code, too.""")
 
-  _renders as_ DREF-NAME `(reader dref)`.
-  """)
-
-(defun specific-autolink (word parent tree linked-refs)
-  (when-let (xref (find-name (curry #'specific-autolink-dref parent tree)
+(defun specific-autolink (word parent tree)
+  (when-let (xref (find-name (lambda (name)
+                               (specific-autolink-dref parent tree name))
                              word :depluralize t))
     (cond ((eq (xref-locative-type xref) 'dislocated)
-           (vector-push-extend xref linked-refs)
+           (pushnew (xref-name xref) *linked-names* :test #'equal)
            (values () t))
           (t
-           (values (dref-to-links/specific xref) t)))))
+           (values (dref-to-targets/specific xref) t)))))
 
 (defun specific-autolink-dref (parent tree name)
   (loop for locative in (find-locatives-around parent tree name)
@@ -2420,22 +2601,20 @@
 
   _Examples:_
 
-  - `\PRINT` _renders as_ PRINT.
+  - `\PRINT` /RENDERS-AS PRINT
 
-  - `\EQL` _renders as_ EQL.
+  - `\EQL` /RENDERS-AS EQL
 
-  [suppressed-link-p function][docstring]
-  """)
+  [suppressed-link-p function][docstring]""")
 
-(defun unspecific-autolink (word linked-refs)
+(defun unspecific-autolink (word)
   (when-let (drefs (find-name #'unspecific-link-definitions* word
                               :symbols-only t :depluralize t))
-    (values (drefs-to-links/unspecific
-             (filter-suppressed-references drefs linked-refs))
+    (values (drefs-to-targets/unspecific (filter-suppressed-references drefs))
             t)))
 
-(defun filter-suppressed-references (refs linked-refs)
-  (if (suppressed-link-p refs linked-refs)
+(defun filter-suppressed-references (refs)
+  (if (suppressed-link-p refs *linked-names*)
       ()
       refs))
 
@@ -2443,47 +2622,46 @@
 (defun xref-name= (name ref)
   (equal name (xref-name ref)))
 
-(defun suppressed-link-p (drefs linked-refs)
+(defun suppressed-link-p (drefs linked-names)
   """@UNSPECIFIC-AUTOLINKing is suppressed if the name found has a
   @LOCAL-DEFINITION or was linked to before in the same docstring:
 
-  - "`My other CAR is also a CAR`" _renders as_ "My other CAR is also a
-    CAR".
+  - `My other CAR is also a CAR` /RENDERS-AS My other CAR is also a
+    CAR
 
-  - "`[COS][] and COS`" _renders as_ "[COS][] and COS".
+  - `[COS][] and COS` /RENDERS-AS [COS][] and COS
 
-  - "`[EQL][type] and EQL`" _renders as_ "[EQL][type] and EQL".
+  - `[EQL][type] and EQL` /RENDERS-AS [EQL][type] and EQL
 
-  - "`EQ and the EQ function`" _renders as_ "EQ and the EQ function".
+  - `EQ and the EQ function` /RENDERS-AS EQ and the EQ function
 
   @UNSPECIFIC-AUTOLINKing to T and NIL is also suppressed (see
   *DOCUMENT-LINK-TO-HYPERSPEC*):
 
-  - "`T and NIL`" _renders as_ "T and NIL".
+  - `T and NIL` /RENDERS-AS T and NIL
 
   As an exception, a single link (be it either a @SPECIFIC-LINK or an
-  unambiguous @UNSPECIFIC-LINK) to a SECTION or GLOSSARY-TERM is not
-  suppressed to allow their titles to be displayed properly:
+  unambiguous @UNSPECIFIC-LINK) to a SECTION, GLOSSARY-TERM or NOTE is
+  not suppressed to allow their titles to be displayed or their
+  docstring to be included properly:
 
-  - "`@NAME and @NAME`" _renders as_ "@NAME and @NAME"."""
-  (when drefs
-    (or (some (lambda (dref)
-                (let ((name (dref-name dref)))
-                  (or (member name '(t nil))
-                      (has-local-reference-p name))))
-              drefs)
-        (and
-         (loop for dref in drefs
-                 thereis (find (xref-name dref) linked-refs
-                               :test #'xref-name=))
-         (not (and (= (length drefs) 1)
-                   (doctitle (first drefs))))))))
+  - `@NAME and @NAME` /RENDERS-AS @NAME and @NAME"""
+  (and (loop for dref in drefs
+             for name = (dref-name dref)
+             do (when (or (member name '(t nil))
+                          (has-local-definition-p name))
+                  (return-from suppressed-link-p t))
+             thereis (find name linked-names :test #'equal))
+       (not (and drefs (null (cdr drefs))
+                 (let ((dref (first drefs)))
+                   (or (doctitle dref)
+                       (typep dref 'note-dref)))))))
 
 
 (defsection @escaping-autolinking (:title "Escaping Autolinking")
   """In the common case, when [*DOCUMENT-UPPERCASE-IS-CODE*][] is true,
   prefixing an uppercase @WORD with a backslash prevents it from being
-  codified and thus also prevents @AUTOLINKing form kicking in. For
+  codified and thus also prevents @AUTOLINKing from kicking in. For
   example,
 
       \DOCUMENT
@@ -2497,113 +2675,233 @@
   [DISLOCATED][locative] or the ARGUMENT locative may be used as in
   `[DOCUMENT][dislocated]`.""")
 
-(defun maybe-unescape-or-autolink (parent tree linked-refs)
+(defun maybe-unescape-or-autolink (parent tree)
   (when (parse-tree-p tree :code)
     (let ((string (second tree)))
       (if (starts-with #\\ string)
           `(:code ,(subseq string 1))
-          (autolink parent tree string linked-refs)))))
+          (autolink parent tree string)))))
 
 
 ;;;; Common code for @LINKING
 
-;;; With older versions it's a STRING or NIL.
-(defparameter *3bmd-reflink-definition-is-list*
-  (not (atom (pt-get (esrap:parse '3bmd-grammar::reference-link "[x][y]")
-                     :definition))))
-
 (declaim (inline %make-reflink))
 (defun %make-reflink (label definition)
-  (if *3bmd-reflink-definition-is-list*
-      `(:reference-link :label ,label :definition (,definition))
-      `(:reference-link :label ,label :definition ,definition)))
+  `(:reference-link :label ,label :definition (,definition)))
 
-;;; For LABEL (a parse tree fragment) and some references to it
-;;; (REFS), return a Markdown parse tree fragment to be spliced into a
-;;; Markdown parse tree.
-(defun make-reflinks (label explicit-label-p links)
-  (if (endp links)
+;;; For LABEL (a parse tree fragment) and some references (in
+;;; TARGETS), return a Markdown parse tree fragment to be spliced into
+;;; a Markdown parse tree.
+(defun targets-to-tree (label explicit-label-p targets)
+  (if (endp targets)
       ;; All references were filtered out.
       label
-      (let* ((link-1 (first links))
-             (ref-1 (link-definition link-1))
-             (page (link-page link-1))
-             ;; This DREF was let through in FIND-LINK with PAGE NIL,
-             ;; as if with *DOCUMENT-OPEN-LINKING*, just to substitute
-             ;; its title here.
-             (fake-link-p (and (not *document-open-linking*)
-                               (not (external-dref-p ref-1))
-                               (null page))))
-        (cond
-          ((< 1 (length links))
-           (cond ((eq *subformat* :plain)
-                  label)
-                 (*document-open-linking*
-                  ;; [`label`](pax:name)
-                  `((:explicit-link
-                     :label ,label
-                     :source ,(finalize-pax-url (name-to-pax-url
-                                                 (dref-name ref-1))))))
-                 (t
-                  ;; `label`([1][link-id-1] [2][link-id-2])
-                  `(,@label
-                    "("
-                    ,@(loop
-                        for i upfrom 0
-                        for link in (dref::sort-references
-                                     links :key #'link-definition)
-                        append `(,@(unless (zerop i)
-                                     '(" "))
-                                 ,(%make-reflink `(,(code-fragment i))
-                                                 (link-to link))))
-                    ")"))))
-          ((member (xref-locative-type ref-1) '(dislocated argument))
-           label)
-          ((typep ref-1 'note-dref)
-           (codify-and-link-tree (translate-dref-docstring ref-1)))
-          (t
+      (let* ((target-1 (first targets))
+             (ref-1 (target-dref target-1))
+             (ambiguousp (cdr targets)))
+        ;; Pick off the special cases
+        (when (not ambiguousp)
+          (cond ((local-definition-p ref-1)
+                 (return-from targets-to-tree label))
+                ((typep ref-1 'note-dref)
+                 (return-from targets-to-tree
+                   (or (codify-and-link-tree (translate-dref-docstring ref-1))
+                       ;; Returning NIL would look like we didn't succeed.
+                       '(""))))
+                ((typep ref-1 'concept-dref)
+                 (maybe-index target-1)
+                 (return-from targets-to-tree
+                   ;; We ignore EXPLICIT-LABEL-P
+                   (or (document-definition-title ref-1 :format nil)
+                       '(""))))))
+        (normal-targets-to-tree
+         label explicit-label-p
+         (join-ambiguous-clhs-targets
+          (%filter-and-maybe-index-special-targets targets))))))
+
+;;; Instead of linking to individual CLHS pages with the same name,
+;;; link to the disambiguation page.
+(defun join-ambiguous-clhs-targets (targets)
+  (labels ((%dref-name (dref)
+             ;; KLUDGE: This is currently the only case in
+             ;; *HYPERSPEC-DEFINITIONS* where a GO locative (already
+             ;; resolved) screws up equivalence by name.
+             (let ((name (dref-name dref)))
+               (if (and (equal name "Lambda Symbol")
+                        (equal (dref-locative dref) '(clhs section)))
+                   'lambda
+                   name)))
+           (disambiguation-target (dref)
+             ;; This may be NIL for CLASS-NAME, which has defintions
+             ;; as GENERIC-FUNCTION and SETF-GENERIC-FUNCTION, but no
+             ;; disambiguation page in the CLHS because the name there
+             ;; is (SETF CLASS-NAME) for one of them.
+             (find-target (make-instance 'clhs-dref
+                                         :name (%dref-name dref)
+                                         :locative '(clhs nil)))))
+    (let ((maybe-to-replace ())
+          (to-replace ())
+          (to-remove ()))
+      (dolist (target targets)
+        (let ((dref (target-dref target)))
+          (when (and (typep dref 'clhs-dref)
+                     (disambiguation-target dref))
+            (let* ((name (%dref-name dref))
+                   (clhs-dref (find name maybe-to-replace :key #'%dref-name)))
+              (cond (clhs-dref
+                     (pushnew clhs-dref to-replace)
+                     (push dref to-remove))
+                    (t
+                     (push dref maybe-to-replace)))))))
+      (if to-replace
+          (let ((new-targets ()))
+            (dolist (target targets)
+              (let ((dref (target-dref target)))
+                (unless (member dref to-remove)
+                  (push (if (member dref to-replace)
+                            (or (disambiguation-target dref)
+                                (assert nil))
+                            target)
+                        new-targets))))
+            (reverse new-targets))
+          targets))))
+
+(defun %filter-and-maybe-index-special-targets (targets)
+  (loop for target in targets
+        ;; Because local references suppress linking in
+        ;; @UNSPECIFIC-AUTOLINK and in the @UNSPECIFIC-LINK case they
+        ;; are filtered out (because FIND-TARGET returns NIL in
+        ;; DREFS-TO-TARGETS), these can come only from
+        ;; @SPECIFIC-LINKs, which are always unambiguous (there is at
+        ;; most one TARGET for the reflink).
+        do (assert (not (local-definition-p (target-dref target))))
+        unless (typep (target-dref target) 'note-dref)
+          do (maybe-index target)
+        unless (typep (target-dref target) '(or concept-dref note-dref))
+          ;; Because CONCEPTs and NOTEs live in the VARIABLE
+          ;; namespace, we leave at least one unfiltered (we rely on
+          ;; TARGETS-TO-TREE having handled the single CONCEPT and
+          ;; single NOTE cases.
+          collect target))
+
+;;; TARGETS have global definitions that can be linked to. All the
+;;; special cases have been handled already.
+(defun normal-targets-to-tree (label explicit-label-p targets)
+  (let* ((target-1 (first targets))
+         (ref-1 (target-dref target-1))
+         (ambiguousp (cdr targets)))
+    (cond ((not ambiguousp)
            (let ((label (or (and (not explicit-label-p)
-                                 (document-definition-title ref-1 :format nil))
+                                 (document-definition-title
+                                  ref-1 :format nil))
                             label)))
-             (if fake-link-p
-                 label
-                 `(,(%make-reflink label (link-to link-1))))))))))
+             (cond ((fake-pax-target-p target-1)
+                    label)
+                   (t
+                    `(,(%make-reflink label (link-to-target target-1)))))))
+          ((eq *subformat* :plain)
+           label)
+          ((livep)
+           ;; [`label`](pax:name)
+           `((:explicit-link
+              :label ,label
+              :source ,(finalize-pax-url
+                        (name-to-pax-url (dref-name ref-1))))))
+          (t
+           ;; `label`([0][link-id-1] [1][link-id-2])
+           `(,@label
+             "("
+             ,@(loop
+                 for i upfrom 0
+                 for target in (sort-references targets :key #'target-dref)
+                 append `(,@(unless (zerop i)
+                              '(" "))
+                          ,(%make-reflink `(,(code-fragment i))
+                                          (link-to-target target))))
+             ")")))))
 
 
 (defsection @linking-to-the-hyperspec (:title "Linking to the HyperSpec")
   (*document-link-to-hyperspec* variable)
   (*document-hyperspec-root* variable))
 
-(defvar/autoloaded *document-link-to-hyperspec* t
+(defvar/auto *document-link-to-hyperspec* t
   """If true, consider definitions found in the Common Lisp HyperSpec
-  for linking. For example,
+  for linking. Consider the following rendering example:
 
-  - `\PRINT` _renders as_ PRINT.
+  - `\\PRINT` /RENDERS-AS PRINT
 
-  In offline documentation, this would be a link to the hyperspec
-  unless `#'PRINT` in the running Lisp is @DOCUMENTABLE.
+  In offline documentation, this is a link to the HyperSpec unless
+  `#'PRINT` in the running Lisp is @DOCUMENTABLE, in which case a link
+  is made to that definition (according to @UNSPECIFIC-LINK
+  filtering).
 
-  When @BROWSING-LIVE-DOCUMENTATION, everything is @LINKABLE, so the
-  generated link will go to a disambiguation page that lists the
-  definition in the Lisp and in the HyperSpec.
+  When @BROWSING-LIVE-DOCUMENTATION, everything is @LINKABLE (unless
+  restricted by *BROWSE-CONTEXT*), so the generated link will go to a
+  disambiguation page that lists the definition in the Lisp and in the
+  HyperSpec.
 
   Locatives work as expected (see *DOCUMENT-LINK-CODE*): `\FIND-IF`
   links to FIND-IF, `\FUNCTION` links to FUNCTION, and
   `[FUNCTION][type]` links to [FUNCTION][type].
 
   @UNSPECIFIC-AUTOLINKing to T and NIL is suppressed. If desired, use
-  @REFLINKs such as `[T][]` (that links to [T][]) or
-  `[T][constant]` (that links to [T][constant]).
+  @REFLINKs such as `[T][]` (/RENDERS-AS [T][]) or
+  `[T][constant]` (/RENDERS-AS [T][constant]).
 
   Note that linking explicitly with the CLHS locative is not subject
-  to the value of this variable.""")
+  to the value of this variable, so the following renderings are
+  unchanged even if *DOCUMENT-LINK-TO-HYPERSPEC* is NIL:
 
-(defvar/autoloaded *document-hyperspec-root*
+  - `[PRINT][clhs]` /RENDERS-AS [PRINT][clhs]
+
+  - `PRINT clhs` /RENDERS-AS  PRINT clhs
+
+  See also the filtering of @UNSPECIFIC-LINKs.""")
+
+(defun maybe-filter-clhs-drefs (drefs)
+  (let ((clhs-drefs-for-stuff-being-documented
+          (loop for dref in drefs
+                when (clhs-dref (dref-name dref) (dref-locative dref))
+                  collect it)))
+    (remove-if
+     (lambda (dref)
+       (and (typep dref 'clhs-dref)
+            (or (note /filter-clhs-for-stuff-being-documented
+                  "Links to the CLHS are filtered out when the
+                  corresponding non-CLHS definition is being
+                  documented (and thus among the links)."
+                  (find dref clhs-drefs-for-stuff-being-documented
+                        :test #'xref=))
+                (and (not *document-link-to-hyperspec*)
+                     (not (clhs-dref-explicit-p dref))))))
+     drefs)))
+
+(defun print-also-see (dref stream)
+  (when (and (not *first-pass*) *document-link-to-hyperspec*
+             (not (livep)))
+    (when-let ((clhs-dref (clhs-dref (dref-name dref)
+                                     (dref-locative dref))))
+      (document-docstring
+       (format nil "Also, see the [\\CLHS][~A ~A]."
+               (prin1-to-markdown (dref-name clhs-dref))
+               (prin1-to-markdown (dref-locative clhs-dref)))
+       stream))))
+
+(defvar/auto *document-hyperspec-root*
   "http://www.lispworks.com/documentation/HyperSpec/"
-  """A \URL of the Common Lisp HyperSpec.
+  """The \URL to the Common Lisp HyperSpec or the Metaspec where
+  *DOCUMENT-LINK-TO-HYPERSPEC* and explicit [CLHS][locative] links go.
+  The \URL may not have a scheme, in which case `file` is assumed.
+
+  In its full form, this is either `(:HYPERSPEC <URL>)` or `(:METASPEC
+  <URL>)`. If a string, then :HYPERSPEC is assumed.
+
+  To use the Metaspec, set this to e.g. `(:METASPEC "https://metaspec.dev/")`.
+
   The default value is the canonical location. When [invoked from
   Emacs][ @browsing-live-documentation], the Elisp variable
-  `common-lisp-hyperspec-root` is in effect.""")
+  `mgl-pax-hyperspec-root` is in effect.""")
 
 (defun find-clhs-url (dref)
   (when (eq (dref-locative-type dref) 'clhs)
@@ -2621,14 +2919,6 @@
             (t
              (find-hyperspec-definition-url name locative
                                             *document-hyperspec-root*))))))
-
-(defun filter-clhs-dref (drefs)
-  (if *document-link-to-hyperspec*
-      drefs
-      (remove-if (lambda (dref)
-                   (and (typep dref 'clhs-dref)
-                        (not (clhs-dref-explicit-p dref))))
-                 drefs)))
 
 ;;; Just for the generated docstrings. See CLHS locative.
 (defvar *format-directive-alias-links* nil
@@ -2665,7 +2955,9 @@
         (find-clhs-url dref))
       (when (typep dref 'glossary-term-dref)
         (when-let (glossary-term (resolve dref nil))
-          (glossary-term-url glossary-term)))))
+          (glossary-term-url glossary-term)))
+      (when (typep dref 'url-dref)
+        (first (dref-locative-args dref)))))
 
 (defun external-dref-p (dref)
   (external-dref-url dref))
@@ -2680,24 +2972,24 @@
   (*document-text-navigation* variable)
   (*document-fancy-html-navigation* variable))
 
-(defvar/autoloaded *document-link-sections* t
+(defvar/auto *document-link-sections* t
   "When true, HTML anchors and PDF destinations are generated before
   the headings (e.g. of sections), which allows the table of contents
   to contain links and also code-like references to sections (like
   `@FOO-MANUAL`) to be translated to links with the
   [TITLE][DEFSECTION] being the link text.")
 
-(defvar/autoloaded *document-max-numbering-level* 3
+(defvar/auto *document-max-numbering-level* 3
   "A non-negative integer. In their hierarchy, sections on levels less
   than this value get numbered in the format of `3.1.2`. Setting it to
   0 turns numbering off.")
 
-(defvar/autoloaded *document-max-table-of-contents-level* 3
+(defvar/auto *document-max-table-of-contents-level* 3
   "An integer that determines the depth of the table of contents.
 
   - If negative, then no table of contents is generated.
 
-  - If non-negative, and there are multiple top-level sections on a
+  - If non-negative and there are multiple top-level sections on a
     page, then they are listed at the top of the page.
 
   - If positive, then for each top-level section a table of contents
@@ -2707,12 +2999,12 @@
   If *DOCUMENT-LINK-SECTIONS* is true, then the tables will link to
   the sections.")
 
-(defvar/autoloaded *document-text-navigation* nil
+(defvar/auto *document-text-navigation* nil
   "If true, then before each heading a line is printed with links to
   the previous, parent and next section. Needs
   *DOCUMENT-LINK-SECTIONS* to be on to work.")
 
-(defvar/autoloaded *document-fancy-html-navigation* t
+(defvar/auto *document-fancy-html-navigation* t
   "If true and the output format is HTML, then headings get a
   navigation component that consists of links to the previous, parent,
   next section, a self-link, and a link to the definition in the
@@ -2733,10 +3025,10 @@
       (with-temp-output-to-page (stream page)
         (dolist (heading toplevel-headings)
           (print-table-of-contents-entry heading stream))
-        (terpri stream)))))
+        (%ensure-md-paragraph stream)))))
 
 (defun toplevel-headings-on-page (page)
-  (loop for heading in *headings*
+  (loop for heading across *headings*
         when (and (zerop (heading-level heading))
                   (find (heading-object heading) (page-definitions page)
                         :test #'xref=))
@@ -2744,141 +3036,160 @@
 
 (defun print-table-of-contents (dref stream)
   (when (zerop *heading-level*)
-    (let ((rest (list-headings dref *heading-level*))
+    (let ((pos (heading-position dref *heading-level*))
           (toc-title-printed nil))
       (flet ((ensure-toc-title ()
                (unless toc-title-printed
                  (heading (+ *heading-level* 1 *heading-offset*) stream)
                  (format stream " Table of Contents~%~%")
                  (setq toc-title-printed t))))
-        (loop for heading in (rest rest)
+        (loop for i upfrom (1+ pos) below (length *headings*)
+              for heading = (aref *headings* i)
               while (plusp (heading-level heading))
               do (when (<= (heading-level heading)
                            *document-max-table-of-contents-level*)
                    (ensure-toc-title)
                    (print-table-of-contents-entry heading stream))))
       (when toc-title-printed
-        (terpri stream)))))
+        (%ensure-md-paragraph stream)))))
 
-;;; Return the tail of *HEADINGS* from DREF at HEADING-LEVEL or NIL.
-(defun list-headings (dref heading-level)
+(defun heading-position (dref heading-level)
   ;; DREF may be DOCUMENTed multiple times at different depths. See
   ;; MGL-PAX-TEST::TEST-TABLE-OF-CONTENTS-REAPATED-SECTION-DEPTH.
-  (member-if (lambda (heading)
-               (and (xref= (heading-object heading) dref)
-                    (= (heading-level heading) heading-level)))
-             *headings*))
+  (position-if (lambda (heading)
+                 (and (xref= (heading-object heading) dref)
+                      (= (heading-level heading) heading-level)))
+               *headings*))
 
 (defun print-table-of-contents-entry (heading stream)
   (let ((dref (heading-object heading))
         (title (heading-title heading))
         (level (heading-level heading))
         (number (heading-number heading)))
-    (loop repeat (* 4 (1- level))
-          do (write-char #\Space stream))
-    (let ((link-id (link-to-definition dref)))
-      (if (and *document-link-sections* link-id)
-          (format stream "- [~A~A][~A]" (format-heading-number number) title
-                  link-id)
-          (format stream "- ~A~A" (format-heading-number number) title)))
-    (terpri stream)))
+    (let ((target-id (link-to-definition dref)))
+      (write-markdown-pt
+       `((:bullet-list
+          (:list-item
+           (:plain
+            ,@(if (and *document-link-sections* target-id)
+                  `((:reference-link
+                     :label (,(format-heading-number number) ,@title)
+                     :definition (,target-id)))
+                  `(,(format-heading-number number) ,title))))))
+       t (max 0 (1- level)) stream))))
 
-(defun print-section-title (stream dref title link-title-to)
+(defun print-section-title (stream dref title-pt link-title-to)
   (when *document-link-sections*
     (unless (eq *format* :pdf)
       (anchor dref stream))
     (navigation-link dref stream)
-    (format stream "~A" (fancy-navigation dref)))
-  (heading (+ *heading-level* *heading-offset*) stream)
-  (cond ((and *document-link-sections*
-              (eq *format* :html))
-         (print-section-title-link stream dref title link-title-to))
-        (t
-         (format stream " ~A~A~%" (format-heading-number) title)
-         (when (and *document-link-sections*
-                    (eq *format* :pdf))
-           (anchor dref stream))
-         (terpri stream))))
+    (fancy-navigation dref stream))
+  (write-markdown-pt `((:heading
+                        :level ,(+ 1 *heading-level* *heading-offset*)
+                        :contents ,(section-title-link-pt dref title-pt
+                                                          link-title-to)))
+                     t 0 stream)
+  (when (and *document-link-sections* (eq *format* :pdf))
+    (anchor dref stream)))
 
-(defun print-section-title-link (stream dref title link-title-to)
-  (if link-title-to
-      ;; Hovering over the section title will show the title of
-      ;; LINK-TITLE-TO from the Markdown reference link definition.
-      (format stream " [~A~A][~A]~%~%"
-              (format-heading-number) title
-              (link-to-definition link-title-to))
-      (format stream " <a href=\"~A\">~A~A</a>~%~%"
-              ;; As in PRINT-DREF-BULLET, open linking is to a
-              ;; separate page.
-              (if *document-open-linking*
-                  (finalize-pax-url (dref-to-pax-url dref))
-                  (object-to-uri dref))
-              (format-heading-number) title)))
+(defun section-title-link-pt (dref title-pt link-title-to)
+  "When @GENERATING-DOCUMENTATION in [HTML][@HTML-OUTPUT], WITH-HEADING
+  will link the title to LINK-TITLE-TO (a DREF) or /M-- if that's NIL
+  /M-- to its own anchor. If LINK-TITLE-TO is not a definition
+  currently documented, the resulting link will be broken."
+  (cond ((not (and *document-link-sections*
+                   (eq *format* :html)))
+         title-pt)
+        (link-title-to
+         ;; Hovering over the section title will show the title of
+         ;; LINK-TITLE-TO from the Markdown reference link definition.
+         `((:reference-link :label ,(cons (format-heading-number) title-pt)
+            :definition (,(link-to-definition link-title-to)))))
+        ((in-context-only-p dref)
+         title-pt)
+        (t
+         `((:raw-html ,(format nil "<a href=~S>"
+                               (if (livep)
+                                   (finalize-pax-url (dref-to-pax-url dref))
+                                   (object-uri dref))))
+           ,@title-pt
+           (:raw-html "</a>")))))
 
 (defun fancy-navigation-p ()
   (and *document-fancy-html-navigation*
        *document-link-sections*
        (eq *format* :html)))
 
-(defun fancy-navigation (dref)
-  (if (fancy-navigation-p)
-      (let* ((position (position dref *headings* :key #'heading-object
-                                 :test #'xref=))
-             (level (heading-level (elt *headings* position)))
+(defun fancy-navigation (dref stream)
+  (when (fancy-navigation-p)
+    (when-let ((position (position dref *headings* :key #'heading-object
+                                   :test #'xref=)))
+      (let* ((level (heading-level (aref *headings* position)))
              (n (length *headings*))
              (prev (when (and (plusp position)
                               (plusp level))
-                     (elt *headings* (1- position))))
+                     (aref *headings* (1- position))))
              (up (when (plusp level)
                    (find (1- level) (subseq *headings* 0 position)
                          :from-end t :key #'heading-level)))
              (next (when (< position (1- n))
-                     (let ((next (elt *headings* (1+ position))))
+                     (let ((next (aref *headings* (1+ position))))
                        ;; Prev and next stay within the same top-level
                        ;; section.
                        (unless (zerop (heading-level next))
                          next))))
-             (source-uri (source-uri dref)))
-        (format nil "<span class=\"outer-navigation\">~
-                    <span class=\"navigation\">~
-                    ~@[ [&#8592;][~A]~]~
-                    ~@[ [&#8593;][~A]~]~
-                    ~@[ [&#8594;][~A]~] ~
-                    [&#8634;][~A]~
-                    ~A~
-                    </span></span>~%"
-                (when prev
-                  (link-to-definition (heading-object prev)))
-                (when up
-                  (link-to-definition (heading-object up)))
-                (when next
-                  (link-to-definition (heading-object next)))
-                (link-to-definition dref)
-                (if source-uri
-                    (format nil " <a href=~S>&#955;</a>" source-uri)
-                    "")))
-      ""))
+             (source-uri (when (not (in-context-only-p dref))
+                           (source-uri dref))))
+        (write-markdown-pt
+         `((:plain
+            (:raw-html "<span class=\"outer-navigation\">")
+            (:raw-html "<span class=\"navigation\">")
+            ,@(when prev
+                `((:reference-link :label ((:entity "&#8592;"))
+                   :definition (,(link-to-definition
+                                  (heading-object prev))))))
+            ,@(when up
+                `(" " (:reference-link :label ((:entity "&#8593;"))
+                       :definition (,(link-to-definition
+                                      (heading-object up))))))
+            ,@(when next
+                `(" " (:reference-link :label ((:entity "&#8594;"))
+                       :definition (,(link-to-definition
+                                      (heading-object next))))))
+            " "
+            (:reference-link :label ((:entity "&#8634;"))
+             :definition (,(link-to-definition dref)))
+            ,@(when source-uri
+                `(" " (:raw-html ,(format nil "<a href=~S title=~S>&#955;</a>"
+                                   source-uri
+                                   (if (browsingp)
+                                       "Edit in Emacs"
+                                       "View definition")))))
+            (:raw-html "</span>")
+            (:raw-html "</span>")))
+         t 0 stream)))))
 
 (defun write-navigation-link (heading stream)
-  (let ((link-id (link-to-definition (heading-object heading))))
-    (format stream "[~A][~A]" (heading-title heading) link-id)))
+  (let ((target-id (link-to-definition (heading-object heading)))
+        (title (print-markdown (heading-title heading) nil)))
+    (format stream "[~A][~A]" title target-id)))
 
 (defun navigation-link (dref stream)
   (when (and *document-link-sections* *document-text-navigation*)
     (let* ((position (position dref *headings* :key #'heading-object
                                :test #'xref=))
-           (level (heading-level (elt *headings* position)))
+           (level (heading-level (aref *headings* position)))
            (n (length *headings*))
            (writtenp nil))
       (when (< position (1- n))
         (format stream "Next: ")
-        (write-navigation-link (elt *headings* (1+ position)) stream)
+        (write-navigation-link (aref *headings* (1+ position)) stream)
         (setq writtenp t))
       (when (plusp position)
         (when writtenp
           (format stream " "))
         (format stream "Prev: ")
-        (write-navigation-link (elt *headings* (1- position)) stream)
+        (write-navigation-link (aref *headings* (1- position)) stream)
         (setq writtenp t))
       (when (plusp level)
         (when writtenp
@@ -2893,7 +3204,9 @@
 
 (defun format-heading-number (&optional (heading-number *heading-number*))
   (format nil "~@[~{~D~^.~} ~]"
-          (when (<= (length heading-number) *document-max-numbering-level*)
+          (when (and (<= (length heading-number)
+                         *document-max-numbering-level*)
+                     (numbered-heading-number-p heading-number))
             heading-number)))
 
 
@@ -2920,26 +3233,28 @@
   [codified][@codification] because `X` is now @INTERESTING.
 
   See DOCUMENTING-DEFINITION and WITH-DISLOCATED-NAMES in
-  @EXTENDING-DOCUMENT.
-  """)
+  @EXTENDING-DOCUMENT.""")
 
 ;;; A list of references with special rules for linking. The
 ;;; definition being documented is always on this list (see
 ;;; DOCUMENTING-DEFINITION). Arguments of functions and similar
-;;; typically also are. Bound by WITH-LOCAL-REFERENCES.
-(defvar *local-references*)
+;;; typically also are. Bound by WITH-LOCAL-DEFINITIONS.
+(defvar *local-definitions*)
 
-(defun has-local-reference-p (name)
-  (find name *local-references* :test #'xref-name=))
+(defun has-local-definition-p (name)
+  (find name *local-definitions* :test #'xref-name=))
+
+(defun local-definition-p (dref)
+  (find dref *local-definitions*))
 
 
 (defsection @link-format (:title "Link Format")
-  "The following variables control various aspects of links and \URLs."
+  """The following variables control various aspects of links and \URLs."""
   (*document-url-versions* variable)
   (*document-min-link-hash-length* variable)
   (*document-base-url* variable))
 
-(defvar/autoloaded *document-url-versions* '(2 1)
+(defvar/auto *document-url-versions* '(2 1)
   """A list of versions of PAX \URL formats to support in the
   generated documentation. The first in the list is used to generate
   links.
@@ -2950,17 +3265,17 @@
   `<a id="MGL-PAX:FOO%20FUNCTION">`, and its \URL will end
   with `\\#MGL-PAX:FOO%20FUNCTION`.
 
-  _Note that to make the \URL independent of whether a symbol is
-  [internal or external][find-symbol] to their SYMBOL-PACKAGE, single
-  colon is printed where a double colon would be expected. Package and
-  symbol names are both printed verbatim except for escaping colons
-  and spaces with a backslash. For exported symbols with no funny
-  characters, this coincides with how PRIN1 would print the symbol,
-  while having the benefit of making the \URL independent of the Lisp
-  printer's escaping strategy and producing human-readable output for
-  mixed-case symbols. No such promises are made for non-ASCII
-  characters, and their \URLs may change in future versions. Locatives
-  are printed with PRIN1._
+  > /NOTE To make the \URL independent of whether a symbol is
+  > [internal or external][find-symbol] to their SYMBOL-PACKAGE,
+  > single colon is printed where a double colon would be expected.
+  > Package and symbol names are both printed verbatim except for
+  > escaping colons and spaces with a backslash. For exported symbols
+  > with no funny characters, this coincides with how PRIN1 would
+  > print the symbol, while having the benefit of making the \URL
+  > independent of the Lisp printer's escaping strategy and producing
+  > human-readable output for mixed-case symbols. No such promises are
+  > made for non-ASCII characters, and their \URLs may change in
+  > future versions. Locatives are printed with PRIN1.
 
   Version 1 is based on the more strict HTML4 standard and the id of
   `FOO` is `"x-28MGL-PAX-3A-3AFOO-20FUNCTION-29"`. This is supported
@@ -2986,8 +3301,7 @@
 
   - [function] **FOO** *X*
   ")
-  ```
-  """)
+  ```""")
 
 (defun anchor (dref stream)
   (cond ((eq *subformat* :plain))
@@ -2995,22 +3309,34 @@
          (let ((v1 (member 1 *document-url-versions*))
                (v2 (member 2 *document-url-versions*)))
            (when (or v1 v2)
-             (when v1
-               (format stream "<a id=~S></a>~%"
-                       (html4-safe-name (dref-to-anchor-v1 dref))))
-             (when v2
-               (format stream "<a id=~S></a>~%"
-                       (urlencode (dref-to-anchor dref))))
-             (terpri stream))))
+             (write-markdown-pt
+              `((:paragraph
+                 ,@(when v1
+                     `((:raw-html ,(format nil "<a id=~S>"
+                                           (html4-safe-name
+                                            (dref-to-anchor-v1 dref))))
+                       (:raw-html "</a>")))
+                 ,@(when v2
+                     `(,@(when v1
+                           `(,(format nil "~%")))
+                       (:raw-html ,(format nil "<a id=~S>"
+                                           (urlencode
+                                            (dref-to-anchor dref))))
+                       (:raw-html "</a>")))))
+              t 0 stream))))
         ;; :PDF works only with URL v1. Since PDF destinations are not
         ;; really usable reliably anyway when opening the PDF, we
         ;; don't care what *DOCUMENT-URL-VERSIONS* says.
-        ((typep dref 'section-dref)
-         (format stream "`\\label{~A}`{=latex}~%"
-                 (html4-safe-name (dref-to-anchor-v1 dref))))
         (t
-         (format stream "`\\phantomsection\\label{~A}`{=latex}~%"
-                 (html4-safe-name (dref-to-anchor-v1 dref))))))
+         (write-markdown-pt
+          `((:plain
+             ,@(inline-pandoc-latex
+                (unless (typep dref 'section-dref)
+                  "\\phantomsection")
+                "\\label{"
+                (html4-safe-name (dref-to-anchor-v1 dref))
+                "}")))
+          nil 0 stream))))
 
 (defun anchor-id (dref)
   (if (= (first *document-url-versions*) 1)
@@ -3019,19 +3345,21 @@
 
 ;;; Return the unescaped name of the HTML anchor for DREF. See
 ;;; URLENCODE.
-(defun dref-to-anchor (dref)
-  (with-standard-io-syntax*
-    ;; The locative may not be readable (e.g. methods with EQL
-    ;; specializers with unreadable stuff).
-    (let ((*print-readably* nil))
-      (format nil "~A ~S" (prin1-funny-to-string (dref-name dref))
-              (dref-locative dref)))))
+(defgeneric dref-to-anchor (dref)
+  (:method (dref)
+    (with-standard-io-syntax*
+      ;; The locative may not be readable (e.g. methods with EQL
+      ;; specializers with unreadable stuff).
+      (let ((*print-readably* nil))
+        (format nil "~A ~S" (prin1-funny-to-string (dref-name dref))
+                (dref-locative dref))))))
 
-(defun dref-to-anchor-v1 (dref)
-  (with-standard-io-syntax*
-    (let ((*print-readably* nil))
-      (format nil "(~A ~S)" (prin1-funny-to-string (dref-name dref))
-              (dref-locative dref)))))
+(defgeneric dref-to-anchor-v1 (dref)
+  (:method (dref)
+    (with-standard-io-syntax*
+      (let ((*print-readably* nil))
+        (format nil "(~A ~S)" (prin1-funny-to-string (dref-name dref))
+                (dref-locative dref))))))
 
 (defun dref-to-pax-url (dref)
   (urlencode
@@ -3046,16 +3374,17 @@
      (format nil "pax:~A" (prin1-funny-to-string name)))))
 
 ;;; This is kind of the collective inverse of DREF-TO-PAX-URL and
-;;; NAME-TO-PAX-URL.
+;;; NAME-TO-PAX-URL. PATH must be URLDECODEd.
 (defun definitions-for-pax-url-path (path)
   (with-standard-io-syntax*
     (let ((*print-readably* nil))
       (with-input-from-string (stream path)
-        (let ((name (read-funny stream nil)))
-          (unless name
-            (error "~@<Bad ~S name in PAX URL path ~S~:@>" 'dref::@name path))
-          (let ((urlencoded-path (format nil "pax:~A" (urlencode path)))
-                (drefs (definitions* name))
+        (let ((name (handler-case
+                        (read-funny stream nil)
+                      (error (e)
+                        (error "~@<Bad ~S in PAX URL path ~S.~%~A~:@>"
+                               'dref::@name path e)))))
+          (let ((drefs (definitions* name))
                 (locative-string (trim-whitespace
                                   (read-stream-content-into-string stream))))
             (cond ((zerop (length locative-string))
@@ -3065,17 +3394,19 @@
                    ;; may be unreadable. Just validate the locative
                    ;; type.
                    (unless (validate-parsed-locative-type locative-string)
-                     (error "~@<Bad ~S name in PAX URL path ~S~:@>"
+                     (error "~@<Bad ~S in PAX URL path ~S~:@>"
                             'dref::@locative-type path))
                    (ensure-list
                     ;; Since PATH was generated by DREF-TO-PAX-URL, we
                     ;; can simply require an exact match. This relies
                     ;; on @STABLE-PRINTED-LOCATIVES.
-                    (find urlencoded-path drefs :key #'dref-to-pax-url
-                                                :test #'string=))))))))))
+                    (let ((urlencoded-path (format nil "pax:~A"
+                                                   (urlencode path))))
+                      (find urlencoded-path drefs :key #'dref-to-pax-url
+                            :test #'string=)))))))))))
 
 
-(defvar/autoloaded *document-min-link-hash-length* 4
+(defvar/auto *document-min-link-hash-length* 4
   "Recall that @MARKDOWN/REFLINKs (like `[label][id]`) are used for
   @LINKING. It is desirable to have ids that are short to maintain
   legibility of the generated Markdown, but also stable to reduce the
@@ -3091,13 +3422,13 @@
   This variable has no effect on the HTML generated from Markdown, but
   it can make Markdown output more readable.")
 
-(defun hash-link (string detect-collision-fn
-                  &key (min-n-chars *document-min-link-hash-length*))
+(defun hash-target-anchor (string detect-collision-fn
+                           &key (min-n-chars *document-min-link-hash-length*))
   (let ((hex (byte-array-to-hex-string (md5:md5sum-string string))))
-    (loop for i upfrom min-n-chars below 32
-          do (let ((hash (subseq hex 0 (min 32 i))))
+    (loop for len upfrom min-n-chars upto 32
+          do (let ((hash (subseq hex 0 (min 32 len))))
                (unless (funcall detect-collision-fn hash)
-                 (return-from hash-link hash))))
+                 (return-from hash-target-anchor hash))))
     (assert nil () "MD5 collision detected.")))
 
 (defun byte-array-to-hex-string (byte-array)
@@ -3113,116 +3444,115 @@
     s))
 
 
-(defvar/autoloaded *document-mark-up-signatures* t
+(defvar/auto *document-mark-up-signatures* t
   "When true, some things such as function names and arglists are
   rendered as bold and italic. In @HTML-OUTPUT and @PDF-OUTPUT,
   locative types become links to sources (if :SOURCE-URI-FN is
   provided, see @PAGES), and the symbol becomes a self-link for your
   permalinking pleasure.
 
-  For example, a reference is rendered in Markdown roughly as:
+  For example, a reference is rendered in Markdown roughly as
 
       - [function] foo x y
 
-  With this option on, the above becomes:
+  With this option on, the above becomes
 
       - [function] **foo** *x y*
 
   Also, in HTML `**foo**` will be a link to that very entry and
   `[function]` may turn into a link to sources.")
 
-(defun mark-up-signatures-p ()
+(defun mark-up-signatures-with-links-p ()
   (and *document-mark-up-signatures*
        ;; KLUDGE: GitHub has trouble displaying things like
        ;; '`*package*`, so disable this Markdown.
        (member *format* '(:html :pdf))))
 
-;;; PRINT DREF to STREAM as:
+;;; PRINT DREF to STREAM as
 ;;;
 ;;;     - [locative-type] name
 ;;;
 ;;; When generating HTML, link NAME to the anchor of DREF.
-(defun/autoloaded print-dref-bullet (dref stream)
-  (let* ((locative-type (string-downcase (xref-locative-type dref)))
-         (label (dref-bullet-label dref))
-         (md-locative-type (escape-markdown locative-type)))
-    (if (not *document-mark-up-signatures*)
-        (format stream
-                ;; Escape if we must. Otherwise, do not clutter the output.
-                (if (or (eq *format* :pdf)
-                        (eq *subformat* :plain))
-                    "- \\[~A] ~A"
-                    "- [~A] ~A")
-                md-locative-type (escape-markdown label))
-        (ecase *format*
-          ((:html)
-           (let ((source-uri (source-uri dref)))
-             ;; When *DOCUMENT-OPEN-LINKING* (this includes (EQ
-             ;; *SUBFORMAT* :W3M)), the name is linked to the a
-             ;; pax: URL (which opens a separate page), else they
-             ;; are self-links.
-             (cond ((eq *subformat* :w3m)
-                    (assert *document-open-linking*)
-                    (format stream "- **\\[~A]** [~A](~A)"
-                            md-locative-type label
-                            (finalize-pax-url (dref-to-pax-url dref))))
-                   (*document-open-linking*
-                    (format stream
-                            "- <span class=reference-bullet>~
-                            <span class=reference>~
-                            <span class=\"locative-type\">~
-                            ~@[<a href=\"~A\" title=\"Edit in Emacs\">~]~
-                            \\[~A]~:[~;</a>~]~
-                            </span> ~
-                            <span class=\"reference-object\">[~A](~A)</span>~
-                            </span>"
-                            source-uri md-locative-type source-uri label
-                            (finalize-pax-url (dref-to-pax-url dref))))
-                   (t
-                    (format stream
-                            "- <span class=reference-bullet>~
-                            <span class=reference>~
-                            <span class=\"locative-type\">~
-                            ~@[<a href=\"~A\">~]\\[~A]~:[~;</a>~]~
-                            </span> ~
-                            <span class=\"reference-object\">[~A](#~A)</span>~
-                            </span>"
-                            source-uri md-locative-type source-uri label
-                            (urlencode (dref-to-anchor dref)))))))
-          ((:pdf)
-           (let ((source-uri (source-uri dref)))
-             (format stream "- ")
-             (if source-uri
-                 (format stream
-                         "`\\paxlocativetypewithsource{~A}{~A}`{=latex}"
-                         (escape-tex source-uri) (escape-tex locative-type))
-                 (format stream "`\\paxlocativetype{~A}`{=latex}"
-                         (escape-tex locative-type)))
-             (format stream "`\\paxname{~A}`{=latex}" (escape-tex label))))
-          ((:markdown)
-           (if *subformat*
-               (format stream "- \\[~A\\] ~A" locative-type
-                       (escape-markdown label))
-               (format stream "- [~A] ~A" locative-type (bold label nil))))
-          ((nil))))))
+(defun/auto print-dref-bullet (dref stream)
+  (let ((label-pt (dref-bullet-label dref))
+        (locative-type (string-downcase (xref-locative-type dref))))
+    (write-markdown-pt
+     `((:bullet-list
+        (:list-item
+         ,(if (not *document-mark-up-signatures*)
+              `(:plain "[" ,locative-type "] " ,@label-pt)
+              (ecase *format*
+                ((:html)
+                 (let ((source-uri (source-uri dref)))
+                   `(:plain
+                     ,@(unless (eq *subformat* :w3m)
+                         `((:raw-html "<span class=dref-bullet>")
+                           (:raw-html "<span class=dref>")
+                           (:raw-html "<span class=\"locative-type\">")
+                           ,@(when source-uri
+                               `((:raw-html
+                                  ,(format nil "<a href=~S title=~S>"
+                                           source-uri
+                                           (if (browsingp)
+                                               "Edit in Emacs"
+                                               "View definition")))))))
+                     (:plain ,(format nil "[~A]" locative-type))
+                     ,@(unless (eq *subformat* :w3m)
+                         `(,@(when source-uri
+                               '((:raw-html "</a>")))
+                           (:raw-html "</span> ")
+                           (:raw-html "<span class=\"dref-name\">")))
+                     " "
+                     (:explicit-link :label ,label-pt
+                      :source ,(if (livep)
+                                   ;; Link to a separate pax: page.
+                                   (finalize-pax-url (dref-to-pax-url dref))
+                                   ;; Link to self within the page.
+                                   (format nil "#~A"
+                                           (urlencode (dref-to-anchor dref)))))
+                     ,@(unless (eq *subformat* :w3m)
+                         '((:raw-html "</span>")
+                           (:raw-html "</span>"))))))
+                ((:pdf)
+                 (let ((source-uri (source-uri dref)))
+                   `(:plain
+                     ,@(if source-uri
+                           (inline-pandoc-latex
+                            "\\paxlocativetypewithsource{"
+                            (escape-tex source-uri)
+                            "}{"
+                            (escape-tex locative-type)
+                            "}")
+                           (inline-pandoc-latex
+                            "\\paxlocativetype{"
+                            (escape-tex locative-type)
+                            "}"))
+                     ,@(inline-pandoc-latex
+                        "\\paxname{"
+                        (escape-tex
+                         (trim-whitespace
+                          (print-markdown label-pt nil :format :plain)))
+                        "}"))))
+                ((:markdown)
+                 `(:plain ,(format nil "[~A] " locative-type)
+                   (:strong ,@label-pt)))
+                ((nil)))))))
+     nil 0 stream)))
 
 (defun dref-bullet-label (dref)
   (let ((title (doctitle dref)))
     (if title
         (document-title title :dref dref
                         ;; Emphasis is set in the context.
-                        :deemph t)
-        (let ((name (prin1-to-string* (xref-name dref))))
-          (if (eq *subformat* :plain)
-              name
-              (escape-markdown name))))))
+                        :deemph t :format nil)
+        (list (prin1-to-string* (xref-name dref))))))
 
 (defun print-end-bullet (stream)
-  (if (and (eq *format* :html)
-           (not (eq *subformat* :w3m)))
-      ;; end "reference-bullet" span
-      (format stream "</span>~%")
-      (format stream "~%")))
+  (when (and (eq *format* :html)
+             (not (eq *subformat* :w3m)))
+    ;; End the "dref-bullet" span left open by PRINT-DREF-BULLET
+    (write-markdown-pt '((:plain (:raw-html "</span>"))) nil 0 stream))
+  (%ensure-md-paragraph stream))
 
 (defun source-uri (reference)
   (let ((fn (page-source-uri-fn *page*)))
@@ -3230,23 +3560,22 @@
         (funcall fn reference)
         nil)))
 
-(defvar *print-arglist-key* nil)
-
 (defun print-arglist (arglist stream)
-  (let* ((string (if (stringp arglist)
-                     ;; must be escaped Markdown
-                     arglist
-                     (arglist-to-markdown arglist)))
-         (string (if *print-arglist-key*
-                     (funcall *print-arglist-key* string)
-                     string)))
-    (cond ((not *document-mark-up-signatures*)
-           (format stream "~A" string))
-          ((and (eq *format* :html)
-                (not (eq *subformat* :w3m)))
-           (format stream "<span class=\"locative-args\">~A</span>" string))
-          (t
-           (italic string stream)))))
+  (let* ((tree (if (stringp arglist)
+                   (parse-markdown arglist)
+                   (arglist-to-tree arglist))))
+    (write-markdown-pt
+     (cond ((not *document-mark-up-signatures*)
+            tree)
+           ((and (eq *format* :html)
+                 (not (eq *subformat* :w3m)))
+            `((:plain
+               (:raw-html "<span class=\"arglist\">")
+               ,@tree
+               (:raw-html "</span>"))))
+           (t
+            `((:plain (:emph ,@tree)))))
+     nil 0 stream)))
 
 ;;; Print a lambda list of any kind (ordinary, macro, etc) or a method
 ;;; arglist to a string. Arg names are printed without the package
@@ -3257,59 +3586,97 @@
 ;;; (:method (x string) y (z (eql 7)) ...)
 ;;;
 ;;; else the specializers are printed without package information.
-(defun arglist-to-markdown (arglist)
-  (with-output-to-string (out)
-    (multiple-value-bind (methodp arglist)
-        (if (eq (first arglist) :method)
-            (values t (rest arglist))
-            (values nil arglist))
-      (let ((*print-pretty* t)
-            (*print-right-margin* 80))
-        (labels
-            ((resolve* (object)
-               (if (mark-up-signatures-p)
-                   (codify-and-link (prin1-to-markdown object))
-                   (prin1-to-markdown object)))
-             (print-arg (arg level)
+(defun arglist-to-tree (arglist)
+  (multiple-value-bind (methodp arglist)
+      (if (eq (first arglist) :method)
+          (values t (rest arglist))
+          (values nil arglist))
+    ;; The pretty printing settings do not apply to the arglist as a
+    ;; single object but to its parts printed individually.
+    (let ((*print-pretty* t)
+          (*print-right-margin* 80)
+          (children ()))
+      (labels
+          ((add (&rest args)
+             (dolist (arg args)
+               (push arg children)))
+           (resolve* (object)
+             (if (mark-up-signatures-with-links-p)
+                 (apply #'add (arglist-object-to-md-trees object))
+                 (add (prin1-to-string* object))))
+           (add-arg (arg level)
+             (declare (special *nesting-possible-p*))
+             (cond ((member arg '(&key &optional &rest &body))
+                    (when (member arg '(&key &optional))
+                      (setq *nesting-possible-p* nil))
+                    (add (prin1-to-string* arg)))
+                   ((symbolp arg)
+                    (add (maybe-downcase-all-uppercase-code
+                          (if (keywordp arg)
+                              (prin1-to-string arg)
+                              (symbol-name arg)))))
+                   ((atom arg)
+                    (add (prin1-to-string* arg)))
+                   (*nesting-possible-p*
+                    (add-arglist arg (1+ level)))
+                   ;; &KEY or &OPTIONAL default values
+                   ((<= (length arg) 3)
+                    (let ((print-name
+                            (maybe-downcase-all-uppercase-code
+                             (symbol-name
+                              (if (consp (first arg))
+                                  ;; Find :X in ((:X *X*) 7).
+                                  (caar arg)
+                                  (first arg))))))
+                      (cond ((second arg)
+                             ;; (X 7 XP) or (X 7) renders as (X 7)
+                             (add "(" print-name " ")
+                             (resolve* (second arg))
+                             (add ")"))
+                            (t
+                             ;; (X NIL XP), (X NIL), (X) renders as X
+                             (add print-name)))))
+                   (t
+                    (add (prin1-to-string* arg)))))
+           (add-arglist (arglist level)
+             (let ((*nesting-possible-p* (not methodp)))
                (declare (special *nesting-possible-p*))
-               (cond ((member arg '(&key &optional &rest &body))
-                      (when (member arg '(&key &optional))
-                        (setq *nesting-possible-p* nil))
-                      (format out "~A" (prin1-to-markdown arg)))
-                     ((symbolp arg)
-                      (format out "~A"
-                              (escape-markdown
-                               (maybe-downcase-all-uppercase-code
-                                (symbol-name arg)))))
-                     ((atom arg)
-                      (format out "~A" (prin1-to-markdown arg)))
-                     (*nesting-possible-p*
-                      (print-arglist arg (1+ level)))
-                     (t
-                      (if (symbolp (first arg))
-                          (format out "(~A~{ ~A~})"
-                                  (escape-markdown
-                                   (maybe-downcase-all-uppercase-code
-                                    (symbol-name (first arg))))
-                                  (mapcar #'resolve* (rest arg)))
-                          (format out "~A" (prin1-to-markdown arg))))))
-             (print-arglist (arglist level)
-               (let ((*nesting-possible-p* (not methodp)))
-                 (declare (special *nesting-possible-p*))
-                 (unless (= level 0)
-                   (format out "("))
-                 (loop for i upfrom 0
-                       for rest on arglist
-                       do (unless (zerop i)
-                            (format out " "))
-                          (print-arg (car rest) level)
-                          ;; Handle (&WHOLE FORM NAME . ARGS) and similar.
-                          (unless (listp (cdr rest))
-                            (format out " . ")
-                            (print-arg (cdr rest) level)))
-                 (unless (= level 0)
-                   (format out ")")))))
-          (print-arglist arglist 0))))))
+               (unless (= level 0)
+                 (add "("))
+               (loop for i upfrom 0
+                     for rest on arglist
+                     do (when (eq (first rest) '&aux)
+                          (return))
+                        (unless (zerop i)
+                          (add " "))
+                        (add-arg (car rest) level)
+                        ;; Handle (&WHOLE FORM NAME . ARGS) and similar.
+                        (unless (listp (cdr rest))
+                          (add " . ")
+                          (add-arg (cdr rest) level)))
+               (unless (= level 0)
+                 (add ")")))))
+        (add-arglist arglist 0)
+        `((:plain ,@(nreverse children)))))))
+
+(defun arglist-object-to-md-trees (object)
+  (let* ((*document-uppercase-is-code* t)
+         (tree (unwrap-plain-md
+                (codify-and-link-tree
+                 (parse-markdown
+                  (let ((*document-downcase-uppercase-code* nil))
+                    (prin1-to-markdown object)))))))
+    ;; Remove inline code because if we want to typeset the entire
+    ;; arglist in monospace, then it's redundant, and if we don't,
+    ;; then it's just bad.
+    (map-markdown-parse-tree '(:code)
+                             '(:verbatim :image :mailto :reference :raw-html)
+                             nil
+                             (lambda (parent tree)
+                               (declare (ignore parent))
+                               (assert (parse-tree-p tree :code))
+                               (values (rest tree) nil t))
+                             tree)))
 
 (defun map-dotted (fn list*)
   (if (listp list*)
@@ -3327,13 +3694,20 @@
     (apply #'append (reverse results))))
 
 
-(defvar/autoloaded *document-base-url* nil
+(defvar/auto *document-base-url* nil
   """When *DOCUMENT-BASE-URL* is non-NIL, this is prepended to all
-  Markdown relative URLs. It must be a valid URL without no query and
-  fragment parts (that is, _http://lisp.org/doc/_ but not
-  _http://lisp.org/doc?a=1_ or _http://lisp.org/doc#fragment_). Note
-  that intra-page links using only URL fragments (e.g. and explicit
-  HTML links (e.g. `<a href="...">`) in Markdown are not
+  Markdown relative URLs. It must be a valid URL without query or
+  fragment parts. For example,
+
+      http://lisp.org/doc/
+
+  but not either of the following:
+
+      http://lisp.org/doc?a=1
+      http://lisp.org/doc#fragment.
+
+  Note that intra-page links using only URL fragments (e.g. and
+  explicit HTML links (e.g. `<a href="...">`) in Markdown are not
   affected.""")
 
 (defun add-base-url (parse-tree)
@@ -3349,7 +3723,7 @@
                             (append-to-url *document-base-url* source)))
                     tree)))))
         (multiple-value-bind (scheme authority path query fragment)
-            (parse-url *document-base-url*)
+            (split-url *document-base-url*)
           (declare (ignore path))
           (unless (and scheme authority (null query) (null fragment))
             (error "~@<~S should have scheme and authority ~
@@ -3376,7 +3750,7 @@
   - Two backslashes right after an opening backtick turns autolinking
     and downcasing off. Use this for things that are not Lisp code but
     which need to be in a monospace font."""
-  """In the following examples capital C/D/A letters mark the presence,
+  """In the following examples, capital C/D/A letters mark the presence,
   and a/b/c the absence of codification, downcasing, and autolinking
   assuming all these features are enabled by
   *DOCUMENT-UPPERCASE-IS-CODE*, *DOCUMENT-DOWNCASE-UPPERCASE-CODE*,
@@ -3385,7 +3759,7 @@
       DOCUMENT                => [`document`][1234]    (CDA)
       \DOCUMENT               => DOCUMENT              (cda)
       `\DOCUMENT`             => `document`            (CDa)
-      `\\DOCUMENT`            => `DOCUMENT`            (CdA)
+      `\\DOCUMENT`            => `DOCUMENT`            (Cda)
       [DOCUMENT][]            => [`document`][1234]    (CDA)
       [\DOCUMENT][]           => [DOCUMENT][1234]      (cdA)
       [`\DOCUMENT`][]         => [`document`][1234]    (CDA) *
@@ -3393,8 +3767,8 @@
       [DOCUMENT][dislocated]  => `document`            (CDa)
 
   Note that in the example marked with `\*`, the single backslash,
-  that would normally turn autolinking off, is ignored because it is
-  in an explicit link.""")
+  that would normally turn autolinking off is ignored because it is in
+  an explicit link.""")
 
 
 (defsection @document-implementation-notes
@@ -3413,11 +3787,26 @@
 
 
 (defun pax-std-env (fn)
-  ;; FIXME: Add all others too.
-  (let ((*document-downcase-uppercase-code* nil)
-        (*document-transcribe-check-consistency* (featurep :sbcl))
-        (*package* *package*))
-    (handler-bind ((warning #'muffle-warning))
-      (unwind-protect
-           (funcall fn)
-        (unintern '@example-section :pax)))))
+  (standard-transcribe-dynenv
+   (lambda ()
+     (let ((*document-downcase-uppercase-code* nil)
+           (*document-index-sections* :homeless-documentable)
+           (*transcribe-check-consistency* (featurep :sbcl))
+           (*browse-safe-functions* *browse-safe-functions*))
+       ;; KLUDGE: There are multiple transcripts that rely on these
+       ;; definitions, but they cannot be left around because they are
+       ;; recognized by @BROWSING-LIVE-DOCUMENTATION as "PAX Entry
+       ;; Points".
+       (defsection @test (:title "Test" :export nil)
+         (@famous-people section)
+         (einsum function))
+       (defsection @famous-people (:title "Famous People"
+                                   :concepts (@albert-einstein))
+         "Let's start with one the most famous, Albert Einstein.")
+       (unwind-protect
+            (funcall fn)
+         (locally
+             (declare (special @test @famous-people @random))
+           (setq @test nil)
+           (setq @famous-people nil)
+           (setq @random nil)))))))

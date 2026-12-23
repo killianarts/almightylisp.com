@@ -12,8 +12,8 @@
   `apropos-command` and other online help commands in Emacs, for which
   direct parallels are provided.
 
-  Still, even without Emacs and @SLIME, limited functionality can be
-  accessed through @PAX-LIVE-HOME-PAGE by starting the live
+  Still, even without Emacs and @SLIME or @SLY, limited functionality
+  is available through the @PAX-LIVE-HOME-PAGE by starting the live
   documentation web server [manually][ensure-web-server].
 
   If @EMACS-SETUP has been done, the Elisp function
@@ -40,38 +40,40 @@
     LISP-LOCATIVE-TYPES because it doesn't need SOURCE-LOCATION.
 
       This also means that completion works for [CLHS][locative]
-      definitions:
+      definitions. The following examples show completion prefixes and
+      the matches found:
 
-      - `\"lambda list<TAB>` lists `"lambda list"` and `"lambda list
-        keywords"`, both HyperSpec glossary entries. This is similar
-        to `common-lisp-hyperspec-glossary-term` in Elisp but also
-        works for HyperSpec section titles.
+      - `"lambda list<TAB>` /LISTS `"lambda list"` and `"lambda
+        list keywords"`, both HyperSpec glossary entries. This is
+         similar to `common-lisp-hyperspec-glossary-term` in Elisp but
+        also works for HyperSpec section titles.
 
-      - `\"#<TAB>` lists all sharpsign reader macros (similar to
+      - `\\"#<TAB>` /LISTS all sharpsign reader macros (similar to
         `common-lisp-hyperspec-lookup-reader-macro` in Elisp).
 
-      - `\"~<TAB>` lists all CL:FORMAT directives (similar to
+      - `\\"~<TAB>` /LISTS all CL:FORMAT directives (similar to
         `common-lisp-hyperspec-format` in Elisp).
 
-      - `\"loop:~<TAB>` lists all [loop keywords][clhs].
+      - `"loop:~<TAB>` /LISTS all [loop keywords][clhs].
 
   - It works in non-`lisp-mode` buffers by reinterpreting a few lines
     of text surrounding point as lisp code (hence the suggested
-    _global_ binding).
+    _global_ binding) in package `MGL-PAX`.
 
   - It supports fragment syntax at the prompt:
 
-          NAME LOCATIVE FRAGMENT-NAME FRAGMENT-LOCATIVE
+          <name> <locative> <fragment-name> <fragment-locative>
 
-      This is like `NAME LOCATIVE`, but the browser scrolls to the
-      definition of `FRAGMENT-NAME FRAGMENT-LOCATIVE` within that
+      This is like `<NAME> <LOCATIVE>`, but the browser scrolls to the
+      definition of `<FRAGMENT-NAME> <FRAGMENT-LOCATIVE>` within that
       page.
 
       For example, entering this at the prompt will generate the
       entire PAX manual as a single page and scroll to the very
       section you are reading within it:
 
-          pax::@pax-manual pax:section pax::@browsing-live-documentation pax:section
+          pax::@pax-manual pax:section pax::@browsing-live-documentation
+          pax:section
 
   - If the empty string is entered at the prompt, and there is no
     existing w3m buffer or w3m is not used, then @PAX-LIVE-HOME-PAGE
@@ -81,10 +83,90 @@
   The convenience function
   `mgl-pax-current-definition-toggle-view` (`C-c C-d c`) documents the
   definition with point in it."""
+  (browsingp function)
+  (*browse-context* variable)
   (@browsing-with-w3m section)
   (@browsing-with-other-browsers section)
   (@apropos section)
-  (@pax-live-home-page section))
+  (@pax-live-home-page section)
+  (@browsing-dynamic-content section))
+
+(defvar *browsing* nil)
+
+(defun/auto browsingp ()
+  """Whether we are @BROWSING-LIVE-DOCUMENTATION.
+  Useful when @EXTENDING-DOCUMENT or dynamically generating
+  documentation with DEFSECTION's :SPLICE.
+
+  When this is true and *BROWSE-CONTEXT* is NIL, all definitions
+  present in the running Lisp are @LINKABLE, and they are linked to
+  with magic `pax:` URLs."""
+  *browsing*)
+
+(defvar/auto *browse-context* nil
+  "Controls the linking behaviour when BROWSINGP and affects LIVEP.
+  Its purpose is to make it easier to see live how offline, generated
+  documentation would turn out.
+
+  When NIL, live browsing will allow linking to all definitions in the
+  running Lisp.
+
+  When non-NIL, it is interpreted as a @DOCUMENTABLE, and live
+  browsing will link only to definitions reachable from it.
+
+  For convenience, the value :PAX-WORLD is equivalent to listing all
+  [registered][ register-doc-in-pax-world] sections.")
+
+(defvar *browse-context-definitions* ())
+
+(defvar *document/live-extra-args* ())
+
+(declaim (special *browsing*))
+
+(defun document/live (documentable &rest args)
+  (with-sections-cache ()
+    (let ((*document-url-versions* '(2))
+          (*browsing* t)
+          (*browse-context-definitions*
+            (when *browse-context*
+              (reachable-definitions
+               (if (eq *browse-context* :pax-world)
+                   (sections-registered-in-pax-world)
+                   *browse-context*)))))
+      (apply #'document documentable
+             (append args (list :format (or *subformat* :html))
+                     *document/live-extra-args*)))))
+
+(defun maybe-add-targets-for-live-definitions ()
+  (dolist (dref *browse-context-definitions*)
+    (set-target (dref-ht-key dref)
+                (make-target
+                 :dref dref
+                 ;; If DREF is reachable from the documentable being
+                 ;; browsed, then it is on the single page being
+                 ;; generated live. In that case, maybe the following
+                 ;; should emulate single-page offline behaviour and
+                 ;; set the page to (FORMAT NIL "#~A" (ANCHOR-ID
+                 ;; DREF)) so that clicking on a heading (or its
+                 ;; permalink) doesn't open a new page.
+                 :page (finalize-pax-url (dref-to-pax-url dref))))))
+
+(defun reachable-definitions (documentable)
+  (let ((ht (make-hash-table :test #'equal)))
+    (labels ((recurse (dref level)
+               (unless (gethash (dref-ht-key dref) ht)
+                 (setf (gethash (dref-ht-key dref) ht) dref)
+                 (when (typep dref 'section-dref)
+                   (dolist (entry (section-entries (resolve dref)))
+                     (when-let (child (and (typep entry 'xref)
+                                           (locate entry nil)))
+                       (recurse child (1+ level))))))))
+      (map-documentable (lambda (object)
+                          (when-let (dref (locate object nil))
+                            (recurse dref 0)))
+                        documentable))
+    (hash-table-values ht)))
+
 
 (define-glossary-term @w3m-key-bindings
     (:title "w3m's default key bindings"
@@ -112,8 +194,8 @@
 
   - `p` moves to the previous PAX definition on the page.
 
-  - `u` follows the first `Up:` link (to the first containing
-    [SECTION][class]) if any.
+  - `u` follows the first `Up:` link (to the first containing SECTION)
+    if any.
 
   - `\\U` is like `u` but positions the cursor at the top of the page.
 
@@ -121,8 +203,7 @@
     under the cursor or the first one above it).
 
   - `\\V` visits the source location of the first definition on the
-    page.
-  """)
+    page.""")
 
 (defsection @browsing-with-other-browsers
     (:title "Browsing with Other Browsers")
@@ -146,12 +227,12 @@
   source location. For sections, clicking on the lambda link will do
   the same (see *DOCUMENT-FANCY-HTML-NAVIGATION*).
 
-  Finally, note that the URLs exposed by the web server are subject to
+  Finally, note that the \URLs exposed by the web server are subject to
   change, and even the port used may vary by session if the Elisp
   variable `mgl-pax-web-server-port` is nil."""
   (*browse-html-style* variable))
 
-(defvar/autoloaded *browse-html-style* :charter
+(defvar/auto *browse-html-style* :charter
   "The HTML style to use for browsing live documentation. Affects only
   non-w3m browsers. See *DOCUMENT-HTML-DEFAULT-STYLE* for the possible
   values.
@@ -160,11 +241,15 @@
   the browser (often `C-<f5>`).")
 
 (defun document-for-emacs (pax*-url output &optional *document-hyperspec-root*)
-  (swank/backend:converting-errors-to-error-location
-    (swank::with-buffer-syntax (swank::*buffer-package*)
-      ;; This is called only for `w3m' and `precheck'. See below.
-      (let ((*subformat* (if (uiop:directory-exists-p output) :w3m nil)))
-        `(:url ,(document-pax*-url pax*-url output))))))
+  (with-swank-compatibility ()
+    (swank/backend:converting-errors-to-error-location
+      (swank::with-buffer-syntax (swank::*buffer-package*)
+        (with-sections-cache ()
+          ;; This is called only for `w3m' and `precheck'. See below.
+          (let ((value (document-pax*-url pax*-url output)))
+            (etypecase value
+              (cons value)
+              ((or string null) `(:url ,value)))))))))
 
 ;;; Write documentation of PAX*-URL into OUTPUT. Return the (:URL
 ;;; <URL>) to visit or (:ERROR <STRING>). PAX*-URL may be a `pax:',
@@ -186,18 +271,21 @@
 ;;;    `w3m' case.
 (defun document-pax*-url (url output)
   (declare (type (or pathname string null) output))
-  (multiple-value-bind (scheme authority path query fragment) (parse-url url)
-    ;; The only QUERY is PKG handled by the web server.
-    (declare (ignore query))
-    (let ((place (cond ((string= scheme "pax")
-                        (document-pax-url path output))
-                       ((string= scheme "pax-eval")
-                        (document-pax-eval-url path output))
-                       ((string= scheme "pax-wall")
-                        (document-pax-wall-url url path output))
-                       (t
-                        (assert nil)))))
-      (return-url place scheme authority path fragment))))
+  (let ((*subformat* (if (uiop:directory-exists-p output) :w3m nil)))
+    (multiple-value-bind (scheme authority path query fragment) (split-url url)
+      ;; The only QUERY is PKG handled by the web server.
+      (declare (ignore query))
+      (let ((place (cond ((string= scheme "pax")
+                          (document-pax-url path output))
+                         ((string= scheme "pax-eval")
+                          (document-pax-eval-url path output))
+                         ((string= scheme "pax-wall")
+                          (document-pax-wall-url url path output))
+                         (t
+                          (assert nil)))))
+        (if (consp place)
+            place
+            (return-url place scheme authority path fragment))))))
 
 (defun return-url (place scheme authority path fragment)
   (declare (type (or string pathname null) place))
@@ -212,38 +300,40 @@
       ;; Redirect to external or a PAX URL.
       ((stringp place)
        (multiple-value-bind (p-scheme p-authority p-path p-query p-fragment)
-           (parse-url place)
+           (split-url place :default-scheme "file")
          ;; Add the canonicalized fragment when redirecting to a PAX URL.
          (cond ((string= p-scheme "pax")
                 (assert (null p-authority))
                 (assert (null p-query))
                 (assert (null p-fragment))
-                (make-url :scheme p-scheme :path p-path
-                          :encoded-query query :fragment fragment))
+                (unsplit-url :scheme p-scheme :path p-path
+                             :query query :fragment fragment))
                (t
-                place))))
+                (unsplit-url :scheme p-scheme :authority p-authority
+                             :path p-path :query p-query
+                             :fragment p-fragment)))))
       ;; Output was written to this file.
       ((pathnamep place)
        (multiple-value-bind (f-scheme f-authority f-path f-query f-fragment)
-           (parse-url (pathname-to-file-url place))
+           (split-url (pathname-to-file-url place))
          (assert (string= f-scheme "file"))
          (assert (null f-authority))
          (assert (null f-query))
          (assert (null f-fragment))
-         (make-url :scheme "file" :path f-path
-                   :encoded-query query :fragment fragment)))
+         (unsplit-url :scheme "file" :path f-path
+                      :query query :fragment fragment)))
       ;; OUTPUT was NIL and there was no redirection to an external
       ;; URL.
       ((null place)
        ;; Return the original PAX URL with the package in QUERY and a
        ;; possibly updated FRAGMENT.
-       (make-url :scheme scheme :authority authority :path path
-                 :encoded-query query :fragment fragment)))))
+       (unsplit-url :scheme scheme :authority authority :path path
+                    :query query :fragment fragment)))))
 
 (defun canonicalize-pax-url-fragment (fragment)
-  (let ((dref (parse-dref fragment)))
+  (let ((dref (parse-dref (urldecode fragment))))
     (if dref
-        (dref-to-anchor dref)
+        (urlencode (dref-to-anchor dref))
         fragment)))
 
 (defun filename-for-pax-url (output pax-url)
@@ -284,17 +374,25 @@
 
 
 ;;;; Handling of "pax-wall:" URLs. WALL is the acronym of
-;;;; Word-And-Locatives-List (also, see the WALL type).
+;;;; Word-And-Locatives-List (see also the WALL type).
 
 ;;; pax-wall:<URLENCODED-STRINGIFIED-WALL>. The list is encoded in an
 ;;; URL to make the Elisp side simpler as what to document goes
 ;;; through `mgl-pax-w3m-goto-url'.
-(defun document-pax-wall-url (pax-url path dirname)
-  (let* ((wall (read-from-string path))
+(defun document-pax-wall-url (pax-url url-path dirname)
+  (let* ((path (urldecode url-path))
+         (wall (read-from-string path))
          (definitions (definitions-of-wall wall :definitions #'definitions*)))
     (case (length definitions)
-      ((0) (error "No definitions for ~{~S~^ or ~} (in ~S)."
-                  (mapcar #'first wall) (package-name *package*)))
+      ((0) `(:error
+             ,(format nil "No definition for ~{~S~^ or ~} in package ~S"
+                      (mapcar (lambda (wall)
+                                (shorten-string (squeeze-whitespace
+                                                 (substitute #\Space #\Newline
+                                                             (first wall)))
+                                                :n-chars 76 :ellipsis " ..."))
+                              wall)
+                      (package-name *package*))))
       ((1) (document-for-emacs/reference (first definitions) dirname))
       (t (document-for-emacs/ambiguous
           definitions pax-url
@@ -302,40 +400,99 @@
           dirname)))))
 
 
-;;;; Handling of "pax-eval:" URLs
+(defsection @browsing-dynamic-content (:title "Browsing Dynamic Content")
+  """Both @APROPOS and @PAX-LIVE-HOME-PAGE generate dynamic content via
+  the `pax-eval:` mechanism, which allows certain functions to be
+  evaluated with literal arguments.
 
-(defun document-pax-eval-url (path output)
-  (let* ((form (read-from-string (urldecode path)))
-         (stuff (pax-eval form)))
-    (when output
-      (let* ((url-path (with-standard-io-syntax*
-                         (prin1-to-string form)))
-             (filename (filename-for-pax-url
-                        output
-                        (format nil "pax-eval:~A" (urlencode url-path)))))
-        (document/open/file filename stuff :title path)
-        filename))))
+  The following example demonstrates the basic mechanics. We define
+  `GENERATE-RANDOM`, which returns a @DOCUMENTABLE (a single string
+  here). Next, we tell the web server that this function is safe to
+  call when processing a `pax-eval:` \URL. Finally, we define a
+  section that dynamically generates content with DEFSECTION's :SPLICE
+  feature. This content includes a `pax-eval:` link to
+  `GENERATE-RANDOM`.
+
+  ```
+  (defun generate-random (limit)
+    (format nil "Your random number is ~S.~%" (random limit)))
+
+  (pushnew 'generate-random *browse-safe-functions*)
+
+  (defsection @random (:export nil)
+    :splice (list (if (livep)
+                      (format nil "[Get a random number](~A)"
+                              (make-pax-eval-url `(generate-random 10)))
+                      "Cannot generate dynamic offline documentation")))
+  ```"""
+  :splice (list
+           (if (livep)
+               (format nil "This is how it looks live:~%~
+                       [Get a random number](~A)"
+                       (make-pax-eval-url `(generate-random 10)))
+               "> /NOTE In live documentation, you could play with the above
+               > example right here."))
+  (make-pax-eval-url function)
+  (*browse-safe-functions* variable)
+  (livep function))
+
+(defun generate-random (limit)
+  (format nil "Your random number is ~S.~%" (random limit)))
+
+(defun make-pax-eval-url (form)
+  """Return a `pax-eval:` \URL that, when visited, calls `(APPLY (FIRST
+  FORM) (REST FORM))` and DOCUMENTs the returned @DOCUMENTABLE.
+
+  Using APPLY this way is like EVAL, but it does not evaluate the
+  arguments. To tighten security further, an error is signalled
+  if `(FIRST FORM)` is not among *BROWSE-SAFE-FUNCTIONS*.
+
+  > /NOTE The returned value depends on whether one is
+  > @BROWSING-WITH-W3M."""
+  (finalize-pax-url
+   (format nil "pax-eval:~A" (urlencode (pax-eval-form-to-string form)))))
+
+(defvar/auto *browse-safe-functions*
+  '(pax-live-home-page pax-apropos* generate-random)
+  """A list of symbols naming functions which are allowed to be
+  evaluated through `pax-eval:` \URLs.
+
+  The default lists functions necessary for the dynamically generated
+  @PAX-LIVE-HOME-PAGE and the @APROPOS result pages.""")
 
 (defun pax-eval (form)
   ;; For the sake of MGL-PAX/WEB, don't allow arbitrary evaluations.
   (unless (and (listp form)
-               (member (first form) '(pax-apropos* pax-live-home-page))
-               (every (lambda (arg)
-                        (and (constantp arg)
-                             (or (not (symbolp arg))
-                                 (allowed-to-evaluate-symbol-p arg))))
-                      (rest form)))
+               (member (first form) *browse-safe-functions*))
     (error "Not allowed to evaluate ~S." form))
-  (eval form))
+  (apply (first form) (rest form)))
 
-(defun allowed-to-evaluate-symbol-p (symbol)
-  (or (keywordp symbol)
-      (member symbol '(nil t))))
+(defun document-pax-eval-url (url-path output)
+  (let* ((path (urldecode url-path))
+         (form (let ((*read-eval* nil))
+                 (read-from-string path)))
+         (stuff (pax-eval form)))
+    (when output
+      (let* ((canonical-path (pax-eval-form-to-string form))
+             (filename (filename-for-pax-url
+                        output
+                        (format nil "pax-eval:~A" (urlencode canonical-path)))))
+        (document/live/file filename stuff :title path)
+        filename))))
 
-(defun make-pax-eval-url (form)
-  (finalize-pax-url (format nil "pax-eval:~A"
-                            (urlencode (with-standard-io-syntax*
-                                         (prin1-to-string form))))))
+(defun pax-eval-form-to-string (form)
+  (with-standard-io-syntax*
+    ;; Avoid mentions of BASE-CHAR and such.
+    (let ((*print-readably* nil))
+      (prin1-to-string form))))
+
+(defun/auto livep ()
+  """User-defined dynamically generated content is advised to
+  be guarded by LIVEP. This way, setting *BROWSE-CONTEXT* can serve
+  its purpose.
+
+  This is (AND (BROWSINGP) (NULL *BROWSE-CONTEXT*))."""
+  (and (browsingp) (null *browse-context*)))
 
 
 ;;;; Handling of "pax:" URLs
@@ -348,21 +505,22 @@
              (format stream "~@<~?~:@>" (message-of condition)
                      (message-args-of condition)))))
 
-(defun document-pax-url (path output)
-  (unless path
+(defun document-pax-url (url-path output)
+  (unless url-path
     (error "Nothing to document."))
-  (let ((drefs (or
-                ;; This handles PAX URLs generated by DREF-TO-PAX-URL,
-                ;; NAME-TO-PAX-URL) (e.g for open linking or
-                ;; CURRENT-DEFINITION-PAX-URL-FOR-EMACS), properly
-                ;; parsing names with spaces, colons and all kind of
-                ;; funny characters.
-                (ignore-errors (definitions-for-pax-url-path path))
-                ;; These follow @PARSING, so that `mgl-pax-document'
-                ;; either with defaulting or prompting works similarly
-                ;; to @NAVIGATION and @LINKING.
-                (ensure-list (parse-dref path))
-                (parse-definitions* path))))
+  (let* ((path (urldecode url-path))
+         (drefs (or
+                 ;; This handles PAX URLs generated by DREF-TO-PAX-URL,
+                 ;; NAME-TO-PAX-URL) (e.g for open linking or
+                 ;; CURRENT-DEFINITION-PAX-URL-FOR-EMACS), properly
+                 ;; parsing names with spaces, colons and all kind of
+                 ;; funny characters.
+                 (ignore-errors (definitions-for-pax-url-path path))
+                 ;; These follow @PARSING so that `mgl-pax-document'
+                 ;; either with defaulting or prompting works
+                 ;; similarly to @NAVIGATION and @LINKING.
+                 (ensure-list (parse-dref path))
+                 (parse-definitions* path))))
     (cond ((endp drefs)
            (multiple-value-bind (dref locative junk) (parse-dref path)
              (declare (ignore dref))
@@ -383,17 +541,19 @@
             drefs (format nil "pax:~A" (urlencode path))
             path output)))))
 
-;;; See if (DOCUMENT REFERENCE) with *DOCUMENT-OPEN-LINKING* T would
-;;; try to document an external reference, and return it.
+;;; See if (DOCUMENT REFERENCE) with (LIVEP) would try to document an
+;;; external reference and return it.
 (defun open-reference-if-external (reference)
-  (let ((*document-open-linking* t))
+  (let ((*browsing* t)
+        (*browse-context* nil))
+    (assert (livep))
     (let ((dref (locate reference)))
       (when (external-dref-p dref)
         dref))))
 
 ;;; E.g. "pax:foo function"
 (defun document-for-emacs/reference (reference output)
-  (let ((reference (replace-go-target reference)))
+  (let ((reference (resolve-redirect reference)))
     (if-let (external-reference (open-reference-if-external reference))
       (external-dref-url external-reference)
       (let ((url (format nil "pax:~A" (urlencode (dref-to-anchor reference)))))
@@ -406,14 +566,8 @@
          (packagep (packagep (resolve reference nil)))
          (*package* (if packagep
                         (resolve reference)
-                        *package*))
-         #+nil
-         (*print-arglist-key*
-           (and packagep (rcurry 'shorten-arglist reference)))
-         #+nil
-         (*document-docstring-key*
-           (and packagep (rcurry 'shorten-docstring reference))))
-    (document/open/file filename
+                        *package*)))
+    (document/live/file filename
                         (if packagep
                             (pax-apropos* nil t
                                           (make-symbol
@@ -426,8 +580,7 @@
 
 (defun documentable-for-reference (reference)
   (remove nil
-          (append (format-up-links (sections-that-contain (list-all-sections)
-                                                          reference)
+          (append (format-up-links (find-parent-sections reference)
                                    reference)
                   (list reference)
                   (format-asdf-detritus reference)
@@ -438,10 +591,10 @@
     (with-standard-io-syntax*
       (list
        (with-output-to-string (s)
-         (format s "Up: ")
+         (format s "Up:")
          (dolist (section (sort-by-proximity sections dref))
            (let ((section-dref (locate section)))
-             (format s "[~A](~A#~A)"
+             (format s " [~A](~A#~A)"
                      (document-definition-title-or-anchor section-dref)
                      (finalize-pax-url (dref-to-pax-url section-dref))
                      (urlencode (dref-to-anchor dref))))))))))
@@ -460,23 +613,32 @@
                    (format nil "- [~A][cl:package]"
                            (escape-codification
                             (escape-markdown (package-name package))))))
-            (append
-             (when packages-defined
-               (list* "### Packages Defined"
-                      (mapcar #'format-package packages-defined)))
-             (when related-asdf-systems
-               (list* "### [Related][PAX::@RELATED] ASDF Systems"
-                      (mapcar #'format-system related-asdf-systems)))
-             (when related-packages
-               (list* "### [Related][PAX::@RELATED] Packages"
-                      (mapcar #'format-package related-packages))))))))))
+            (let ((pax-entry-points
+                    (entry-point-sections
+                     (loop for package in (append packages-defined
+                                                  related-packages)
+                           append (list-sections-in-package package)))))
+              (append
+               (when pax-entry-points
+                 (list "### PAX Entry Points"
+                       (break-long-list
+                        (sections-tightly pax-entry-points))))
+               (when packages-defined
+                 (list* "### Packages Defined"
+                        (mapcar #'format-package packages-defined)))
+               (when related-asdf-systems
+                 (list* "### [Related][PAX::@RELATED] ASDF Systems"
+                        (mapcar #'format-system related-asdf-systems)))
+               (when related-packages
+                 (list* "### [Related][PAX::@RELATED] Packages"
+                        (mapcar #'format-package related-packages)))))))))))
 
 ;;; Return the packages defined directly in files of ASDF-SYSTEM, or
 ;;; packages defined in files below the directory of ASDF-SYSTEM.
 (defun asdf-packages (asdf-system)
   (let* ((packages ())
          (related ())
-         (system (dref::find-system* asdf-system))
+         (system (find-system* asdf-system))
          (system-name (dref-name (locate system)))
          (system-dirname (asdf-system-dirname system)))
     (dolist (package (sort (list-all-packages) #'string< :key #'package-name))
@@ -486,18 +648,18 @@
               ((and system-dirname
                     (starts-with-subseq system-dirname
                                         (asdf-system-dirname
-                                         (dref::find-system* name))))
+                                         (find-system* name))))
                (push package related)))))
     (values (reverse packages) (reverse related))))
 
 (defun related-asdf-systems (asdf-system)
   (let* ((related ())
-         (system (dref::find-system* asdf-system))
+         (system (find-system* asdf-system))
          (system-dirname (asdf-system-dirname system))
          (root-dirname system-dirname))
     (when system-dirname
       (dolist (name (sort (asdf:registered-systems) #'string<))
-        (let* ((system-1 (dref::find-system* name))
+        (let* ((system-1 (find-system* name))
                (dirname-1 (asdf-system-dirname system-1)))
           (when (and (not (eq system system-1))
                      dirname-1
@@ -508,34 +670,9 @@
               (setq root-dirname dirname-1))))))
     (values (reverse related) root-dirname)))
 
-(defun slot-value-if-bound (object slot-name &optional default)
-  (if (slot-boundp object slot-name)
-      (slot-value object slot-name)
-      default))
-
 (defun asdf-system-dirname (system)
-  (when-let (pathname (slot-value-if-bound system 'asdf/component:absolute-pathname))
+  (when-let (pathname (asdf:component-pathname system))
     (namestring pathname)))
-
-#+nil
-(defun shorten-arglist (string &optional except-reference)
-  (let* ((reference *documenting-dref*)
-         (n-chars (- 64 (length (prin1-to-string
-                                 (xref-locative-type reference)))
-                     (length (prin1-to-string
-                              (xref-name reference))))))
-    (if (and except-reference
-             (reference= *documenting-dref* except-reference))
-        string
-        (shorten-string string :n-lines 1 :n-chars n-chars :ellipsis "..."))))
-
-#+nil
-(defun shorten-docstring (docstring &optional except-reference)
-  (if (or (stringp (first *objects-being-documented*))
-          (and *documenting-dref* except-reference
-               (reference= *documenting-dref* except-reference)))
-      docstring
-      (shorten-string docstring :n-lines 1 :n-chars 68 :ellipsis "...")))
 
 (defun format-also-see (reference)
   (let ((entries ())
@@ -556,10 +693,7 @@
               (and (eq (xref-locative-type reference) 'method)
                    (xref-name reference))))
         (when generic-function-name
-          (emit "the generic-function `~A`"
-                (prin1-to-markdown generic-function-name
-                                   ;; It goes between backticks.
-                                   :escape-inline nil))))
+          (emit "the generic-function ~A" (md-code generic-function-name))))
       (when (< 1 (length (definitions* (xref-name reference))))
         (emit "the [disambiguation page](~A)"
               (finalize-pax-url (name-to-pax-url (xref-name reference)))))
@@ -604,77 +738,69 @@
   (assert (< 1 (length references)))
   (when output
     (let ((filename (filename-for-pax-url output pax-url)))
-      (document/open/file
+      (document/live/file
        filename (cons (format nil "## Disambiguation for [~A][pax:dislocated]"
                               (escape-markdown title))
-                      (dref::sort-references (replace-go-targets references)))
+                      (sort-references (resolve-redirects references)))
        :title title)
       filename)))
 
-(defun document/open/file (filename stuff &key title)
+(defun document/live/file (filename stuff &key title)
   (with-open-file (stream (ensure-directories-exist filename)
                           :direction :output
                           :if-does-not-exist :create
                           :if-exists :supersede
-                          :external-format *utf-8-external-format*)
+                          :external-format uiop:*utf-8-external-format*)
     (when title
       (format stream "<title>~A</title>~%" (escape-html title)))
-    (document/open stuff :stream stream)))
-
-(defvar *document/open-extra-args* ())
-
-(defun document/open (documentable &rest args)
-  (let ((*document-open-linking* t)
-        (*document-url-versions* '(2)))
-    (apply #'document documentable
-           (append args (list :format (or *subformat* :html))
-                   *document/open-extra-args*))))
+    (document/live stuff :stream stream)))
 
 
 (defun redocument-for-emacs (file-url output
                              &optional *document-hyperspec-root*)
-  (swank/backend:converting-errors-to-error-location
-    (swank::with-buffer-syntax (swank::*buffer-package*)
-      ;; This is called only for `w3m' and `precheck'.
-      (let ((*subformat* (if (uiop:directory-exists-p output) :w3m nil)))
-        (multiple-value-bind (scheme authority path query fragment)
-            (parse-url file-url)
-          (declare (ignore authority query))
-          (when (equal scheme "file")
-            (assert (null fragment))
-            (let ((dir (make-pathname :name nil :type nil :defaults path)))
-              (when (string= (namestring dir) output)
-                (let ((new-file-url (document-pax*-url
-                                     (pax-url-from-filename
-                                      (pathname-name path))
-                                     dir)))
-                  (assert (string= new-file-url file-url)))))))))
-    (values)))
+  (with-swank-compatibility ()
+    (swank/backend:converting-errors-to-error-location
+     (swank::with-buffer-syntax (swank::*buffer-package*)
+       ;; This is called only for `w3m' and `precheck'.
+       (let ((*subformat* (if (uiop:directory-exists-p output) :w3m nil)))
+         (multiple-value-bind (scheme authority path query fragment)
+             (split-url file-url)
+           (declare (ignore authority query))
+           (when (equal scheme "file")
+             (assert (null fragment))
+             (let ((dir (make-pathname :name nil :type nil :defaults path)))
+               (when (string= (namestring dir) output)
+                 (let ((new-file-url (document-pax*-url
+                                      (pax-url-from-filename
+                                       (pathname-name path))
+                                      dir)))
+                   (assert (string= new-file-url file-url)))))))))
+     (values))))
 
 
 ;;; Find the source location of the path component of PAX-URL, and
 ;;; return its dspec and source location. Ignore the fragment. This is
 ;;; what M-. in a w3m PAX doc buffer does.
 (defun locate-pax-url-for-emacs (pax-url)
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank/backend:converting-errors-to-error-location
       (swank::with-buffer-syntax ()
-        (multiple-value-bind (scheme authority path) (parse-url pax-url)
+        (multiple-value-bind (scheme authority path) (split-url pax-url)
           (declare (ignore authority))
           (unless (equal scheme "pax")
             (error "~S doesn't have pax: scheme." pax-url))
-          (let ((drefs (definitions-for-pax-url-path path)))
+          (let ((drefs (definitions-for-pax-url-path (urldecode path))))
             (assert (<= (length drefs) 1))
             (when drefs
               (let* ((dref (first drefs))
                      (location (source-location dref)))
                 (when (eq (first location) :location)
                   ;; List of one Swank dspec and location.
-                  `((,(dref::definition-to-dspec dref) ,location)))))))))))
+                  `((,(definition-to-dspec dref) ,location)))))))))))
 
 
 (defun current-definition-pax-url-for-emacs (buffer filename possibilities)
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank::with-buffer-syntax ()
       (let ((reference (find-current-definition buffer filename
                                                 possibilities)))
@@ -688,10 +814,10 @@
   `mgl-pax-apropos-package` can display the results of DREF-APROPOS in
   the [live documentation browser] [@browsing-live-documentation].
   These extend the functionality of `slime-apropos`,
-  `slime-apropos-all` and `slime-apropos-package` to support more
-  kinds of DREF::@DEFINITIONs in an extensible way. The correspondence
-  is so close that the PAX versions might [take over the Slime key
-  bindings][@EMACS-SETUP].
+  `slime-apropos-all` and `slime-apropos-package` (and their `sly-`
+  versions) to support more kinds of DREF::@DEFINITIONs in an
+  extensible way. The correspondence is so close that the PAX versions
+  might [take over the client key bindings][@EMACS-SETUP].
 
   Note that apropos functionality is also exposed via the
   @PAX-LIVE-HOME-PAGE.
@@ -739,7 +865,7 @@
 ;;; that evaluates a call to this function. NAME and PACKAGE are
 ;;; strings, EXTERNAL-ONLY and CASE-SENSITIVE are boolean.
 (defun pax-apropos* (name &optional external-only package case-sensitive
-                            (just-list t))
+                     (just-list t))
   (let ((name0 name)
         (package0 package))
     (multiple-value-bind (name dtype package)
@@ -760,9 +886,9 @@
         (multiple-value-bind (non-symbol-definitions symbol-definitions)
             (split-apropos-definitions
              (dref-apropos name :external-only external-only
-                                :package package
-                                :case-sensitive case-sensitive
-                                :dtype dtype))
+                           :package package
+                           :case-sensitive case-sensitive
+                           :dtype dtype))
           (values
            `((progv '(*document-max-table-of-contents-level*) '(-1))
              ,@(when %packagep
@@ -809,7 +935,9 @@
            dref-apropos-form))))))
 
 (defun pax-apropos*-process-args (name package)
-  (multiple-value-bind (name dtype) (parse-apropos-input name)
+  (multiple-value-bind (name dtype) (if name
+                                        (parse-apropos-input name)
+                                        (values nil t))
     (let ((package (cond
                      ;; For DOCUMENT-FOR-EMACS/REFERENCE-1
                      ((symbolp package)
@@ -941,12 +1069,12 @@
       (unless (= pos (length string))
         (error "~@<Trailing junk from index ~S in ~S.~:@>" pos string))
       (cond ((and (symbolp pattern)
-                  (equal (dref::adjust-string-case (symbol-name pattern))
-                         (dref::adjust-string-case "none")))
+                  (equal (adjust-string-case (symbol-name pattern))
+                         (adjust-string-case "none")))
              :none)
             ((and (symbolp pattern)
-                  (equal (dref::adjust-string-case (symbol-name pattern))
-                         (dref::adjust-string-case "any")))
+                  (equal (adjust-string-case (symbol-name pattern))
+                         (adjust-string-case "any")))
              :any)
             (t
              pattern)))))
@@ -1018,7 +1146,6 @@
   page of the web server (if one is started). Here, unless the home
   page is viewed [with w3m][@BROWSING-WITH-W3M], one may directly look
   up documentation and access @APROPOS via the input boxes provided."""
-  ;; FIXME: This may not be loaded.
   (ensure-web-server function)
   (@top-level-pax-sections section)
   (@asdf-systems-and-related-packages section)
@@ -1043,38 +1170,38 @@
 
 (defsection @top-level-pax-sections (:title "Top-level PAX Sections")
   "The @PAX-LIVE-HOME-PAGE lists the top-level PAX sections: those
-  that have no other SECTIONs referencing them (see DEFSECTION).")
+  that have no other SECTIONs referencing them (see HOME-SECTION) and
+  those registered in @PAX-WORLD.")
 
 (defun top-level-pax-sections ()
-  (sort (remove-duplicates
+  (sort (delete-duplicate-xrefs
          (append (mapcar #'locate (sections-registered-in-pax-world))
-                 (entry-point-sections (list-all-sections)))
-         :test #'xref=)
+                 (entry-point-sections (list-all-sections))))
         #'string< :key (alexandria:compose 'plain-section-title-or-name
                                            'resolve)))
 
 (defun entry-point-sections (sections)
   (loop for section in sections
-        for ref = (locate section)
-        unless (or (sections-that-contain sections ref)
+        for dref = (locate section)
+        unless (or (home-section dref)
                    (member (package-name (symbol-package
                                           (section-name section)))
                            '(#:dref-test #:mgl-pax-test)
                            :test #'string=))
-          collect ref))
+          collect dref))
 
 
 (defsection @asdf-systems-and-related-packages
     (:title "ASDF:SYSTEMs and Related PACKAGEs")
-  "The @PAX-LIVE-HOME-PAGE lists all ASDF:SYSTEMs and PACKAGEs in the Lisp.
-  For easier overview, the they are grouped based on their
+  "The @PAX-LIVE-HOME-PAGE lists all ASDF:SYSTEMs and PACKAGEs in the
+  Lisp. For easier overview, they are grouped based on their
   SOURCE-LOCATIONs. Two systems are in the same group if the directory
   of one (i.e. the directory of the `.asd` file in which it was
   defined) is the same or is below the other's.
 
-  A PACKAGE presented under a group of systems, if the SOURCE-LOCATION
-  of the package is below the the top-most directory among the systems
-  in the group.")
+  A PACKAGE is presented under a group of systems if the
+  SOURCE-LOCATION of the package is below the top-most directory among
+  the systems in the group.")
 
 (define-glossary-term @related (:title "related")
   "Two definitions are _related_ if the directory of one's
@@ -1085,30 +1212,34 @@
   [unrelated][@asdf-systems-and-related-packages] to any ASDF:SYSTEM
   as systemless.")
 
+(defmacro with-ragged-right ((stream) &body body)
+  `(progn
+     (format ,stream "~&~%<div class=ragged-right>~%~%")
+     ,@body
+     (format ,stream "~&~%<div>~%~%")))
+
 (defun asdf-systems-and-packages-grouped-documentable ()
   (multiple-value-bind (groups orphan-packages)
       (asdf-systems-and-packages-grouped)
-    (list
-     "### [ASDF:SYSTEMs and Related PACKAGEs][
-     @asdf-systems-and-related-packages]"
-     (loop for (root-dir systems packages) in groups
-           collect (with-output-to-string (s)
-                     (format s "~%- ~{[~A][asdf:system]~^, ~}~%~%"
-                             (mapcar (compose 'escape-markdown 'dref-name
-                                              'locate)
-                                     systems))
-                     (loop for package in packages
-                           do (format s "    - [~A][package]~%"
-                                      (escape-codification
-                                       (escape-markdown
-                                        (package-name package)))))))
-     (when orphan-packages
-       (with-output-to-string (s)
-         (format s "### [Systemless Packages][@systemless-packages]~%~%")
-         (loop for package in orphan-packages
-               do (format s "    - [~A][cl:package]~%"
-                          (escape-codification
-                           (escape-markdown (package-name package))))))))))
+    (with-output-to-string (s)
+      (with-ragged-right (s)
+       (format s "### [ASDF:SYSTEMs and Related PACKAGEs][
+                @asdf-systems-and-related-packages]")
+        (loop for (root-dir systems packages) in groups
+              do (format s "~%- ~{[~A][asdf:system]~^, ~}~%~%"
+                         (mapcar (compose 'escape-markdown 'dref-name
+                                          'locate)
+                                 systems))
+                 (loop for package in packages
+                       do (format s "    - [~A][package]~%"
+                                  (escape-codification
+                                   (escape-markdown
+                                    (package-name package))))))
+        (when orphan-packages
+          (loop for package in orphan-packages
+                do (format s "    - [~A][cl:package]~%"
+                           (escape-codification
+                            (escape-markdown (package-name package))))))))))
 
 (defun escape-codification (raw)
   (if (codifiable-word-p raw)
@@ -1142,7 +1273,7 @@
       ;; Sort in reverse order so that PACKAGES in GROUPS come out in
       ;; forward order.
       (dolist (asdf-system-name (sort (asdf:registered-systems) #'string>))
-        (let* ((system (dref::find-system* asdf-system-name))
+        (let* ((system (find-system* asdf-system-name))
                (dir (asdf-system-dirname system)))
           (add-system dir system)))
       (dolist (package (sort (list-all-packages) #'string> :key #'package-name))
@@ -1163,8 +1294,9 @@
 
 (defun enumerate-locative-types-in-markdown (locative-types)
   (loop for locative-type in locative-types
-        collect (format nil "- [`~S`](~A)" locative-type
+        collect (format nil "- [~S](~A)" locative-type
                         (make-pax-eval-url
                          `(pax-apropos* ,(with-standard-io-syntax*
-                                           (format nil " ~S" locative-type))
+                                           (let ((*print-readably* nil))
+                                             (format nil " ~S" locative-type)))
                                         t)))))

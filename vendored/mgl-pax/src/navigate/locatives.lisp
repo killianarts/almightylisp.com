@@ -1,6 +1,104 @@
 (in-package :mgl-pax)
 
 (in-readtable pythonic-string-syntax)
+
+
+;;;; Lazy doc definitions
+;;;;
+;;;; A "doc" here is a SECTION, GLOSSARY-TERM or CONCEPT (but not
+;;;; NOTE), which are implemented as variables. PAX recognizes as lazy
+;;;; doc definitions variables whose value is of the form
+;;;;
+;;;;   ((:%PAX-LAZY-DOC <NAME> <KIND> <LOADER-FN>) . <PAYLOAD>)
+;;;;
+;;;; upon accessing them (with DREF:LOCATE and DREF:RESOLVE),
+;;;; LOADER-FN is APPLYd to PAYLOAD. LOADER-FN's job is to redefine
+;;;; the variable as a normal PAX construct (e.g. with
+;;;; PAX:DEFSECTION).
+;;;;
+;;;; NAME is the name of the variable holding the value, and KIND is
+;;;; :SECTION, :GLOSSARY-TERM, :CONCEPT or :NOTE.
+;;;;
+;;;; This is experimental and definitely not public. SBCL's SB-MANUAL
+;;;; contrib uses it to avoid a hard dependency on PAX but make use of
+;;;; PAX if it's loaded.
+;;;;
+;;;; SB-MANUAL has its own dummy DEFSECTION implementation, which just
+;;;; sets the variable NAME to the (DEFSECTION <NAME> ...) defining
+;;;; form itself plus the :%PAX-LAZY-DOC metadata. Its LOADER-FN
+;;;; substitutes some symbols in this form with their PAX equivalents
+;;;; (e.g. SB-MANUAL::DEFSECTION becomes PAX:DEFSECTION,
+;;;; SB-MANUAL::MACRO becomes DREF:MACRO) and EVALs the resulting
+;;;; form, which sets NAME to a normal PAX doc object.
+
+(defun lazy-doc-p (object kind)
+  (and (consp object)
+       (consp (car object))
+       (eq (caar object) :%pax-lazy-doc)
+       (or (null kind)
+           (eq kind (third (first object))))))
+
+(defun lazy-doc-name (lazy)
+  (second (first lazy)))
+
+(defun proper-lazy-doc-name-p (object kind)
+  (and (symbolp object)
+       (boundp object)
+       (let ((value (symbol-value object)))
+         (and (lazy-doc-p value kind)
+              (eq (lazy-doc-name value) object)))))
+
+(defun locate-lazy-doc (list kind dref-class locative-type)
+  (unless (and (lazy-doc-p list kind)
+               (proper-lazy-doc-name-p (lazy-doc-name list) kind))
+    (locate-error))
+  (make-instance dref-class :name (lazy-doc-name list)
+                 :locative locative-type))
+
+(defun resolve-lazy-doc (lazy dref)
+  (destructuring-bind ((marker name locative fn) &rest payload) lazy
+    (declare (ignore marker locative))
+    (apply fn name payload))
+  (let ((new (symbol-value (dref-name dref)))
+        (expected-type (dref-locative-type dref)))
+    (assert (typep new expected-type) ()
+            "~@<Lazy loaded ~S for ~S, got ~S, which is not a ~S.~:@>"
+            lazy dref new expected-type)
+    new))
+
+(defmacro define-lazy-locate-and-resolve
+    (locative-type (kind dref-class proper-name-p name-fn))
+  `(progn
+     (define-locator ,locative-type ((list list))
+       (locate-lazy-doc list ,kind ',dref-class ',locative-type))
+
+     (defun ,proper-name-p (symbol)
+       (and (symbolp symbol)
+            (boundp symbol)
+            (let ((value (symbol-value symbol)))
+              (and (typep value ',locative-type)
+                   (eq (,name-fn value) symbol)))))
+
+     (define-locator ,locative-type ((object ,locative-type))
+       (let ((name (,name-fn object)))
+         (unless (and (symbolp name)
+                      (boundp name)
+                      (eq (symbol-value name) object))
+           (locate-error))
+         (make-instance ',dref-class :name name :locative ',locative-type)))
+
+     (define-lookup ,locative-type (symbol locative-args)
+       (unless (or (,proper-name-p symbol)
+                   (proper-lazy-doc-name-p symbol ,kind))
+         (locate-error))
+       (make-instance ',dref-class :name symbol :locative ',locative-type))
+
+     (defmethod resolve* ((dref ,dref-class))
+       (let ((value (symbol-value (dref-name dref))))
+         (if (lazy-doc-p value ,kind)
+             (resolve-lazy-doc value dref)
+             value)))))
+
 
 ;;;; SECTION locative
 
@@ -10,18 +108,8 @@
   SECTION is EXPORTABLE-LOCATIVE-TYPE-P but not exported by
   default (see EXPORTABLE-REFERENCE-P).")
 
-(define-locator section ((section section))
-  (make-instance 'section-dref :name (section-name section) :locative 'section))
-
-(define-lookup section (symbol locative-args)
-  (unless (and (symbolp symbol)
-               (boundp symbol)
-               (typep (symbol-value symbol) 'section))
-    (locate-error))
-  (make-instance 'section-dref :name symbol :locative 'section))
-
-(defmethod resolve* ((dref section-dref))
-  (symbol-value (dref-name dref)))
+(define-lazy-locate-and-resolve section
+    (:section section-dref proper-section-name-p section-name))
 
 (defmethod docstring* ((dref section-dref))
   nil)
@@ -43,22 +131,35 @@
   GLOSSARY-TERM is EXPORTABLE-LOCATIVE-TYPE-P but not exported by
   default (see EXPORTABLE-REFERENCE-P).")
 
-(define-locator glossary-term ((glossary-term glossary-term))
-  (make-instance 'glossary-term-dref :name (glossary-term-name glossary-term)
-                                     :locative 'glossary-term))
-
-(define-lookup glossary-term (symbol locative-args)
-  (unless (and (symbolp symbol)
-               (boundp symbol)
-               (typep (symbol-value symbol) 'glossary-term))
-    (locate-error))
-  (make-instance 'glossary-term-dref :name symbol :locative 'glossary-term))
-
-(defmethod resolve* ((dref glossary-term-dref))
-  (symbol-value (dref-name dref)))
+(define-lazy-locate-and-resolve glossary-term
+    (:glossary-term glossary-term-dref
+     proper-glossary-term-name-p glossary-term-name))
 
 (defmethod docstring* ((dref glossary-term-dref))
   (glossary-term-docstring (resolve dref)))
+
+
+;;;; CONCEPT locative
+
+(defmethod print-object ((concept concept) stream)
+  (print-unreadable-object (concept stream :type t)
+    (format stream "~a" (concept-name concept))))
+
+(define-locative-type concept (variable)
+  "Refers to a named group of @CONCEPT-KEYs defined by DEFINE-CONCEPT
+  for multiplexing its keys to definitions that link to it in their
+  docstrings. See @INDEXING-CONCEPTS for more.
+
+  CONCEPT is EXPORTABLE-LOCATIVE-TYPE-P but not exported by
+  default (see EXPORTABLE-REFERENCE-P).
+
+  CONCEPTs have no ARGLIST or DOCSTRING.")
+
+(define-lazy-locate-and-resolve concept
+    (:concept concept-dref proper-concept-name-p concept-name))
+
+(defmethod docstring* ((dref concept-dref))
+  nil)
 
 
 ;;;; NOTE locative
@@ -66,9 +167,10 @@
 (define-locative-type note ()
   "Refers to named notes defined by the NOTE macro.
 
-  If a single link would be made to a NOTE (be it either a
-  @SPECIFIC-LINK or an unambiguous @UNSPECIFIC-LINK), then the NOTE's
-  DOCSTRING is included as if with the DOCSTRING locative.
+  When @GENERATING-DOCUMENTATION, if a single link would be made to a
+  NOTE (be it either a @SPECIFIC-LINK or an unambiguous
+  @UNSPECIFIC-LINK), then the NOTE's DOCSTRING is included as if with
+  the DOCSTRING locative.
 
   NOTE is EXPORTABLE-LOCATIVE-TYPE-P but not exported by default (see
   EXPORTABLE-REFERENCE-P).")
@@ -84,7 +186,7 @@
 ;;;;; GO locative
 
 (define-pseudo-locative-type (go (name locative)) ()
-  """Redirect to a definition in the context of the DREF::@REFERENCE
+  """Redirects to a definition in the context of the DREF::@REFERENCE
   designated by NAME and LOCATIVE. This PSEUDO locative is intended for
   things that have no explicit global definition.
 
@@ -95,29 +197,11 @@
         (defmethod macro)
         (call-next-method (go (defmethod macro))))
 
-  The GO reference exports the symbol CALL-NEXT-METHOD and also
+  The GO reference above exports the symbol CALL-NEXT-METHOD and also
   produces a terse redirection message in the documentation.
 
-  GO behaves as described below.
-
-  - A GO reference RESOLVEs to what NAME with LOCATIVE resolves to:
-
-      ```cl-transcript (:dynenv pax-std-env)
-      (resolve (dref 'xxx '(go (print function))))
-      ==> #<FUNCTION PRINT>
-      => T
-      ```
-
-  - The DOCSTRING of a GO reference is NIL.
-
-  - SOURCE-LOCATION (thus `\\M-.`) returns the source location of the
-    embedded reference:
-
-      ```cl-transcript
-      (equal (source-location (dref 'xxx '(go (print function))))
-             (source-location (dref 'print 'function)))
-      => T
-      ```"""
+  RESOLVE, ARGLIST, DOCSTRING, DOCTITLE, and SOURCE-LOCATION return
+  the corresponding value(s) for the embedded reference."""
   (defclass go-dref ()
     ((target-dref :initarg :target-dref :reader go-target-dref))))
 
@@ -125,35 +209,140 @@
   (destructuring-bind ((go-name go-locative)) locative-args
     (let ((go-dref (dref go-name go-locative)))
       (make-instance 'go-dref :name name
-                              :locative `(go (,(dref-name go-dref)
-                                              ,(dref-locative go-dref)))
-                              :target-dref go-dref))))
-
-(defun go-embedded-dref (go-dref)
-  (apply #'dref (first (dref-locative-args go-dref))))
+                     :locative `(go (,(dref-name go-dref)
+                                     ,(dref-locative go-dref)))
+                     :target-dref go-dref))))
 
 ;;; Delegate all known extension methods. For GO definitions to
 ;;; automatically work with other operations, another approach would
 ;;; be needed.
 
 (defmethod resolve* ((dref go-dref))
-  (resolve* (go-embedded-dref dref)))
+  (resolve* (go-target-dref dref)))
 
 (defmethod arglist* ((dref go-dref))
-  (arglist* (go-embedded-dref dref)))
+  (arglist* (go-target-dref dref)))
 
 (defmethod docstring* ((dref go-dref))
-  (docstring* (go-embedded-dref dref)))
+  (docstring* (go-target-dref dref)))
+
+(defmethod doctitle* ((dref go-dref))
+  (doctitle* (go-target-dref dref)))
 
 (defmethod source-location* ((dref go-dref))
-  (source-location (go-embedded-dref dref)))
+  (source-location (go-target-dref dref)))
+
+
+;;;; URL locative
+
+(define-pseudo-locative-type (url url-string &key title) ()
+  """This pseudo locative is intended for use in docstrings, in which
+  case it simply links to URL-STRING.
+
+      "[CAR](https://metaspec.dev/f_car.html)"
+
+  is equivalent to
+
+      "[CAR][clhs]"
+
+  if *DOCUMENT-HYPERSPEC-ROOT* is `"https://metaspec.dev"`.
+
+  TITLE is the title (or label) of the link (the stuff that goes
+  between `<a>` and `</a>` in HTML). This is returned by DOCTITLE on a
+  URL DREF.
+
+  URL is most often used within an OR locative to provide a fallback
+  and it has no ARGLIST, DOCSTRING, or SOURCE-LOCATION.""")
+
+(define-lookup url (name locative-args)
+  (make-instance 'url-dref :name name :locative `(url ,@locative-args)))
+
+(defmethod doctitle* ((dref url-dref))
+  (destructuring-bind (url-string &key title) (dref-locative-args dref)
+    (declare (ignore url-string))
+    title))
+
+
+;;;;; OR locative
+
+(define-pseudo-locative-type (or &rest locatives) ()
+  """This is a fallback mechanism for linking in docstrings.
+  Attempts to look up a definition outside DOCUMENT calls signal a
+  LOCATE-ERROR.
+
+  LOCATIVES is a list of locative forms and strings. If a string is
+  encountered, the locative is read from it in the :KEYWORD
+  package (with errors ignored).
+
+  The following links to the `FOO` function, or if that's not
+  possible, it links to `lisp.org`:
+
+      [foo][(or function (url "http://lisp.org"))]
+
+  OR pairs the name (e.g. `FOO` above) with each of LOCATIVES until it
+  finds a name / locative pair that refers to a @POSSIBLY-LINKABLE
+  definition.
+
+  Tips:
+
+  - Use the GO locative to override the name.
+
+  - If a long, unwieldy OR link repeats, factor it out with NOTE.
+
+  - Put a DISLOCATED locative at the end of an OR to suppress
+    UNRESOLVABLE-REFLINK warnings.
+
+  RESOLVE, ARGLIST, DOCSTRING, DOCTITLE, and SOURCE-LOCATION return
+  the corresponding value(s) for the first match."""
+  (defclass or-dref ()
+    ((target-dref :initarg :target-dref :reader or-target-dref))))
+
+(declaim (ftype function possibly-linkable-p))
+
+(define-lookup or (name locative-args)
+  (unless (boundp '*targets*)
+    (locate-error "The ~S locative is only meaningful in docstrings." 'or))
+  (dolist (arg locative-args (locate-error))
+    (let ((locative (if (stringp arg)
+                        (read-or-clause arg)
+                        arg)))
+      (let ((or-dref (dref name locative nil)))
+        (when (and or-dref (possibly-linkable-p or-dref))
+          (return (make-instance 'or-dref :name name
+                                 :locative `(or ,@locative-args)
+                                 :target-dref or-dref)))))))
+
+(defun read-or-clause (string)
+  (with-standard-io-syntax*
+    (let ((*package* (find-package :keyword)))
+      (ignore-errors (read-from-string string)))))
+
+;;; Delegate all known extension methods. For OR definitions to
+;;; automatically work with other operations, another approach would
+;;; be needed.
+
+(defmethod resolve* ((dref or-dref))
+  (resolve* (or-target-dref dref)))
+
+(defmethod arglist* ((dref or-dref))
+  (arglist* (or-target-dref dref)))
+
+(defmethod docstring* ((dref or-dref))
+  (docstring* (or-target-dref dref)))
+
+(defmethod doctitle* ((dref or-dref))
+  (doctitle* (or-target-dref dref)))
+
+(defmethod source-location* ((dref or-dref))
+  (source-location (or-target-dref dref)))
 
 
 ;;;; DISLOCATED locative
 
 (define-pseudo-locative-type dislocated ()
-  "Refers to a symbol in a non-specific context. Useful for
-  suppressing @UNSPECIFIC-AUTOLINKing. For example, if there is a
+  "Refers to a name in a non-specific context. Useful for
+  suppressing @UNSPECIFIC-AUTOLINKing and warnings when
+  @SPECIFIC-LINKing with the OR locative. For example, if there is a
   function called `FOO` then
 
       `FOO`
@@ -162,20 +351,25 @@
 
       [`FOO`][dislocated]
 
-  will not be. With a dislocated locative, LOCATE always fails with a
-  LOCATE-ERROR condition. Also see @ESCAPING-AUTOLINKING.
+  will not be. With a DISLOCATED locative, LOCATE always succeeds.
+  Also see @ESCAPING-AUTOLINKING.
 
   DISLOCATED references do not RESOLVE.")
 
-(define-lookup dislocated (symbol locative-args)
-  (declare (ignorable symbol))
-  (locate-error "~S can never be located." 'dislocated))
+(define-lookup dislocated (name locative-args)
+  (make-instance 'dislocated-dref :name name :locative 'dislocated))
+
+(defmethod map-definitions-of-name (fn name (locative-type (eql 'dislocated)))
+  (declare (ignorable fn name)))
+
+(defmethod map-definitions-of-type (fn (locative-type (eql 'dislocated)))
+  (declare (ignorable fn)))
 
 
 ;;;; ARGUMENT locative
 
 (define-pseudo-locative-type argument ()
-  """An alias for [DISLOCATED][locative], so that one can refer to an
+  """An alias for [DISLOCATED][locative], allowing one to refer to an
   argument of a macro without accidentally linking to a class that has
   the same name as that argument. In the following example,
   [FORMAT][dislocated] may link to CL:FORMAT (if we generated
@@ -193,13 +387,13 @@
 
   ARGUMENT references do not RESOLVE.""")
 
-(defvar *local-references* ())
+(defvar *local-definitions* ())
 
-(defun find-local-reference (xref)
-  (find xref *local-references* :test #'xref=))
+(defun find-local-definition (xref)
+  (find xref *local-definitions* :test #'xref=))
 
 (define-lookup argument (symbol locative-args)
-  (if (find-local-reference (xref symbol 'argument))
+  (if (find-local-definition (xref symbol 'argument))
       (make-instance 'dref :name symbol :locative 'argument)
       (locate-error)))
 
@@ -211,7 +405,7 @@
 
 (defmethod map-definitions-of-type (fn (locative-type (eql 'argument)))
   (declare (ignorable fn))
-  (dolist (dref *local-references*)
+  (dolist (dref *local-definitions*)
     (when (eq (dref-locative-type dref) 'argument)
       (funcall fn dref)))
   nil)
@@ -270,7 +464,7 @@
   With the LAMBDA locative, one can specify positions in arbitrary
   files.
 
-  - SOURCE is either an absolute pathname designator or a list
+  - __SOURCE__ is either an absolute pathname designator or a list
     matching the [destructuring lambda list][clhs] `(&KEY START END)`,
     where START and END must be NIL or `(<NAME> <LOCATIVE>)`
     lists (not evaluated) like a DEFSECTION entry. Their
@@ -279,15 +473,15 @@
     and END must be the same. If SOURCE is a pathname designator, then
     it must be absolute so that the locative is context independent.
 
-  - If specified, LINE-PREFIX is a string that's prepended to each
-    line included in the documentation. For example, a string of four
-    spaces makes Markdown think it's a code block.
+  - __LINE-PREFIX__, if specified, is a string that's prepended to
+    each line included in the documentation. For example, a string of
+    four spaces makes Markdown think it's a code block.
 
-  - HEADER and FOOTER, if non-NIL, are printed before the included
-    string.
+  - __HEADER__ and __FOOTER__, if non-NIL, are printed before and
+    after the included string.
 
-  - HEADER-NL and FOOTER-NL, if non-NIL, are printed between two
-    FRESH-LINE calls.
+  - __HEADER-NL__ and __FOOTER-NL__ are like the previous but are
+    printed between two FRESH-LINE calls.
 
   INCLUDE is not EXPORTABLE-LOCATIVE-TYPE-P, and INCLUDE references do
   not RESOLVE.""")
@@ -297,7 +491,7 @@
                  :name name
                  :locative (cons 'include locative-args)))
 
-(define-condition include-error (error)
+(define-condition include-error (error condition-context-mixin)
   ((format-control :initarg :format-control :reader format-control)
    (format-args :initarg :format-args :reader format-args))
   (:report (lambda (condition stream)
@@ -306,16 +500,16 @@
 
 (defun include-error (format-control &rest format-args)
   (error 'include-error :format-control format-control
-                        :format-args format-args))
+         :format-args format-args))
 
 ;;; Return the filename plus the START, END source locations of the
 ;;; region to be included.
 (defun include-region (source)
   (cond ((or (stringp source) (pathnamep source))
-         (assert (uiop/pathname:absolute-pathname-p source) ()
-                 "Pathnames given as the SOURCE argument of the ~
-                 INCLUDE locative must be absolute, but ~S is not."
-                 source)
+         (unless (uiop/pathname:absolute-pathname-p source)
+           (include-error "Pathnames given as the SOURCE argument of the ~
+                          INCLUDE locative must be absolute, but ~S is not."
+                          source))
          (values source nil nil))
         ((and source (listp source))
          (destructuring-bind (&key start end) source
@@ -364,98 +558,122 @@
   issue summaries in the Common Lisp HyperSpec. These have no source
   location so @M-. will not work. What works is linking in
   documentation, including @BROWSING-LIVE-DOCUMENTATION. The generated
-  links are relative to *DOCUMENT-HYPERSPEC-ROOT* and work even if
-  *DOCUMENT-LINK-TO-HYPERSPEC* is NIL. All matching is
+  links are relative to *DOCUMENT-HYPERSPEC-ROOT*. Explicit CLHS links
+  are not subject to *DOCUMENT-LINK-TO-HYPERSPEC*. All matching is
   case-insensitive.
 
-  - *definitions*: These are typically unnecessary as DOCUMENT will
-    produce the same link for e.g. `\\PPRINT`, `[PPRINT][function]`,
-    or `[PPRINT][]` if *DOCUMENT-LINK-TO-HYPERSPEC* is non-NIL and the
-    PPRINT function in the running Lisp is not @LINKABLE. When
-    @BROWSING-LIVE-DOCUMENTATION, a slight difference is that
-    everything is linkable, so using the CLHS link bypasses the page
-    with the definition in the running Lisp.
+  - *definitions*:
 
-      - *unambiguous definition*: `[pprint][clhs]` ([pprint][clhs])
+      - `[FUNCTION][(clhs class)]` /RENDERS-AS [FUNCTION][(clhs class)]
 
-      - *disambiguation page*: `[function][clhs]` ([function][clhs])
+          `(CLHS CLASS)` is a _fully specified locative_. These link
+          to the only definition in the HyperSpec if any.
 
-      - *specific*: `[function][(clhs class)]` ([function][(clhs class)])
+      - `[PPRINT][clhs]` /RENDERS-AS [PPRINT][clhs]
+
+          CLHS is an _underspecified CLHS locative_. In the above
+          example, `\\PPRINT` has only one definition in the spec, so
+          we get a link to that.
+
+      - `[FUNCTION][clhs]` /RENDERS-AS [FUNCTION][clhs]
+
+          On the other hand, `\\FUNCTION` names a [special
+          operator][function (clhs macro)] and a [system class][
+          function (clhs class)] among other things, so the link goes
+          to the disambiguation page.
+
+      > /NOTE The above explicit links are typically unnecessary as
+      > DOCUMENT will produce the same link for e.g. `\\PPRINT`,
+      > `[PPRINT][function]`, or `[PPRINT][]` if
+      > *DOCUMENT-LINK-TO-HYPERSPEC* is non-NIL and the PPRINT
+      > function in the running Lisp is not @LINKABLE. When
+      > @BROWSING-LIVE-DOCUMENTATION, a slight difference is that
+      > everything is linkable, so using the CLHS link bypasses the
+      > page with the definition in the running Lisp.
 
   - *glossary terms*:
 
-      - `[lambda list][(clhs glossary-term)]`
-        ([lambda list][(clhs glossary-term)])
+      - `[lambda list][(clhs glossary-term)]` /RENDERS-AS
+        [lambda list][(clhs glossary-term)]
 
   - *issues*:
 
-      - `[ISSUE:AREF-1D][clhs]` ([ISSUE:AREF-1D][clhs])
+      - `[ISSUE:AREF-1D][clhs]` /RENDERS-AS [ISSUE:AREF-1D][clhs]
 
-      - `[ISSUE:AREF-1D][(clhs section)]` ([ISSUE:AREF-1D][clhs])
+      - `[ISSUE:AREF-1D][(clhs section)]` /RENDERS-AS
+        [ISSUE:AREF-1D][(clhs section)]
 
-  - *issue summaries*: These render
-     as ([SUMMARY:CHARACTER-PROPOSAL:2-6-5][clhs]):
+  - *issue summaries*:
 
-      - `[SUMMARY:CHARACTER-PROPOSAL:2-6-5][clhs]`
+      - `[SUMMARY:AREF-1D][clhs]` /RENDERS-AS [SUMMARY:AREF-1D][clhs]
 
-      - `[SUMMARY:CHARACTER-PROPOSAL:2-6-5][(clhs section)]`
+      - `[SUMMARY:AREF-1D][(clhs section)]` /RENDERS-AS
+        [SUMMARY:AREF-1D][(clhs section)]
 
       Since these summary ids are not particularly reader friendly,
-      the anchor text a @SPECIFIC-REFLINK-WITH-TEXT may be used:
+      the anchor text of a @SPECIFIC-REFLINK-WITH-TEXT may be used:
 
-      - `[see this][SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs section)]`
-        ([see this][SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs section)]).
+      `[see this][SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs section)]`
+      /RENDERS-AS [see this][ SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs
+      section)].
+
+      > /NOTE When *DOCUMENT-HYPERSPEC-ROOT* is a :METASPEC, which
+      > lacks summary pages, issue summaries link to the issue page.
 
   - *sections*:
 
-      - *by section number*: `[3.4][clhs]` or `[3.4][(clhs
-        section)]` ([3.4][clhs])
+      - `[3.4][clhs]` or `[3.4][(clhs section)]` /RENDERS-AS [3.4][clhs]
 
-      - *by section title*: With the locative `(CLHS SECTION)`,
-        substring matching against the title starting at word
-        boundaries is performed. With the locative CLHS (where
-        `\\SECTION` is not specified explicitly), the name must match
-        the title exactly. For example, `[lambda list][(clhs
-        section)]` refers to the same definition as `[lambda
-        lists][clhs]` ([Lambda Lists][clhs]).
+          These are string matches against the section number as a
+          string.
 
-      - *by filename*: `[03_d][clhs]` or `[03_d][(clhs
-        section)]` ([03_d][clhs])
+      - `[lambda lists][clhs]` /RENDERS-AS [Lambda Lists][clhs]
 
-      - *by alias*
+          With the locative CLHS (where `\\SECTION` is not specified
+          explicitly), the name must match the section title.
 
-          - [Format directives][(clhs glossary-term)] are aliases of
-            the sections describing them. Thus, `[~c][clhs]` is
-            equivalent to `[22.3.1.1][clhs]` and `[Tilde C:
-            Character][clhs]`. The full list is
-            [*format-directive-alias-links* variable][docstring].
+      - `[lambda li][(clhs section)]` /RENDERS-AS [lambda li][(clhs
+        section)]
 
-          - Similarly, [reader macro][clhs] characters are aliases of
-            the sections describing them. The full list is
-            [*reader-macro-alias-links* variable][docstring].
+          With the locative `(CLHS SECTION)`, the first section in the
+          spec whose title has the given name as a substring starting
+          at a word boundary is linked to.
 
-          - Finally, [loop keywords][(clhs glossary-term)] have
-            aliases to the sections describing them. For example, the
-            strings `loop:for`, `for` and `:for` are aliases of CLHS
-            `6.1.2.1`. The `loop:*` aliases are convenient for
-            completion at the prompt when
-            @BROWSING-LIVE-DOCUMENTATION, while the other aliases are
-            for defaulting to buffer contents.
+      - `[~c][clhs]` /RENDERS-AS [~c][clhs]
+
+          [Format directives][(clhs glossary-term)] are aliases of the
+          sections describing them. Thus, `[~c][clhs]` is equivalent
+          to `[22.3.1.1][clhs]` and `[Tilde C: Character][clhs]`. The
+          full list is [*format-directive-alias-links*
+          variable][docstring].
+
+      - `[#.][clhs]` /RENDERS-AS [#.][clhs]
+
+          Similarly, [reader macro][clhs] characters are aliases of
+          the sections describing them. The full list is
+          [*reader-macro-alias-links* variable][docstring].
+
+      - `[loop:for][clhs]` /RENDERS-AS [loop:for][clhs]
+
+          [Loop keywords][(clhs glossary-term)] have aliases to the
+          sections describing them. For example, the strings
+          `loop:for`, `for` and `:for` are aliases of CLHS `6.1.2.1`.
+          The `loop:*` aliases are convenient for completion at the
+          prompt when @BROWSING-LIVE-DOCUMENTATION, while the other
+          aliases are for defaulting to buffer contents.
 
   As the above examples show, the NESTED-LOCATIVE argument of the CLHS
   locative may be omitted. In that case, definitions, glossary terms,
   issues, issue summaries, and sections are considered in that order.
-  Sections are considered last because a substring of a section title
-  can be matched by chance easily.
 
   All examples so far used @REFLINKs. @AUTOLINKing also works if the
   @NAME is marked up as code or is [codified][ @codification] (e.g. in
-  `COS clhs` (COS clhs).
+  `COS clhs` /RENDERS-AS COS clhs).
 
   As mentioned above, `\\M-.` does not do anything over CLHS
   references. Slightly more usefully, the [live documentation
-  browser][@browsing-live-documentation] understands CLHS links so one
-  can enter inputs like `3.4 clhs`, `"lambda list" clhs` or
+  browser][@browsing-live-documentation] understands CLHS links, so
+  one can enter inputs like `3.4 clhs`, `"lambda list" clhs` or
   `error (clhs function)`.
 
   CLHS references do not RESOLVE."""
@@ -536,7 +754,7 @@
   (flet ((foo (name locative)
            (funcall fn (dref name locative))))
     (loop for entry in *hyperspec-sections*
-          do (dolist (x entry)
+          do (dolist (x (rest entry))
                (cond ((stringp x)
                       (foo x '(clhs section)))
                      ((listp x)
@@ -545,14 +763,38 @@
     (dolist (term *hyperspec-glossary-entries*)
       (foo term '(clhs glossary-term)))
     (loop for entry in *hyperspec-issue-summaries*
-          do (foo (first entry) '(clhs section))
-             (foo (second entry) '(clhs section)))
+          do (foo (first entry) '(clhs section)))
     (loop for entry in *hyperspec-issues*
-          do (foo (first entry) '(clhs section))
-             (foo (second entry) '(clhs section)))
-    'dref::try-interned-symbols))
+          do (foo (first entry) '(clhs section)))
+    :try-interned-symbols))
+
+;;; For example, SINGLE-FLOAT is documented as a TYPE in the CLHS, but
+;;; it may be implemented as a CLASS. This maps (SINGLE-FLOAT . CLASS)
+;;; to corresponding CLHS DREF.
+(defvar *more-specific-implementation-dref-to-clhs-dref*)
+
+(defun init-clhs-dref ()
+  (let ((ht (make-hash-table :test #'equal)))
+    (dolist (clhs-dref (dref-apropos nil :dtype '(and clhs (not (clhs section))
+                                                  (not (clhs glossary-term)))))
+      (let ((dref (dref (dref-name clhs-dref)
+                        (first (dref-locative-args clhs-dref))
+                        nil)))
+        (when (and dref
+                   (or (not (equal (dref-name dref)
+                                   (dref-name clhs-dref)))
+                       (not (equal (dref-locative dref)
+                                   (first (dref-locative-args clhs-dref))))))
+          (setf (gethash (dref-ht-key dref) ht) clhs-dref))))
+    (setq *more-specific-implementation-dref-to-clhs-dref* ht)))
 
 (defun clhs-dref (name locative)
-  ;; Pick off the impossible cases quickly.
-  (when  (member (locative-type locative) *hyperspec-definition-locative-types*)
-    (dref name `(clhs ,locative) nil)))
+  (unless (boundp '*more-specific-implementation-dref-to-clhs-dref*)
+    (init-clhs-dref))
+  (or
+   ;; Pick off the impossible cases quickly, without calling DREF.
+   (when (member (locative-type locative)
+                 *hyperspec-definition-locative-types*)
+     (dref name `(clhs ,locative) nil))
+   (gethash (cons name locative)
+            *more-specific-implementation-dref-to-clhs-dref*)))

@@ -3,7 +3,7 @@
 (in-readtable pythonic-string-syntax)
 
 (declaim (ftype function document-object))
-(declaim (ftype function mark-up-signatures-p))
+(declaim (ftype function mark-up-signatures-with-links-p))
 
 (defsection @output-formats (:title "Output Formats")
   (*document-mark-up-signatures* variable)
@@ -13,12 +13,18 @@
   (@dummy-output section))
 
 (defsection @plain-output (:title "Plain Output")
-  "This is the default :FORMAT of DOCUMENT, intended to be a
-  replacement for CL:DOCUMENTATION. :PLAIN (short for plain text) is
-  very similar to :MARKDOWN, but most of the markup that would make
+  "This is the default :FORMAT of DOCUMENT. :PLAIN (short for plain text)
+  is very similar to :MARKDOWN, but most of the markup that would make
   reading in, say, the REPL unpleasant is removed.
 
-  @PLAIN-FORMAT")
+  /PLAIN-FORMAT
+
+  :PLAIN is used by the following methods, which hook PAX constructs
+  into standard CL:DOCUMENTATION."
+  (documentation (method (section (eql t))))
+  (documentation (method (symbol (eql section))))
+  (documentation (method (glossary-term (eql t))))
+  (documentation (method (symbol (eql glossary-term)))))
 
 (defsection @markdown-output (:title "Markdown Output")
   "[document-object* (method (dref t))][docstring]
@@ -30,7 +36,7 @@
   - [document-object* (method (variable-dref t))][docstring]
   - [document-object* (method (setf-dref t))][docstring]
   - [document-object* (method (method-dref t))][docstring]
-  - [document-object* (method (accessor-dref t))][docstring]
+  - [document-object* (method (reader-dref t))][docstring]
   - [document-object* (method (structure-accessor-dref t))][docstring]
   - [document-object* (method (class-dref t))][docstring]
   - [document-object* (method (structure-dref t))][docstring]
@@ -39,6 +45,7 @@
   - [document-object* (method (locative-dref t))][docstring]
   - [document-object* (method (section t))][docstring]
   - [document-object* (method (glossary-term t))][docstring]
+  - [document-object* (method (concept t))][docstring]
   - [document-object* (method (go-dref t))][docstring]
   - [document-object* (method (include-dref t))][docstring]
   - [document-object* (method (clhs-dref t))][docstring]
@@ -59,17 +66,20 @@
   @LOCAL-DEFINITIONs established with WITH-DISLOCATED-NAMES are in
   effect for all variables locally bound in a definition with ARGLIST,
   and *PACKAGE* is bound to the second return value of DOCSTRING."
-  (multiple-value-bind (arglist arglist-type) (arglist dref)
+  (%std-document-object* dref stream))
+
+(defun %std-document-object* (dref stream &key arglist arglist-type)
+  (multiple-value-bind (arglist arglist-type)
+      (if arglist-type
+          (values arglist arglist-type)
+          (arglist dref))
     (multiple-value-bind (docstring package) (docstring dref)
       (documenting-definition (stream :arglist arglist :package package)
-        (with-dislocated-names (case arglist-type
-                                 ((:macro :deftype :destructuring)
-                                  (dref::macro-arg-names arglist))
-                                 ((:ordinary)
-                                  (or
-                                   (ignore-errors
-                                    (dref::function-arg-names arglist))
-                                   (dref::macro-arg-names arglist))))
+        (with-dislocated-names
+            ;; IGNORE-ERRORS is to handle bad arglists such as
+            ;; SB-C::IR1-CONVERT-NLX-PROTECT, which has &BODY. See
+            ;; MGL-TEST::TEST-NON-FUNCTION-FUNCTION-ARGLIST.
+            (ignore-errors (arglist-parameters arglist arglist-type))
           (document-docstring docstring stream))))))
 
 (declaim (ftype function prin1-to-string*))
@@ -93,11 +103,12 @@
                             (shorten-string
                              (prin1-to-string* (if initformp initform value))
                              :n-lines 10 :n-chars 512 :ellipsis " ...")))))))
-        (documenting-definition (stream :arglist arglist)
-          (document-docstring (docstring dref) stream))))))
+        (multiple-value-bind (docstring package) (docstring dref)
+          (documenting-definition (stream :arglist arglist :package package)
+            (document-docstring docstring stream)))))))
 
 (defmethod document-object* ((dref setf-dref) stream)
-  "Depending of what the SETF locative refers to, the ARGLIST of the
+  "Depending on what the SETF locative refers to, the ARGLIST of the
   [setf expander][clhs], [setf function][clhs], or the method
   signature is printed as with the METHOD locative."
   (let ((resolved (resolve dref nil)))
@@ -113,25 +124,13 @@
 
 (defun %document-method (dref stream)
   (declare (type (or method-dref setf-dref) dref))
-  (let ((arglist (method-pretty-arglist dref)))
-    (documenting-definition (stream :arglist `(:method ,@arglist))
-      (with-dislocated-names (dref::function-arg-names (arglist dref))
-        (document-docstring (docstring dref) stream)))))
-
-;;; Return a "pretty" list of the method's specializers. Normal
-;;; specializers are replaced by the name of the class, eql
-;;; specializers are replaced by `(EQL ,OBJECT).
-(defun method-pretty-arglist (dref)
-  (multiple-value-bind (qualifiers specializers)
-      (dref::method-locative-specializer-and-qualifiers
-       (dref-locative-args dref))
-    (append qualifiers
-            (mapcar (lambda (name spec)
-                      (if (eq spec t)
-                          name
-                          (list name spec)))
-                    (dref::method-arglist (resolve dref))
-                    specializers))))
+  (let ((arglist (append (butlast (dref-locative-args dref))
+                         (arglist dref))))
+    (multiple-value-bind (docstring package) (docstring dref)
+      (documenting-definition (stream :arglist `(:method ,@arglist)
+                               :package package)
+        (with-dislocated-names (arglist-parameters (arglist dref) :specialized)
+          (document-docstring docstring stream))))))
 
 
 ;;;; Utilities
@@ -151,46 +150,28 @@
 
 ;;;; ACCESSOR, READER and WRITER locatives
 
-(defmethod document-object* ((dref accessor-dref) stream)
+(defmethod document-object* ((dref reader-dref) stream)
   "For definitions with an [ACCESSOR][locative], [READER][locative] or
   WRITER locative, the class on which they are specialized is printed
   as their arglist."
-  (let ((symbol (dref-name dref))
-        (locative-args (dref-locative-args dref)))
-    (generate-documentation-for-slot-definition
-     (dref::find-accessor-slot-definition symbol (first locative-args))
-     (first locative-args) stream)))
-
-(defmethod document-object* ((dref reader-dref) stream)
-  (let ((symbol (dref-name dref))
-        (locative-args (dref-locative-args dref)))
-    (generate-documentation-for-slot-definition
-     (dref::find-reader-slot-definition symbol (first locative-args))
-     (first locative-args) stream)))
+  (generate-documentation-for-accessor dref stream))
 
 (defmethod document-object* ((dref writer-dref) stream)
-  (let ((symbol (dref-name dref))
-        (locative-args (dref-locative-args dref)))
-    (generate-documentation-for-slot-definition
-     (dref::find-writer-slot-definition symbol (first locative-args))
-     (first locative-args) stream)))
+  (generate-documentation-for-accessor dref stream))
 
-(defun generate-documentation-for-slot-definition (slot-def class stream)
-  (let ((arglist (format nil "~A~@[ ~A~]" (md-link (dref class 'class))
-                         (slot-def-to-string slot-def))))
-    (documenting-definition (stream :arglist arglist)
-      ;; There is no documentation for condition accessors, and some
-      ;; implementations signal warnings.
-      (unless (subtypep (find-class class) 'condition)
-        (document-docstring (ignore-errors
-                             (swank-mop:slot-definition-documentation slot-def))
-                            stream)))))
+(defun generate-documentation-for-accessor (dref stream)
+  (let* ((slot-def (accessor-slot-definition dref))
+         (class (first (dref-locative-args dref)))
+         (arglist (format nil "~A~@[ ~A~]" (md-link (dref class 'class))
+                          (slot-def-to-string slot-def))))
+    (%std-document-object* dref stream :arglist arglist
+                           :arglist-type :kludge)))
 
 (defun slot-def-to-string (slot-def)
   (when (and slot-def
              (or (swank-mop:slot-definition-initargs slot-def)
                  (swank-mop:slot-definition-initfunction slot-def)))
-    (if (mark-up-signatures-p)
+    (if (mark-up-signatures-with-links-p)
         (let ((initarg-strings
                 (when (swank-mop:slot-definition-initargs slot-def)
                   (mapcar #'prin1-to-markdown
@@ -216,8 +197,12 @@
 (defmethod document-object* ((dref structure-accessor-dref) stream)
   "For definitions with a STRUCTURE-ACCESSOR locative, the arglist
   printed is the locative's CLASS-NAME argument if provided."
-  (documenting-definition (stream :arglist (dref-locative-args dref))
-    (document-docstring (docstring dref) stream)))
+  (multiple-value-bind (docstring package) (docstring dref)
+    (documenting-definition (stream :arglist (dref-locative-args dref)
+                             :package package)
+      (with-dislocated-names (arglist-parameters (dref-locative-args dref)
+                                                 :ordinary)
+        (document-docstring docstring stream)))))
 
 (defmethod document-object* ((dref structure-dref) stream)
   "For definitions with a STRUCTURE locative, the arglist printed is
@@ -246,14 +231,15 @@
                     (if (and (not *first-pass*) *document-mark-up-signatures*)
                         (mark-up-superclasses superclasses)
                         superclasses))))
-    (documenting-definition (stream :arglist arglist)
-      (document-docstring (docstring dref) stream))))
+    (multiple-value-bind (docstring package) (docstring dref)
+      (documenting-definition (stream :arglist arglist :package package)
+        (document-docstring docstring stream)))))
 
 (define-glossary-term @public-superclasses (:title "public superclasses")
   "[public-superclasses function][docstring]")
 
 (defun public-superclasses (class)
-  "The public superclasses of a class are tightest envelope of
+  "The public superclasses of a class are the tightest envelope of
   superclasses with names exported from some package. This envelope is
   constructed by recursing depth-first into the superclass hierarchy.
   If the name of the superclass currently processed is exported from
@@ -284,13 +270,12 @@
 (defun write-md-link (dref stream)
   (unless *first-pass*
     (let ((name (prin1-to-markdown (dref-name dref))))
-      (if (find-link dref)
+      (if (find-target dref)
           (format stream "[~A][~A]" name (link-to-definition dref))
           (format stream "~A" name)))))
 
 (defun md-link (dref)
-  (with-output-to-string (stream)
-    (write-md-link dref stream)))
+  (write-md-link dref nil))
 
 
 ;;;; ASDF:SYSTEM locative
@@ -308,17 +293,24 @@
                  (when (and value (not (equal value "")))
                    (case type
                      ((:link)
-                      (format stream "    - _~A:_ [~A](~A)~%" name value value))
+                      (format stream "    - _~A:_ <~A>~%" name
+                              (escape-markdown-for-angle-brackets value)))
                      ((:mailto)
                       (format stream "    - _~A:_ [~A](mailto:~A)~%"
-                              name value value))
+                              name (escape-markdown value)
+                              (escape-markdown-for-link-destination value)))
                      ((:source-control)
                       (cond ((and (listp value) (= (length value) 2))
                              (format stream "    - _~A:_ [~A](~A)~%"
-                                     name (first value) (second value)))
+                                     name (escape-markdown
+                                           (let ((*print-case* :upcase))
+                                             (princ-to-string (first value))))
+                                     (escape-markdown-for-link-destination
+                                      (second value))))
                             ((stringp value)
-                             (format stream "    - _~A:_ [~A](~A)~%"
-                                     name value value))))
+                             (format stream "    - _~A:_ <~A>~%" name
+                                     (escape-markdown-for-angle-brackets
+                                      value)))))
                      ((:docstring)
                       (format stream "    - _~A:_ " name)
                       (document-docstring value stream :indentation "        "
@@ -326,27 +318,33 @@
                                           :paragraphp nil)
                       (format stream "~&"))
                      ((:list-of-systems)
-                      (document-docstring
-                       (format nil "- _~A:_ ~{~A~^, ~}~%"
-                               name (asdf-deps value))
-                       stream :paragraphp nil))
+                      (format stream "    - _~A:_ " name)
+                      (document-docstring (format nil "~{~A~^, ~}~%"
+                                                  (asdf-deps value))
+                                          stream :indentation "        "
+                                          :exclude-first-line-p t
+                                          :paragraphp nil)
+                      (format stream "~&"))
                      ((nil)
                       (format stream "    - _~A:_ ~A~%" name value)))))))
         (unless *omit-asdf-slots*
           (terpri stream)
-          (foo "Version" 'asdf/component:component-version)
-          (foo "Description" 'asdf/system:system-description :type :docstring)
-          (foo "Long Description" 'asdf/system:system-long-description
+          (foo "Version" 'asdf:component-version)
+          (foo "Description" 'asdf:system-description :type :docstring)
+          (foo "Long Description" 'asdf:system-long-description
                :type :docstring)
-          (foo "Licence" 'asdf/system:system-licence)
-          (foo "Author" 'asdf/system:system-author)
-          (foo "Maintainer" 'asdf/system:system-maintainer)
-          (foo "Mailto" 'asdf/system:system-mailto :type :mailto)
-          (foo "Homepage" 'asdf/system:system-homepage :type :link)
-          (foo "Bug tracker" 'asdf/system:system-bug-tracker :type :link)
-          (foo "Source control" 'asdf/system:system-source-control
+          (foo "Licence" 'asdf:system-licence)
+          (foo "Author" 'asdf:system-author)
+          (foo "Maintainer" 'asdf:system-maintainer)
+          (foo "Mailto" 'asdf:system-mailto :type :mailto)
+          (foo "Homepage" 'asdf:system-homepage :type :link)
+          (foo "Bug tracker" 'asdf:system-bug-tracker :type :link)
+          (foo "Source control" 'asdf:system-source-control
                :type :source-control)
           (foo "Depends on" 'asdf:system-depends-on :type :list-of-systems)
+          (when (typep system 'autoload-system)
+            (foo "Auto depends on" 'system-auto-depends-on
+                 :type :list-of-systems))
           (foo "Defsystem depends on" 'asdf:system-defsystem-depends-on
                :type :list-of-systems))))))
 
@@ -378,8 +376,9 @@
   (let* ((nicknames (package-nicknames (resolve dref)))
          (arglist (when nicknames
                     (list :nicknames nicknames))))
-    (documenting-definition (stream :arglist arglist)
-      (document-docstring (docstring dref) stream))))
+    (multiple-value-bind (docstring package) (docstring dref)
+      (documenting-definition (stream :arglist arglist :package package)
+        (document-docstring docstring stream)))))
 
 
 ;;;; LOCATIVE locative
@@ -388,67 +387,80 @@
   "For definitions with the LOCATIVE locative type, their
   LOCATIVE-TYPE-DIRECT-SUPERS and LOCATIVE-TYPE-DIRECT-SUBS are
   printed."
-  (documenting-definition (stream)
-    (let ((locative-type (dref-name dref)))
-      (document-docstring
-       (with-output-to-string (stream)
-         (when-let ((direct-supers (locative-type-direct-supers locative-type)))
-           (format stream "- Direct locative supertypes: ~{~A~^, ~}~%"
-                   (loop for super in direct-supers
-                         collect (md-link (dref super 'locative)))))
-         (when-let ((direct-subs (locative-type-direct-subs locative-type)))
-           (format stream "- Direct locative subtypes: ~{~A~^, ~}~%"
-                   (loop for sub in direct-subs
-                         collect (md-link (dref sub 'locative))))))
-       stream))
-    (document-docstring (docstring dref) stream)))
+  (multiple-value-bind (docstring package) (docstring dref)
+    (documenting-definition (stream :package package)
+      (let ((locative-type (dref-name dref)))
+        (document-docstring
+         (with-output-to-string (stream)
+           (when (member locative-type (pseudo-locative-types))
+             (format stream "- This is a PSEUDO locative type.~%"))
+           (when-let (direct-supers (locative-type-direct-supers
+                                     locative-type))
+             (format stream "- Direct locative supertypes: ~{~A~^, ~}~%"
+                     (loop for super in direct-supers
+                           collect (md-link (dref super 'locative)))))
+           (when-let (direct-subs (locative-type-direct-subs locative-type))
+             (format stream "- Direct locative subtypes: ~{~A~^, ~}~%"
+                     (loop for sub in direct-subs
+                           collect (md-link (dref sub 'locative))))))
+         stream))
+      (document-docstring docstring stream))))
 
 
 ;;;; SECTION locative
 
-(defvar *section*)
+;;; The section being documented.
+(defvar *section* nil)
+
+(declaim (ftype function maybe-add-targets-for-live-definitions))
 
 (defmacro documenting-section ((section stream) &body body)
   (with-gensyms (same-package)
     (once-only (section)
       `(let ((,same-package (and (eq *package* (section-package ,section))
-                                 (or (boundp '*section*)
-                                     *document-open-linking*)))
+                                 (or *section* (livep))))
              (*package* (section-package ,section))
              (*readtable* (section-readtable ,section))
              (*section* ,section))
-         (with-heading (,stream :dref *section*
-                        :link-title-to (section-link-title-to ,section))
-           (when (and (not ,same-package) *document-normalize-packages*)
-             (format-in-package *package* ,stream))
-           ,@body)))))
+         (with-indexing-context ()
+           (with-heading (,stream :dref *section*)
+             (when (and (not ,same-package) *document-normalize-packages*)
+               (format-in-package *package* ,stream))
+             ,@body))))))
+
+(declaim (ftype function maybe-generate-indices))
 
 (defmethod document-object* ((section section) stream)
   "When documentation is being generated for a definition with
   the SECTION locative, a new (sub)section is opened (see
-  WITH-HEADING), within which documentation for its each of its
-  SECTION-ENTRIES is generated. A fresh line is printed after all
-  entries except the last."
+  WITH-HEADING), within which documentation for its SECTION-ENTRIES is
+  generated, separated from each other by ENSURE-MD-PARAGRAPH."
   (documenting-section (section stream)
-    (let ((firstp t))
-      (dolist (entry (section-entries section))
-        (if firstp
-            (setq firstp nil)
-            (terpri stream))
-        (document-object entry stream)))))
+    (dolist (entry (section-entries section))
+      (document-object entry stream))
+    (maybe-generate-indices stream)))
 
 (defun format-in-package (package stream)
-  (let ((name (escape-markdown (package-name package)))
+  (let ((name (package-name package))
         (nicknames (if (package-nicknames *package*)
                        (format nil " with nicknames ~{~A~^, ~}"
-                               (mapcar #'escape-markdown
-                                       (package-nicknames package)))
+                               (package-nicknames package))
                        "")))
     (if (eq *format* :pdf)
-        (format stream "`\\subsubsection*{\\normalfont~
-                       \\textcolor[HTML]{606060}{[in package ~A~A]}}`{=latex}~%"
-                name nicknames)
-        (format stream "###### \\[in package ~A~A\\]~%" name nicknames))))
+        (write-markdown-pt
+         `((:plain
+            ,@(inline-pandoc-latex
+               "\\subsubsection*{\\normalfont\\textcolor[HTML]{606060}"
+               "{[in package "
+               (escape-tex name)
+               (escape-tex nicknames)
+               "]}}")))
+         t 0 stream)
+        (write-markdown-pt
+         `((:heading
+            :level 6
+            :contents (,(format nil "[in package ~A~A]" name nicknames))))
+         t 0 stream))))
 
 
 (defmethod document-object* ((glossary-term glossary-term) stream)
@@ -462,6 +474,11 @@
                (glossary-term-url glossary-term))
        stream))
     (document-docstring (glossary-term-docstring glossary-term) stream)))
+
+(defmethod document-object* ((concept concept) stream)
+  "For definitions with a CONCEPT locative, no documentation is
+  generated."
+  (values))
 
 (defmethod document-object* ((dref go-dref) stream)
   "For definitions with a GO locative, its LOCATIVE-ARGS are printed
@@ -481,7 +498,7 @@
   (unless *first-pass*
     (let ((locative-args (dref-locative-args dref)))
       (destructuring-bind (source &key (line-prefix "") header footer
-                                    header-nl footer-nl) locative-args
+                           header-nl footer-nl) locative-args
         (handler-case
             (multiple-value-bind (file start-loc end-loc)
                 (include-region source)
@@ -557,7 +574,6 @@
     (documenting-definition
         (stream :arglist (escape-markdown
                           (with-standard-io-syntax*
-                            ;; Are dspecs readable?
                             (let ((*print-readably* nil))
                               (prin1-to-string (first locative-args)))))))))
 
@@ -572,7 +588,7 @@
     (let ((join (or (%note-join note)
                     #.(format nil "~A~A" #\Newline #\Newline)))
           (firstp t))
-      (dolist (child (reverse (%note-children note)))
+      (dolist (child (%note-children note))
         (unless firstp
           (princ join s))
         (if (stringp child)

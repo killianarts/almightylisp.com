@@ -9,7 +9,7 @@ Testing interactively within Lisp
         (asdf:test-system "mgl-pax")
         (asdf:test-system "dref")
 
-    Or just load the `"mgl-pax/test"` system and do, for example:
+    Or just load the `"mgl-pax-test"` system and do, for example:
 
         (mgl-pax-test:test :debug 'try:unexpected).
         (dref-test:test :print '(or try:failure try:unexpected))
@@ -34,9 +34,12 @@ Testing from the command line
             ros install $lisp
         done
 
-- `test/test-el.sh` runs the Elisp tests. This currently only tests
-  with SBCL and needs the value of `SLIME_DIR` to be specified in the
-  script.
+- `test/test-el.sh` runs the Elisp tests once for each client. This
+  currently only tests with SBCL and needs the value of `SLIME_DIR` to
+  be specified in the script.
+
+    To test only with a specific client, e.g. SLY:
+    `MGL_PAX_TEST_CLIENTS=sly test/test-el.sh`.
 
     Debugging test failures can be easier if `--batch` is removed from
     the script.
@@ -54,10 +57,9 @@ where the ASDF files are with
     git clone https://github.com/melisgl/mgl-pax-world.git world/
 
 After changing the code, regenerate the readmes and PAX World (see
-`#+nil`ed out forms near the bottom of
-`src/document/document-util.lisp`), then check the `git diff`s. Note
-that you need to `cd` into `world/` and get the diff there too because
-it is a separate git checkout.
+`#+nil`ed out forms near the bottom of `world/update-pax-world.lisp`),
+then check the `git diff`s. Note that you need to `cd` into `world/`
+and get the diff there too because it is a separate git checkout.
 
 The above help catch changes in performance, too.
 
@@ -66,10 +68,11 @@ Testing PDF generation
 
 In the test suite, `mgl-pax-test::test-pdf` only tests if a part of
 the manual in PDF form is generated without error; there is no
-checking of the content. However, the intermediate LaTeX (between
-Markdown and PDF) is written to the version controlled file
-`test/data/dref-manual.tex`, which can then be inspected for diffs (on
-SBCL only).
+checking of the content on this level. However, the intermediate LaTeX
+(between Markdown and PDF) is written to `test/data/actual-output.tex`
+and is checked against the version controlled
+`test/data/expected-output.tex`, which can then be inspected for diffs
+(on SBCL only).
 
 Stress testing
 --------------
@@ -85,7 +88,7 @@ Debugging
 
 Most PAX functions invoked from Emacs are wrapped in
 `swank/backend:converting-errors-to-error-location`, which handles
-`error`s. Do following turn debugging on and off:
+`error`s. The following turns debugging on and off:
 
     (setq swank/backend:*debug-swank-backend* t)
     (setq swank/backend:*debug-swank-backend* nil)

@@ -43,13 +43,13 @@
 
 (defun handle-pax*-request ()
   (with-errors-to-html
-    (with-swank ()
+    (with-swank-compatibility ()
       (let* ((pax-url (request-pax*-url))
              (pkgname (hunchentoot:get-parameter "pkg"))
-             (*package* (or (dref::find-package* pkgname)
-                            (dref::find-package* (ignore-errors
-                                                  (read-from-string pkgname)))
-                            (dref::find-package :cl)))
+             ;; See DREF::FIND-PACKAGE* for why IGNORE-ERRORS is used.
+             (*package* (or (ignore-errors (find-package pkgname))
+                            (ignore-errors (find-package (parse-sexp pkgname)))
+                            (find-package :cl)))
              (*pax-live-home-page-override* *pax-live-inputs*)
              (editp (hunchentoot:get-parameter "edit")))
         (if editp
@@ -59,7 +59,7 @@
               nil)
             (uiop:with-temporary-file (:pathname temp-file-name)
               (let ((url (document-for-web pax-url temp-file-name)))
-                (multiple-value-bind (scheme authority path) (parse-url url)
+                (multiple-value-bind (scheme authority path) (split-url url)
                   (declare (ignore authority))
                   (if (and (string= scheme "file")
                            (string= path (namestring temp-file-name)))
@@ -81,7 +81,7 @@
          (*document-html-top-blocks-of-links*
            (when ,link-to-home
              '((:id "link-to-home" :links (("/" "PAX Home"))))))
-         (*document/open-extra-args*
+         (*document/live-extra-args*
            `(:pages ((:objects :default
                       :header-fn ,(lambda (stream)
                                     (html-header stream
@@ -92,8 +92,9 @@
      ,@body))
 
 (defun document-for-web (pax-url filename)
-  (with-document-open-args-for-web ((urldecode pax-url))
-    (document-pax*-url pax-url filename)))
+  (with-sections-cache ()
+    (with-document-open-args-for-web ((urldecode pax-url))
+      (document-pax*-url pax-url filename))))
 
 (defun reference-to-edit-uri (dref)
   (let ((url (finalize-pax-url (dref-to-pax-url dref))))
@@ -105,52 +106,55 @@
            (format nil "~A?edit" url)))))
 
 (defun edit-pax-url-in-emacs (pax-url)
-  (when (swank::default-connection)
-    (multiple-value-bind (scheme authority path) (parse-url pax-url)
-      (declare (ignore authority))
-      (unless (equal scheme "pax")
-        (error "~S doesn't have pax: scheme." pax-url))
-      (when-let (drefs (definitions-for-pax-url-path path))
-        (when (= (length drefs) 1)
-          (swank::with-connection ((swank::default-connection))
-            (let* ((dref (first drefs))
-                   (dspec (dref::definition-to-dspec dref))
-                   (location (source-location dref)))
-              (when location
-                (swank:eval-in-emacs `(mgl-pax-edit-for-cl
-                                       '((,dspec ,location))))))))))))
+  (with-lisp-interaction-mode (*latest-interaction-mode*)
+    (when (default-connection)
+      (multiple-value-bind (scheme authority path) (split-url pax-url)
+        (declare (ignore authority))
+        (unless (equal scheme "pax")
+          (error "~S doesn't have pax: scheme." pax-url))
+        (when-let (drefs (definitions-for-pax-url-path (urldecode path)))
+                  (when (= (length drefs) 1)
+                    (with-connection ((default-connection))
+                      (let* ((dref (first drefs))
+                             (dspec (definition-to-dspec dref))
+                             (location (source-location dref)))
+                        (when location
+                          (eval-in-emacs `(mgl-pax-edit-for-cl
+                                           '((,dspec ,location)))))))))))))
 
 
 ;;;; HyperSpec
 
 ;;; The previous hyperspec root with which ENSURE-WEB-SERVER was
-;;; called.
+;;; called. Same format as *DOCUMENT-HYPERSPEC-ROOT*.
 (defvar *web-hyperspec-root* nil)
 
-;;; Dispatcher if the hyperspec is published via this web server.
+;;; Dispatcher if the hyperspec is published via this web server
 (defvar *hyperspec-dispatch-table* ())
 
-;;; The *DOCUMENT-HYPERSPEC-ROOT* to use when DOCUMENTing.
+;;; The *DOCUMENT-HYPERSPEC-ROOT* to use when DOCUMENTing. This is
+;;; *WEB-HYPERSPEC-ROOT*, unless that's a file: URL, in which case we
+;;; publish the files through our web server under "/CLHS/" because by
+;;; default, Chrome and Firefox don't allow linking or redirection
+;;; from a http: URL to a file: URL.
 (defvar *web-document-hyperspec-root* nil)
 
 (defun set-web-hyperspec-root (hyperspec-root)
   (unless (equal hyperspec-root *web-hyperspec-root*)
     (setq *web-hyperspec-root* hyperspec-root)
     ;; Treat normal file names as file URLs.
-    (if (equal (or (ignore-errors (parse-url hyperspec-root))
-                   "file")
-               "file")
-        ;; By default, Chrome and Firefox don't allow linking or
-        ;; redirection from a http: URL to a file: URL, so we publish
-        ;; the files under CLHS/.
-        (let ((path (or (ignore-errors (nth-value 2 (parse-url hyperspec-root)))
-                        hyperspec-root)))
-          (setq *hyperspec-dispatch-table*
-                (list (hunchentoot:create-folder-dispatcher-and-handler
-                       "/CLHS/" path)))
-          (setq *web-document-hyperspec-root* "/CLHS/"))
-        (setq *hyperspec-dispatch-table* ()
-              *web-document-hyperspec-root* hyperspec-root))))
+    (multiple-value-bind (kind url) (parse-hyperspec-root hyperspec-root)
+      (if (equal (or (ignore-errors (split-url url)) "file")
+                 "file")
+          (let ((path (or (ignore-errors (nth-value 2 (split-url url)))
+                          url)))
+            (setq *hyperspec-dispatch-table*
+                  (list (hunchentoot:create-folder-dispatcher-and-handler
+                         "/CLHS/" path)))
+            (setq *web-document-hyperspec-root*
+                  (make-hyperspec-root kind "/CLHS/")))
+          (setq *hyperspec-dispatch-table* ()
+                *web-document-hyperspec-root* hyperspec-root)))))
 
 
 ;;;; Web server
@@ -188,8 +192,9 @@
 (defun handle-homepage-request ()
   (with-errors-to-html
     (with-document-open-args-for-web ("PAX" :link-to-home nil)
-      (document/open (pax-live-home-page :override *pax-live-inputs*)
-                     :stream nil))))
+      (with-sections-cache ()
+        (document/live (pax-live-home-page :override *pax-live-inputs*)
+                       :stream nil)))))
 
 ;;; HUNCHENTOOT:*DISPATCH-TABLE* will be bound to this locally to
 ;;; avoid conflicts with other HUNCHENTOOT servers running in the same
@@ -218,6 +223,9 @@
   (make-instance 'hunchentoot:easy-acceptor
                  ;; Any free port
                  :port 0
+                 ;; Do not expose this to the whole web. It's risky
+                 ;; enough on localhost only.
+                 :address "127.0.0.1"
                  :access-log-destination nil
                  :message-log-destination nil))
 
@@ -235,8 +243,15 @@
         (*document-hyperspec-root*
           (cond ((null *web-document-hyperspec-root*)
                  *document-hyperspec-root*)
-                ((equal *web-document-hyperspec-root* "/CLHS/")
-                 (format nil "~A/CLHS/" (web-base-url)))
+                ;; Without this branch, we'd end up doing
+                ;; (HUNCHENTOOT:REDIRECT "file:/CLHS/f_write.html")
+                ;; when e.g. clicking on CLHS link on a disambiguation
+                ;; page.
+                ((equal (hyperspec-root-root *web-document-hyperspec-root*)
+                        "/CLHS/")
+                 (make-hyperspec-root
+                  (hyperspec-root-kind *web-document-hyperspec-root*)
+                  (format nil "~A/CLHS/" (web-base-url))))
                 (t
                  *web-document-hyperspec-root*)))
         (*read-eval* nil))
@@ -247,10 +262,11 @@
     `(:base-url ,(ensure-web-server :port port
                                     :hyperspec-root hyperspec-root))))
 
-(defun/autoloaded ensure-web-server (&key port hyperspec-root)
-  """Start or update a web server on PORT for @BROWSING-LIVE-DOCUMENTATION.
-  Returns the base URL of the server (e.g. `http://localhost:32790`),
-  which goes to the @PAX-LIVE-HOME-PAGE. If the web server is running
+(defun/auto ensure-web-server (&key port hyperspec-root)
+  """Start or update a web server on PORT of localhost for
+  @BROWSING-LIVE-DOCUMENTATION. Returns the base URL of the
+  server (e.g. `http://localhost:32790`), which goes to the
+  @PAX-LIVE-HOME-PAGE. If the web server is running
   already `(ENSURE-WEB-SERVER)` simply returns its base URL.
 
   Note that even when using Emacs but @BROWSING-WITH-OTHER-BROWSERS,

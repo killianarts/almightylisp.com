@@ -7,7 +7,7 @@
 (defvar *tex-special-chars* "&%$#_{}~^\\")
 
 ;;; https://tex.stackexchange.com/a/34586
-(defun/autoloaded escape-tex (string)
+(defun/auto escape-tex (string)
   "Construct a new string from STRING by adding a backslash before
   special TeX characters
 
@@ -23,7 +23,8 @@
 
   ```
   (with-open-file (s "x.pdf" :direction :output :if-exists :supersede
-                             :if-does-not-exist :create)
+                             :if-does-not-exist :create
+                             :element-type '(unsigned-byte 8))
     (pax:document "Hello, World!" :stream s :format :pdf))
   ```
 
@@ -50,18 +51,18 @@
   can be customized with the following variables."""
   (*document-pandoc-program* variable)
   (*document-pandoc-pdf-options* variable)
-  (*document-pandoc-pdf-header-includes* (variable "<too messy to include>"))
+  (*document-pandoc-pdf-header-includes* variable)
   (*document-pandoc-pdf-metadata-block* variable))
 
 (define-glossary-term @pandoc (:title "Pandoc"
                                :url "https://pandoc.org/"))
 
-(defvar/autoloaded *document-pandoc-program* "pandoc"
+(defvar/auto *document-pandoc-program* "pandoc"
   """The name of the Pandoc binary. It need not be an absolute pathname
   as `\\PATH` is searched.""")
 
-(defvar/autoloaded *document-pandoc-pdf-options*
-  `(("-V" "papersize=a4")
+(defvar/auto *document-pandoc-pdf-options*
+  '(("-V" "papersize=a4")
     ("-V" "margin-left=1.03in")
     ("-V" "margin-right=1.03in")
     ("-V" "margin-top=1.435in")
@@ -82,7 +83,7 @@
   *DOCUMENT-PANDOC-PDF-HEADER-INCLUDES* and
   *DOCUMENT-PANDOC-PDF-METADATA-BLOCK*.")
 
-(defvar/autoloaded *document-pandoc-pdf-metadata-block* ""
+(defvar/auto *document-pandoc-pdf-metadata-block* ""
   "A @PANDOC-YAML-METADATA-BLOCK as a string.
 
   Concatenate to this string to customize it.")
@@ -121,7 +122,15 @@
   breaklines, breaknonspaceingroup, breakanywhere,
   fontsize=\small}
 \usepackage[htt]{hyphenat}
-\renewcommand\texttt[1]{{\ttfamily\color{.!80!yellow}#1}}
+\makeatletter
+\renewcommand\texttt[1]{%
+  {\ttfamily
+   \ifx\current@color\default@color
+     \color{.!80!yellow}%
+   \fi
+   #1}%
+}
+\makeatother
 \usepackage{framed}
 \definecolor{shadecolor}{RGB}{248,248,248}
 \usepackage{etoolbox}
@@ -137,18 +146,41 @@
   \end{Verbatim}%
   \end{snugshade}%
 }
+
+\usepackage{enumitem}
 \renewcommand{\labelitemii}{$\circ$}
+
 \newcommand\paxlocativetype[1]{\textbf{[#1]}}
 \newcommand\paxlocativetypewithsource[2]{%
   \href{#1}{\textcolor{black}{\textbf{[#2]}}}}
 \newcommand\paxname[1]{%
   \hspace{0.1em}\fcolorbox[HTML]{606060}{f5f5f5}{\textbf{#1}}}
+
+\usepackage{newunicodechar}
+\newunicodechar{↩}{\ensuremath{\hookleftarrow}}
+\newunicodechar{⊟}{\ensuremath{\boxminus}}
+\newunicodechar{⊠}{\ensuremath{\boxtimes}}
+\newunicodechar{⊡}{\ensuremath{\boxdot}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{⋅}{\ensuremath{\cdot}}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{⟶}{\ensuremath{\longrightarrow}}
+
+%% Adjust the width of section numbers in the PDF table of contents, so
+%% that e.g "17.10.13" doesn't protude from its box.
+\makeatletter
+% \@dottedtocline{level}{indent_before_number}{width_of_number_box}
+\renewcommand*\l@subsection{\@dottedtocline{2}{1.5em}{2.8em}}
+\renewcommand*\l@subsubsection{\@dottedtocline{3}{4.3em}{4.0em}}
+\makeatother
 """)
 
-(defvar/autoloaded *document-pandoc-pdf-header-includes*
-    (default-pandoc-pdf-header-includes)
-    "LaTeX code (a string) to include in the preamble via
-  [`header-includes`](https://pandoc.org/MANUAL.html#layout).
+(defvar/auto *document-pandoc-pdf-header-includes*
+  'default-pandoc-pdf-header-includes
+  "LaTeX code to include in the preamble via
+  [`header-includes`](https://pandoc.org/MANUAL.html#layout). This may
+  be a STRING or a function designator of no arguments that returns a
+  STRING.
 
   The default includes have no configuration knobs. Look at the value
   to see how to customize it.")
@@ -158,7 +190,10 @@
               ```{=latex}~%~A~&  ```~%~
               ~A~&~
               ---~%"
-          (prefix-lines "  " *document-pandoc-pdf-header-includes*)
+          (prefix-lines
+           "  " (if (stringp *document-pandoc-pdf-header-includes*)
+                    *document-pandoc-pdf-header-includes*
+                    (funcall *document-pandoc-pdf-header-includes*)))
           *document-pandoc-pdf-metadata-block*))
 
 ;;; For testing
@@ -204,8 +239,8 @@
                           :format :markdown)
           (format *error-output* "~@<;; [PAX] Latex output~:@>~&"))
         (with-open-file (input input :direction :output
-                                     :if-does-not-exist :create
-                                     :if-exists :supersede)
+                               :if-does-not-exist :create
+                               :if-exists :supersede)
           (write-string metadata input)
           (print-markdown parse-tree input :format :markdown)))
       (uiop:with-temporary-file (:pathname output)
@@ -223,13 +258,6 @@
                    program-and-args exit-code)))
         (write-sequence (alexandria:read-file-into-byte-vector output)
                         stream)))))
-
-(declaim (ftype function link-definition))
-(declaim (ftype function link-page))
-(declaim (ftype function anchor-id))
-(declaim (ftype function page-p))
-(declaim (special *id-to-link*))
-(declaim (special *page*))
 
 (defun prepare-parse-tree-for-printing-to-pandoc-pdf (parse-tree)
   (map-markdown-parse-tree '(:code 3bmd-code-blocks::code-block :reference-link)
@@ -257,8 +285,8 @@
     (:reference-link
      (let* ((label (pt-get tree :label))
             (definition (first (pt-get tree :definition)))
-            (link (gethash definition *id-to-link*))
-            (target-page (and link (link-page link))))
+            (target (gethash definition (page-id-to-target *page*)))
+            (target-page (and target (target-page target))))
        (assert (page-p *page*))
        (cond
          ((not (page-p target-page))
@@ -274,7 +302,7 @@
               (split-off-last-code label)
             (values `((:code
                        ,(format nil "\\paxlink{~A}{"
-                                (anchor-id (link-definition link))))
+                                (anchor-id (target-dref target))))
                       "{=latex}"
                       ,@label
                       ;; If the last element of label is :CODE, then
@@ -306,3 +334,40 @@
                      (t
                       (write-char char out)))
                (setq prev-char char)))))
+
+
+(defmethod write-begin-index ((format (eql :pdf)) stream)
+  (write-string """
+
+```{=latex}
+\begingroup
+\small
+\raggedright
+
+\renewcommand{\paxlink}[2]{%
+  \hyperref[#1]{#2} \textcolor{black!60}{\footnotesize\pageref*{#1}}%
+}
+
+\setlistdepth{9}
+\renewlist{itemize}{itemize}{9}
+\setlist[itemize]{
+  label={}, % Strip all bullets
+  labelsep=0pt,
+  itemsep=0pt,
+  parsep=0pt,
+  itemindent=-1em,
+  leftmargin=2em,
+}
+\setlist[itemize,1]{leftmargin=1em}
+```
+"""
+                stream))
+
+(defmethod write-end-index ((format (eql :pdf)) stream)
+  (write-string """
+
+```{=latex}
+\endgroup
+```
+"""
+                stream))

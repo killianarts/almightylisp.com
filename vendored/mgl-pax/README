@@ -4,11 +4,10 @@
 
 ## Introduction
 
-What if documentation really lived in the code?
+What if documentation were code?
 
-Docstrings are already there. If some narrative glued them together,
-we'd be able develop and explore the code along with the
-documentation due to their physical proximity. The main tool that
+If some narrative glued docstrings together, we'd be able to develop
+and explore the code alongside its documentation. The main tool that
 PAX provides for this is DEFSECTION:
 
     (defsection @foo-random-manual (:title "Foo Random manual")
@@ -17,12 +16,12 @@ PAX provides for this is DEFSECTION:
       (uniform-random function)
       (@foo-random-examples section))
 
-Like this one, sections can have docstrings and
+Like the one above, sections can have docstrings and
 references to
-definitions (e.g. (UNIFORM-RANDOM FUNCTION)). These docstrings and
-references are the glue. To support interactive development, PAX
+definitions (e.g. (UNIFORM-RANDOM FUNCTION)). These are the glue.
+To support interactive development, PAX
 
-- makes SLIME's M-. work with references and
+- makes SLIME's or SLY's M-. work with references and
 
 - adds a documentation browser.
 
@@ -32,11 +31,8 @@ Beyond interactive workflows, Generating Documentation from
 sections and all the referenced items in Markdown or HTML format is
 also implemented.
 
-With the simplistic tools provided, one may emphasize the narrative
-as with Literate Programming, but documentation is generated from
-code, not vice versa, and there is no support for chunking.
-
-Code is first, code must look pretty, documentation is code.
+PAX emphasizes the narrative much like
+Literate Programming, but it is an untangled LP system.
 
 ##### Docstrings
 
@@ -106,8 +102,8 @@ Here is an example of how it all works together:
       "Much like *RANDOM-STATE* but uses the FOO algorithm.")
     
     (defun uniform-random (limit &key (random-state *foo-state*))
-      "Return a random number from the between 0 and LIMIT (exclusive)
-      uniform distribution."
+      "Return a random number from the uniform distribution between 0 and
+      LIMIT (exclusive)."
       nil)
     
     (defun gaussian-random (stddev &key (random-state *foo-state*))
@@ -133,8 +129,7 @@ Note how (VARIABLE *FOO-STATE*) in the DEFSECTION form both
 exports *FOO-STATE* and includes its documentation in
 @FOO-RANDOM-MANUAL. The symbols VARIABLE and
 FUNCTION are just two instances of locatives,
-which are used in DEFSECTION to refer to definitions tied to
-symbols.
+used in DEFSECTION to refer to definitions tied to symbols.
 
 (DOCUMENT @FOO-RANDOM-MANUAL) generates fancy Markdown or HTML
 output with automatic markup and Autolinks uppercase words found in docstrings,
@@ -153,15 +148,14 @@ documentation is generated.
 
 ## Links and Systems
 
-Here is the [official
-repository](https://github.com/melisgl/mgl-pax) and the [HTML
-documentation](http://melisgl.github.io/mgl-pax-world/mgl-pax-manual.html)
-for the latest version. There is also a PAX channel on
-YouTube with a couple of videos.
+The official repository is <https://github.com/melisgl/mgl-pax>, and
+this document is available in various formats on
+<https://fixnum.com> for the latest version. There is also a PAX
+channel on YouTube with a couple of videos.
 
 [pax-yt]: https://www.youtube.com/playlist?list=PLxbqYr4DvjX68AEdLky4IiHG69VJu6f5s
 
-PAX is built on top of the DRef library (bundled in the same repository).
+PAX is built on top of the DRef library. See <https://github.com/melisgl/dref>.
 
 - Installation for deployment
 
@@ -171,7 +165,7 @@ PAX is built on top of the DRef library (bundled in the same repository).
     small. To install only the bare minimum, with no intention of
     using Navigating Sources in Emacs, Generating Documentation,
     Browsing Live Documentation or using Transcripts, under
-    Quicklisp for example, PAX could be installed as:
+    Quicklisp for example, PAX could be installed with
 
         (ql:quickload "mgl-pax")
 
@@ -189,7 +183,7 @@ PAX is built on top of the DRef library (bundled in the same repository).
 
 - [system] "mgl-pax"
 
-    - Version: 0.4.4
+    - Version: 0.6.1
 
     - Description: Documentation system, browser, generator. See the
     PAX Manual.
@@ -202,42 +196,54 @@ PAX is built on top of the DRef library (bundled in the same repository).
 
     - Mailto: [mega@retes.hu](mailto:mega@retes.hu)
 
-    - Homepage: [http://github.com/melisgl/mgl-pax](http://github.com/melisgl/mgl-pax)
+    - Homepage: <http://github.com/melisgl/mgl-pax>
 
-    - Bug tracker: [https://github.com/melisgl/mgl-pax/issues](https://github.com/melisgl/mgl-pax/issues)
+    - Bug tracker: <https://github.com/melisgl/mgl-pax/issues>
 
     - Source control: [GIT](https://github.com/melisgl/mgl-pax.git)
 
-    - Depends on: dref, mgl-pax-bootstrap, named-readtables, pythonic-string-reader
+    - Depends on: autoload, dref, mgl-pax-bootstrap, named-readtables, pythonic-string-reader, sb-cltl2(?)
 
-    - Defsystem depends on: mgl-pax.asdf
+    - Auto depends on: mgl-pax/document, mgl-pax/navigate, mgl-pax/transcribe, mgl-pax/web
+
+    - Defsystem depends on: autoload
 
 - [system] "mgl-pax/navigate"
 
-    - Description: Support for Navigating Sources in Emacs via Slime's
-    M-. in MGL-PAX.
+    - Description: Support for Navigating Sources in Emacs via SLIME's
+    or SLY's M-. in MGL-PAX.
 
-    - Depends on: alexandria, dref/full, mgl-pax, swank(?)
+    - Depends on: alexandria, autoload-doc, dref/full, mgl-pax, swank(?)
 
-    - Defsystem depends on: mgl-pax.asdf
+    - Defsystem depends on: autoload
 
 - [system] "mgl-pax/document"
 
     - Description: Support for Generating Documentation in
     MGL-PAX.
 
-    - Depends on: 3bmd, 3bmd-ext-code-blocks, 3bmd-ext-math, alexandria, colorize, md5, mgl-pax/navigate, mgl-pax/transcribe, trivial-utf-8
+    - Depends on: 3bmd, 3bmd-ext-code-blocks, 3bmd-ext-math, alexandria, autoload-doc, colorize, md5, mgl-pax/navigate, mgl-pax/transcribe, trivial-utf-8
 
-    - Defsystem depends on: mgl-pax.asdf
+    - Defsystem depends on: autoload
 
 - [system] "mgl-pax/web"
 
     - Description: Web server for Browsing Live Documentation
     in MGL-PAX.
 
+        On ABCL, you need to install JNA in some way, else you get a Class
+        not found: com.sun.jna.Pointer compilation error. See
+        .github/workflows/test.yml for an example of how that's done.
+
+        On CLISP, this is not supported due to HUNCHENTOOT's
+        BORDEAUX-THREADS dependency lacking CLISP support.
+
+        On CMUCL, HUNCHENTOOT's CL+SSL dependency doesn't compile
+        (<https://github.com/cl-plus-ssl/cl-plus-ssl/issues/195>).
+
     - Depends on: hunchentoot, mgl-pax/document
 
-    - Defsystem depends on: mgl-pax.asdf
+    - Defsystem depends on: autoload
 
 - [system] "mgl-pax/transcribe"
 
@@ -246,7 +252,7 @@ PAX is built on top of the DRef library (bundled in the same repository).
 
     - Depends on: alexandria, mgl-pax/navigate
 
-    - Defsystem depends on: mgl-pax.asdf
+    - Defsystem depends on: autoload
 
 - [system] "mgl-pax/full"
 
@@ -255,12 +261,15 @@ PAX is built on top of the DRef library (bundled in the same repository).
 
     - Depends on: mgl-pax/document, mgl-pax/navigate, mgl-pax/transcribe, mgl-pax/web
 
+    - Defsystem depends on: autoload
+
 ## Emacs Setup
 
-Here is a quick recipe for setting up PAX for use via SLIME to
-take advantage of the conveniences on offer.
-Conversely, there is no need to do any of this just to use
-DEFSECTION, write docstrings and for Generating Documentation.
+Here is a quick recipe for setting up PAX for use via SLIME or
+SLY to take advantage of the conveniences on
+offer. Conversely, there is no need to do any
+of this just to use DEFSECTION, write docstrings and for
+Generating Documentation.
 
 If PAX was installed from Quicklisp, then evaluate this in CL to
 install the Elisp code in a stable location:
@@ -276,18 +285,34 @@ something like this to your .emacs:
     (global-set-key (kbd "s-x t") 'mgl-pax-transcribe-last-expression)
     (global-set-key (kbd "s-x r") 'mgl-pax-retranscribe-region)
 
+Alternatively, with use-package:
+
+    (use-package mgl-pax
+      :load-path "~/quicklisp"
+      :after (:any slime sly)
+      :demand t
+      :bind (("C-." . mgl-pax-document)
+             ("s-x t" . mgl-pax-transcribe-last-expression)
+             ("s-x r" . mgl-pax-retranscribe-region)))
+
 When Browsing with Other Browsers, for clicking on the locative
 next to a definition to visit the corresponding source location in
 Emacs, permission needs to be given:
 
     (setq slime-enable-evaluate-in-emacs t)
 
+or, with SLY:
+
+    (setq sly-enable-evaluate-in-emacs t)
+
+See Emacs Backends for how PAX chooses between them and for what
+SLY needs on the Lisp side.
+
 ### Functionality Provided
 
-- For Navigating Sources in Emacs, loading mgl-pax extends
-  slime-edit-definitions (M-.) by adding
-  mgl-pax-edit-definitions to slime-edit-definition-hooks. There
-  are no related variables to customize.
+- For Navigating Sources in Emacs, loading mgl-pax extends the client's
+  M-. (slime-edit-definition or sly-edit-definition) to handle
+  references. There are no related variables to customize.
 
 - For Browsing Live Documentation, mgl-pax-browser-function and
   mgl-pax-web-server-port can be customized in Elisp. To browse
@@ -309,8 +334,8 @@ strings, or comments.
 
 If you installed PAX with Quicklisp, the location of mgl-pax.el
 may change with updates, and you may want to copy the current
-version of mgl-pax.el to a stable location by evaluating this in
-CL:
+version of mgl-pax.el and the distributed Elisp files to a stable
+location by evaluating this in CL:
 
     (mgl-pax:install-pax-elisp "~/quicklisp/")
 
@@ -319,7 +344,8 @@ step.
 
 - [function] INSTALL-PAX-ELISP TARGET-DIR
 
-    Install mgl-pax.el distributed with this package in TARGET-DIR.
+    Install mgl-pax.el and the Emacs Backends it may load
+    (mgl-pax-slime.el and mgl-pax-sly.el) in TARGET-DIR.
 
 ### Loading PAX
 
@@ -330,14 +356,35 @@ something like this to your .emacs:
     (require 'mgl-pax)
 
 If the Elisp variable mgl-pax-autoload is true (the default), then
-PAX will be loaded in the connected Lisp on-demand via SLIME.
+PAX will be loaded in the connected Lisp on-demand via SLIME or SLY.
 
 If loading fails, mgl-pax will be unloaded from Emacs and any
-overridden Slime key bindings restored.
+overridden key bindings restored.
+
+### Emacs Backends
+
+Client-specific code is loaded when the corresponding client
+(SLIME or SLY) is loaded into Emacs.
+
+When mgl-pax is loaded into Emacs, it loads the backends for
+SLIME and SLY (in that order) if the slime and sly features
+are loaded. If they are not yet available, loading the corresponding
+backends is deferred until they are.
+
+When a backend is loaded into Emacs and mgl-pax-backend is nil,
+mgl-pax-backend is set to :slime or :sly appropriately.
+
+One may also choose explicitly by setting the Elisp variable
+mgl-pax-backend to either :slime or :sly. However, PAX never
+loads SLIME or SLY itself.
+
+> Note: When using SLY, Swank is still used but only for
+> introspection via the DRef library. No Swank
+> server is started.
 
 ### Setting up Keys
 
-The recommended key bindings are this:
+The recommended key bindings are
 
     (global-set-key (kbd "C-.") 'mgl-pax-document)
     (global-set-key (kbd "s-x t") 'mgl-pax-transcribe-last-expression)
@@ -345,7 +392,8 @@ The recommended key bindings are this:
 
 The global key bindings above are global because their commands work
 in any mode. If that's not desired, one may bind C-. locally in
-all Slime related modes like this:
+all SLIME related modes like this (swap out slime for sly if
+using SLY):
 
     (slime-bind-keys slime-parent-map nil '(("C-." mgl-pax-document)))
 
@@ -370,12 +418,21 @@ slime-doc-map (assuming it's bound to C-c C-d):
 
 Calling mgl-pax-unhijack-slime-doc-keys reverts these changes.
 
+For SLY, the function mgl-pax-hijack-sly-doc-keys (controlled by
+the variable mgl-pax-hijack-sly-doc-keys the same way) makes the
+same changes to sly-doc-map with sly-apropos and so on in place
+of the slime- commands, and mgl-pax-unhijack-sly-doc-keys
+reverts them. SLY binds only the control variants (e.g. C-c C-d
+C-a), so PAX binds the plain ones (C-c C-d a) as well where they
+are free.
+
 ## Background
 
 As a user, I frequently run into documentation that's incomplete
 and out of date, so I tend to stay in the editor and explore the
-code by jumping around with SLIME's M-. (slime-edit-definition).
-As a library author, I spend a great deal of time polishing code but
+code by jumping around with SLIME's or SLY's
+M-. (slime-edit-definition or sly-edit-definition). As a
+library author, I spend a great deal of time polishing code but
 precious little writing documentation.
 
 In fact, I rarely write anything more comprehensive than docstrings
@@ -426,8 +483,8 @@ information was available in the DEFSECTION forms. The design
 constraint imposed on documentation generation was that following
 the typical style of upcasing symbols in docstrings, there should be
 no need to explicitly mark up links: if M-. works, then the
-documentation generator shall also be able figure out what's being
-referred to.
+documentation generator shall also be able to figure out what's
+being referred to.
 
 I settled on Markdown as a reasonably non-intrusive format, and a
 few thousand lines later PAX was born. Since then, locatives
@@ -438,57 +495,69 @@ documentation.
 
 Now let's examine the most important pieces.
 
-- [macro] DEFSECTION NAME (&KEY (PACKAGE '*PACKAGE*) (READTABLE '*READTABLE*) (EXPORT T) TITLE LINK-TITLE-TO (DISCARD-DOCUMENTATION-P *DISCARD-DOCUMENTATION-P*)) &BODY ENTRIES
+- [macro] DEFSECTION NAME (&KEY (PACKAGE '*PACKAGE*) (READTABLE '*READTABLE*) (EXPORT T) TITLE (DISCARD-DOCUMENTATION-P *DISCARD-DOCUMENTATION-P*) CONCEPTS) &BODY ENTRIES
 
     Define a documentation section and maybe export referenced symbols.
     A bit behind the scenes, a global variable with NAME is defined and
     is bound to a SECTION object. By convention, section names
-    start with the character @. See Introduction for an example.
+    start with the character @. See also the SECTION locative and the
+    Introduction for an example.
 
-    Entries
+    - ENTRIES consists of docstrings, references and dynamically
+    generated "splices" thereof in any order.
 
-    ENTRIES consists of docstrings and references in any order.
-    Docstrings are arbitrary strings in Markdown format.
+        - Docstrings are arbitrary strings in Markdown format.
 
-    References are XREFs given in the form (NAME LOCATIVE).
-    For example, (FOO FUNCTION) refers to the function FOO, (@BAR
-    SECTION) says that @BAR is a subsection of this
-    one. (BAZ (METHOD (T T T))) refers to the default method of the
-    three argument generic function BAZ. (FOO FUNCTION) is
-    equivalent to (FOO (FUNCTION)). See the DRef Introduction
-    for more.
+        - References are XREFs given in the form (NAME LOCATIVE).
+          For example, (FOO FUNCTION) refers to the function FOO, (@BAR
+          SECTION) says that @BAR is a subsection of this
+          one. (BAZ (METHOD (T T T))) refers to the default method of the
+          three argument generic function BAZ. (FOO FUNCTION) is
+          equivalent to (FOO (FUNCTION)). See the DRef Introduction
+          for more.
 
-    The same name may occur in multiple references, typically with
-    different locatives, but this is not required.
+            The same name may occur in multiple references, typically with
+            different locatives, but this is not required.
 
-    The references are not LOCATEd until documentation is generated, so
-    they may refer to things yet to be defined.
+            The references are not LOCATEd until documentation is generated,
+            so they may refer to things yet to be defined.
 
-    Exporting
+        - Splices consist of two elements: the :SPLICE keyword followed by a
+          form that evaluates to a list of docstrings and references as
+          described above. The returned list is spliced in the spirit of
+          ,@ into the ENTRIES list. The spliced form is evaluated every
+          time SECTION-ENTRIES is accessed (e.g. when
+          Generating Documentation) Example:
 
-    If EXPORT is true (the default), NAME and the names of references
-    among ENTRIES which are SYMBOLs are candidates for exporting. A
-    candidate symbol is exported if
+                :splice (list (if (find-package "ABC")
+                                  (read-from-string "(abc:foo function)")
+                                  "ABC is not loaded."))
 
-    - it is accessible in PACKAGE, and
+    - If EXPORT, NAME and the names of references
+    among ENTRIES which are SYMBOLs are candidates for exporting.
 
-    - there is a reference to it in the section being defined which is
-      approved by EXPORTABLE-REFERENCE-P.
+        A candidate symbol is exported if
 
-    See DEFINE-PACKAGE if you use the export feature. The idea with
-    confounding documentation and exporting is to force documentation of
-    all exported symbols.
+        - it is accessible in PACKAGE, and
 
-    Misc
+        - there is a reference to it in the section being defined which is
+          approved by EXPORTABLE-REFERENCE-P.
 
-    TITLE is a string containing Markdown or NIL. If non-NIL, it
-    determines the text of the heading in the generated output.
-    LINK-TITLE-TO is a reference given as an (NAME LOCATIVE) pair or
-    NIL, to which the heading will link when generating HTML. If not
-    specified, the heading will link to its own anchor.
+        See DEFINE-PACKAGE if you use the export feature. The idea with
+        conflating documentation and exporting is to force documentation of
+        all exported symbols and to reduce duplication.
 
-    When DISCARD-DOCUMENTATION-P (defaults to *DISCARD-DOCUMENTATION-P*)
-    is true, ENTRIES will not be recorded to save memory.
+        > Note: Names in references from splices are not exported, as
+        > they may change.
+
+    - TITLE is a string containing Markdown or NIL. If non-NIL, it
+      determines the text of the heading in the generated output.
+
+    - If DISCARD-DOCUMENTATION-P, ENTRIES will not be recorded to
+      save memory.
+
+    - CONCEPTS is a list of concept names and concept keys, for
+      which this section is a primary source. See Indexing Concepts.
 
 - [variable] *DISCARD-DOCUMENTATION-P* NIL
 
@@ -496,143 +565,214 @@ Now let's examine the most important pieces.
     One may want to set *DISCARD-DOCUMENTATION-P* to true before
     building a binary application.
 
-- [macro] DEFINE-PACKAGE PACKAGE &REST OPTIONS
+- [macro] DEFINE-PACKAGE PACKAGE-NAME &BODY OPTIONS
 
-    This is like CL:DEFPACKAGE but silences warnings and errors
-    signalled when the redefined package is at variance with the current
-    state of the package. Typically this situation occurs when symbols
-    are exported by calling EXPORT (as is the case with DEFSECTION) as
-    opposed to adding :EXPORT forms to the DEFPACKAGE form and the
-    package definition is subsequently reevaluated. See the section on
-    [package variance](http://www.sbcl.org/manual/#Package-Variance) in
-    the SBCL manual.
+    This is like CL:DEFPACKAGE but portably additive.
+    Use this if you use DEFSECTION to export stuff.
 
-    The bottom line is that if you rely on DEFSECTION to do the
-    exporting, then you'd better use DEFINE-PACKAGE.
+    Additive means that OPTIONS (e.g. (:USE "MYPKG")) are translated
+    to (USE-PACKAGE "MYPKG") and executed in the order given by
+    DEFPACKAGE:
 
-- [macro] DEFINE-GLOSSARY-TERM NAME (&KEY TITLE URL (DISCARD-DOCUMENTATION-P *DISCARD-DOCUMENTATION-P*)) &BODY DOCSTRING
+    1. :SHADOW and :SHADOWING-IMPORT-FROM
 
-    Define a global variable with NAME, and set it to a GLOSSARY-TERM object. TITLE, URL and DOCSTRING are Markdown strings or
-    NIL. Glossary terms are DOCUMENTed in the lightweight bullet +
-    locative + name/title style. See the glossary entry name for an
-    example.
+    2. :USE
 
-    When a glossary term is linked to in documentation, its TITLE will
-    be the link text instead of the name of the symbol (as with
-    SECTIONs).
+    3. :IMPORT-FROM and :INTERN
 
-    Glossary entries with a non-NIL URL are like external links: they
-    are linked to their URL in the generated documentation. These offer
-    a more reliable alternative to using Markdown reference links and
-    are usually not included in SECTIONs.
+    4. :EXPORT
 
-    When DISCARD-DOCUMENTATION-P (defaults to *DISCARD-DOCUMENTATION-P*)
-    is true, DOCSTRING will not be recorded to save memory.
+    The non-standard option :LOCAL-NICKNAMES is handled after these.
+    Then come SBCL's :IMPLEMENT and :LOCK options.
+
+    Notable consequences of the above:
+
+    - No warnings and errors are signalled when the redefined package is
+      at variance with the current state of the package. For example,
+      package variance occurs when symbols are exported by calling
+      EXPORT (as is the case with DEFSECTION) as opposed to adding
+      :EXPORT forms to the DEFPACKAGE form and the package definition is
+      subsequently reevaluated. See the section on [package
+      variance](http://www.sbcl.org/manual/#Package-Variance) in the
+      SBCL manual.
+
+    - DEFPACKAGE has an implementation-defined default for :USE.
+      DEFINE-PACKAGE defaults to an empty :USE.
+
+    - :NICKNAMES and :LOCAL-NICKNAMES are also additive.
+
+    - If :DOCUMENTATION is not specified, it is not changed. To remove
+      the documentation, use (:DOCUMENTATION NIL).
+
+    See UIOP:DEFINE-PACKAGE for an alternative that's not additive, but
+    establishes the given definition removing e.g. nicknames, uses, and
+    unexporting if necessary.
+
+- [macro] DEFINE-GLOSSARY-TERM NAME (&KEY TITLE URL (DISCARD-DOCUMENTATION-P *DISCARD-DOCUMENTATION-P*) CONCEPTS) &BODY DOCSTRING
+
+    Define a global variable with NAME, and set it to a GLOSSARY-TERM
+    object. TITLE, URL and DOCSTRING are Markdown strings or NIL.
+    Glossary terms can be referred to with the GLOSSARY-TERM locative
+    and are DOCUMENTed in the lightweight bullet + locative + name/title
+    style. See the glossary entry name for an example.
+
+    - When a glossary term is linked to in documentation, its TITLE will
+      be the link text instead of the name of the symbol (as with
+      SECTIONs).
+
+    - Glossary terms with non-NIL URLs are like external links: they are
+      linked to their URL in the generated documentation. These offer a
+      more reliable alternative to using Markdown reference links and
+      are usually not included in SECTIONs.
+
+    - If DISCARD-DOCUMENTATION-P, DOCSTRING will not be recorded to save
+      memory.
+
+    - CONCEPTS is a list of concept names and concept keys, for which
+      this term is a primary source. See Indexing Concepts.
+
+    By default, glossary terms are indexed
+    alongside concepts.
 
 - [macro] NOTE &BODY ARGS
 
-    Define a note with an optional NAME and an optional
-    DOCSTRING. The DOCSTRING of the note is its
-    own docstring concatenated with docstrings of other notes in the
-    lexical scope of BODY.
+    Define a note, which is like a Lisp comment, but which may have a
+    global name and docstring and it may wrap arbitrary code. Named
+    notes can be referred with the NOTE locative.
 
-    ARGS has the form [NAME] [DOCSTRING] BODY, where the square
-    brackets indicate optional arguments. See below for the details of
-    parsing ARGS.
-
-    NOTE is experimental and as such subject to change.
-
-    NOTE can occur in an any evaluated position without changing its
-    BODY's run-time behaviour or introducing any run-time overhead. Top
-    level forms remain top level when wrapped in NOTE. The names
-    of notes live in the same global namespace regardless of nesting or
-    whether they are top level forms. These properties come at
-    the price of NOTE being weird: it defines named notes at
-    macro-expansion time (or load time). But the definitions are
-    idempotent, so it's fine to macroexpand NOTE any number of times.
-
-    Notes are similar to Lisp comments, but they can be included in the
-    documentation. In fact, notes are auto-included: a Specific Link to
-    a note is equivalent to including it with the DOCSTRING locative.
+    > Note: NOTE is experimental and, as such, subject to change.
 
     Notes are intended to help reduce the distance between code and its
     documentation when there is no convenient definition docstring to
     use nearby.
 
-        (note @xxx "We change the package."
+        (note /xxx "We change the package."
           (in-package :mgl-pax))
         ==> #<PACKAGE "MGL-PAX">
-        (values (docstring (dref '@xxx 'note)))
+        (values (docstring (dref '/xxx 'note)))
         => "We change the package."
 
-    Here is an example of how to overdo things:
+    The DOCSTRING of a note is its own docstring
+    concatenated with docstrings of other notes in the lexical scope of
+    BODY (see Parsing of args below).
 
-        (note @1+*
+    Notes are auto-included by DOCUMENT: a Specific Link to a note is
+    equivalent to including it with the DOCSTRING locative. Thus, NOTE
+    can double as a tool to avoid boilerplate. An Unspecific Link to a
+    note has no effect.
+
+    Parsing of ARGS
+
+    - If the first element of ARGS is not a string, then it is a NAME (a
+      non-NIL SYMBOL) or a name with options, currently destructured
+      as (NAME &KEY JOIN). By convention, NAME starts with / to
+      distinguish them from e.g. SECTION-NAMEs.
+
+        JOIN is PRINCed before the docstring of a child note is output.
+        Its default value is a string of two newline characters.
+
+    - The next element of ARGS is a Markdown docstring.
+
+    - The rest of ARGS is the BODY. If BODY is empty, it's taken to be
+      NIL.
+
+    - It is an error if neither NAME nor DOCSTRING is specified.
+
+    > Note: Named and nameless notes can contain other named or
+    > nameless notes without restriction, but nameless notes without a
+    > lexically enclosing named note are just an implicit progn
+    > with BODY, and their docstring is discarded.
+
+    Evaluation semantics
+
+    - The definition is made at load-time and evaluation time, not at
+      compile-time (this is all like e.g. DEFUN) but regardless of
+      whether the NOTE is a top level form, which is unlike
+      anything, really.
+
+    - NOTE can occur in any evaluated position and it does not change
+      its BODY's run-time behaviour or introduce any run-time
+      overhead.
+
+    - Top level forms remain top level when wrapped in NOTE.
+
+    - The names of NOTEs live in the same global namespace regardless of
+      nesting or whether they are top level forms.
+
+    > Note: If NOTE occurs as a top level form, then its
+    > SOURCE-LOCATION is reliably recorded. Else, the quality of the
+    > source location varies, but it is at least within the right top
+    > level form on all implementations. On SBCL, exact source location
+    > is supported.
+
+    Overdone example
+
+        (note /how-to-add-1
           "This is a seriously overdone example."
           (defun 1+* (x)
-            "[@1+* note][docstring]"
+            ;; This is a specific link to the /HOW-TO-ADD-1 NOTE (the naming
+            ;; convention should prevent multiple definition). Thus, its
+            ;; docstring gets auto-included by DOCUMENT.
+            "Adds 1 to X. /HOW-TO-ADD-1"
             (if (stringp x)
-                (note (@1+*/1 :join #\Newline)
+                (note (/subnote :join #\Newline)
                   "- If X is a STRING, then it is parsed as a REAL number."
                   (let ((obj (read-from-string x)))
                     (note "It is an error if X does not contain a REAL."
                       (unless (realp obj)
                         (assert nil)))
                     (1+ obj)))
-                (note "- Else, X is assumed to be REAL number, and we simply
+                (note "- Else, X is assumed to be a REAL number, and we simply
                          add 1 to it."
                   (1+ x)))))
         
         (1+* "7")
         => 8
-        
-        (values (docstring (dref '@1+* 'note)))
+
+    The docstring is joined with the lexically contained notes:
+
+        (values (docstring (dref '/how-to-add-1 'note)))
         => "This is a seriously overdone example.
         
         - If X is a STRING, then it is parsed as a REAL number.
         It is an error if X does not contain a REAL.
         
-        - Else, X is assumed to be REAL number, and we simply
+        - Else, X is assumed to be a REAL number, and we simply
         add 1 to it."
+        
+        (values (docstring (dref '/subnote 'note)))
+        => "- If X is a STRING, then it is parsed as a REAL number.
+        It is an error if X does not contain a REAL."
 
-    The parsing of ARGS:
+    And DOCUMENT auto-includes Specific Links to NOTEs:
 
-    - If the first element of ARGS is not a string, then it is a NAME (a
-      non-NIL SYMBOL) or name with options, currently destructured
-      as (NAME &KEY JOIN). As in DEFSECTION and DEFINE-GLOSSARY-TERM,
-      the convention is that NAME starts with a @ character.
-
-        JOIN is PRINCed before the docstring of a child note is output.
-        Its default value is a string of two newline characters.
-
-    - The next element of ARGS is a Markdown docstring. See
-      Markdown in Docstrings.
-
-    - The rest of ARGS is the BODY. If BODY is empty, then NIL is
-      returned.
-
-    Note that named and nameless notes can contain other named or
-    nameless notes without restriction, but nameless notes without a
-    lexically enclosing named note are just an implicit progn
-    with BODY, and their docstring is discarded.
-
-    If NOTE occurs as a top level form, then its SOURCE-LOCATION
-    is reliably recorded. Else, the quality of the source location
-    varies, but it is at least within the right top level form on all
-    implementations. On SBCL, exact source location is supported.
+        (document #'1+*)
+        .. - [function] 1+* X
+        ..
+        ..     Adds 1 to X. This is a seriously overdone example.
+        ..
+        ..     - If X is a STRING, then it is parsed as a REAL number.
+        ..     It is an error if X does not contain a REAL.
+        ..
+        ..     - Else, X is assumed to be a REAL number, and we simply
+        ..     add 1 to it.
+        ..
+        => NIL
 
 ## PAX Locatives
 
-In addition DRef's own,
-PAX defines a few of locative types using the facilities in
-described in Adding New Locatives. Locatives
-allow referenceing definitions, which is used in DEFSECTION,
+In addition to DRef's own,
+PAX defines a few locative types using the facilities described in
+Adding New Locatives. Locatives allow
+referenceing definitions, which is used in DEFSECTION,
 Navigating Sources in Emacs and docstrings (see Codification and Linking
 in the context of Generating Documentation).
 
 - [locative] SECTION
 
     - Direct locative supertypes: VARIABLE
+
+    - Direct locative subtypes: DYNAMIC-SECTION
 
     Refers to a SECTION defined by DEFSECTION.
 
@@ -648,21 +788,38 @@ in the context of Generating Documentation).
     GLOSSARY-TERM is EXPORTABLE-LOCATIVE-TYPE-P but not exported by
     default (see EXPORTABLE-REFERENCE-P).
 
+- [locative] CONCEPT
+
+    - Direct locative supertypes: VARIABLE
+
+    Refers to a named group of concept keys defined by DEFINE-CONCEPT
+    for multiplexing its keys to definitions that link to it in their
+    docstrings. See Indexing Concepts for more.
+
+    CONCEPT is EXPORTABLE-LOCATIVE-TYPE-P but not exported by
+    default (see EXPORTABLE-REFERENCE-P).
+
+    CONCEPTs have no ARGLIST or DOCSTRING.
+
 - [locative] NOTE
 
     Refers to named notes defined by the NOTE macro.
 
-    If a single link would be made to a NOTE (be it either a
-    Specific Link or an unambiguous Unspecific Link), then the NOTE's
-    DOCSTRING is included as if with the DOCSTRING locative.
+    When Generating Documentation, if a single link would be made to a
+    NOTE (be it either a Specific Link or an unambiguous
+    Unspecific Link), then the NOTE's DOCSTRING is included as if with
+    the DOCSTRING locative.
 
     NOTE is EXPORTABLE-LOCATIVE-TYPE-P but not exported by default (see
     EXPORTABLE-REFERENCE-P).
 
 - [locative] DISLOCATED
 
-    Refers to a symbol in a non-specific context. Useful for
-    suppressing Unspecific Autolinking. For example, if there is a
+    - This is a PSEUDO locative type.
+
+    Refers to a name in a non-specific context. Useful for
+    suppressing Unspecific Autolinking and warnings when
+    Specific Linking with the OR locative. For example, if there is a
     function called FOO then
 
         `FOO`
@@ -671,14 +828,16 @@ in the context of Generating Documentation).
 
         [`FOO`][dislocated]
 
-    will not be. With a dislocated locative, LOCATE always fails with a
-    LOCATE-ERROR condition. Also see Escaping Autolinking.
+    will not be. With a DISLOCATED locative, LOCATE always succeeds.
+    Also see Escaping Autolinking.
 
     DISLOCATED references do not RESOLVE.
 
 - [locative] ARGUMENT
 
-    An alias for DISLOCATED, so that one can refer to an
+    - This is a PSEUDO locative type.
+
+    An alias for DISLOCATED, allowing one to refer to an
     argument of a macro without accidentally linking to a class that has
     the same name as that argument. In the following example,
     FORMAT may link to CL:FORMAT (if we generated
@@ -693,6 +852,8 @@ in the context of Generating Documentation).
     ARGUMENT references do not RESOLVE.
 
 - [locative] INCLUDE SOURCE &KEY LINE-PREFIX HEADER FOOTER HEADER-NL FOOTER-NL
+
+    - This is a PSEUDO locative type.
 
     This PSEUDO locative refers to a region of a file. SOURCE can be a
     STRING or a PATHNAME, in which case the whole file
@@ -737,27 +898,29 @@ in the context of Generating Documentation).
       and END must be the same. If SOURCE is a pathname designator, then
       it must be absolute so that the locative is context independent.
 
-    - If specified, LINE-PREFIX is a string that's prepended to each
-      line included in the documentation. For example, a string of four
-      spaces makes Markdown think it's a code block.
+    - LINE-PREFIX, if specified, is a string that's prepended to
+      each line included in the documentation. For example, a string of
+      four spaces makes Markdown think it's a code block.
 
-    - HEADER and FOOTER, if non-NIL, are printed before the included
-      string.
+    - HEADER and FOOTER, if non-NIL, are printed before and
+      after the included string.
 
-    - HEADER-NL and FOOTER-NL, if non-NIL, are printed between two
-      FRESH-LINE calls.
+    - HEADER-NL and FOOTER-NL are like the previous but are
+      printed between two FRESH-LINE calls.
 
     INCLUDE is not EXPORTABLE-LOCATIVE-TYPE-P, and INCLUDE references do
     not RESOLVE.
 
 - [locative] DOCSTRING
 
-    DOCSTRING is a PSEUDO locative for including the parse tree of
-    the Markdown DOCSTRING of a definition in the parse tree
-    of a docstring when generating documentation. It has no source
-    location information and only works as an explicit link. This
-    construct is intended to allow docstrings to live closer to their
-    implementation, which typically involves a non-exported definition.
+    - This is a PSEUDO locative type.
+
+    Includes the parse tree of the Markdown DOCSTRING of a
+    definition in the parse tree of a docstring when generating
+    documentation. It has no source location information and only works
+    as an explicit link. This construct is intended to allow docstrings
+    to live closer to their implementation, which typically involves a
+    non-exported definition.
 
         (defun div2 (x)
           "X must be [even* type][docstring]."
@@ -777,7 +940,9 @@ in the context of Generating Documentation).
 
 - [locative] GO (NAME LOCATIVE)
 
-    Redirect to a definition in the context of the reference
+    - This is a PSEUDO locative type.
+
+    Redirects to a definition in the context of the reference
     designated by NAME and LOCATIVE. This PSEUDO locative is intended for
     things that have no explicit global definition.
 
@@ -788,97 +953,159 @@ in the context of Generating Documentation).
           (defmethod macro)
           (call-next-method (go (defmethod macro))))
 
-    The GO reference exports the symbol CALL-NEXT-METHOD and also
+    The GO reference above exports the symbol CALL-NEXT-METHOD and also
     produces a terse redirection message in the documentation.
 
-    GO behaves as described below.
+    RESOLVE, ARGLIST, DOCSTRING, DOCTITLE, and SOURCE-LOCATION return
+    the corresponding value(s) for the embedded reference.
 
-    - A GO reference RESOLVEs to what NAME with LOCATIVE resolves to:
+- [locative] URL URL-STRING &KEY TITLE
 
-            (resolve (dref 'xxx '(go (print function))))
-            ==> #<FUNCTION PRINT>
-            => T
+    - This is a PSEUDO locative type.
 
-    - The DOCSTRING of a GO reference is NIL.
+    This pseudo locative is intended for use in docstrings, in which
+    case it simply links to URL-STRING.
 
-    - SOURCE-LOCATION (thus M-.) returns the source location of the
-      embedded reference:
+        "[CAR](https://metaspec.dev/f_car.html)"
 
-            (equal (source-location (dref 'xxx '(go (print function))))
-                   (source-location (dref 'print 'function)))
-            => T
+    is equivalent to
+
+        "[CAR][clhs]"
+
+    if *DOCUMENT-HYPERSPEC-ROOT* is "https://metaspec.dev".
+
+    TITLE is the title (or label) of the link (the stuff that goes
+    between <a> and </a> in HTML). This is returned by DOCTITLE on a
+    URL DREF.
+
+    URL is most often used within an OR locative to provide a fallback
+    and it has no ARGLIST, DOCSTRING, or SOURCE-LOCATION.
+
+- [locative] OR &REST LOCATIVES
+
+    - This is a PSEUDO locative type.
+
+    This is a fallback mechanism for linking in docstrings.
+    Attempts to look up a definition outside DOCUMENT calls signal a
+    LOCATE-ERROR.
+
+    LOCATIVES is a list of locative forms and strings. If a string is
+    encountered, the locative is read from it in the :KEYWORD
+    package (with errors ignored).
+
+    The following links to the FOO function, or if that's not
+    possible, it links to lisp.org:
+
+        [foo][(or function (url "http://lisp.org"))]
+
+    OR pairs the name (e.g. FOO above) with each of LOCATIVES until it
+    finds a name / locative pair that refers to a possibly linkable
+    definition.
+
+    Tips:
+
+    - Use the GO locative to override the name.
+
+    - If a long, unwieldy OR link repeats, factor it out with NOTE.
+
+    - Put a DISLOCATED locative at the end of an OR to suppress
+      UNRESOLVABLE-REFLINK warnings.
+
+    RESOLVE, ARGLIST, DOCSTRING, DOCTITLE, and SOURCE-LOCATION return
+    the corresponding value(s) for the first match.
 
 - [locative] CLHS &OPTIONAL NESTED-LOCATIVE
+
+    - This is a PSEUDO locative type.
 
     Refers to definitions, glossary entries, sections, issues and
     issue summaries in the Common Lisp HyperSpec. These have no source
     location so M-. will not work. What works is linking in
     documentation, including Browsing Live Documentation. The generated
-    links are relative to *DOCUMENT-HYPERSPEC-ROOT* and work even if
-    *DOCUMENT-LINK-TO-HYPERSPEC* is NIL. All matching is
+    links are relative to *DOCUMENT-HYPERSPEC-ROOT*. Explicit CLHS links
+    are not subject to *DOCUMENT-LINK-TO-HYPERSPEC*. All matching is
     case-insensitive.
 
-    - definitions: These are typically unnecessary as DOCUMENT will
-      produce the same link for e.g. PPRINT, [PPRINT][function],
-      or [PPRINT][] if *DOCUMENT-LINK-TO-HYPERSPEC* is non-NIL and the
-      PPRINT function in the running Lisp is not linkable. When
-      Browsing Live Documentation, a slight difference is that
-      everything is linkable, so using the CLHS link bypasses the page
-      with the definition in the running Lisp.
+    - definitions:
 
-        - unambiguous definition: [pprint][clhs] (pprint)
+        - [FUNCTION][(clhs class)] ⟶ FUNCTION
 
-        - disambiguation page: [function][clhs] (function)
+            (CLHS CLASS) is a fully specified locative. These link
+            to the only definition in the HyperSpec if any.
 
-        - specific: [function][(clhs class)] (function)
+        - [PPRINT][clhs] ⟶ PPRINT
+
+            CLHS is an underspecified CLHS locative. In the above
+            example, PPRINT has only one definition in the spec, so
+            we get a link to that.
+
+        - [FUNCTION][clhs] ⟶ FUNCTION
+
+            On the other hand, FUNCTION names a special
+            operator and a system class among other things, so the link goes
+            to the disambiguation page.
+
+        > Note: The above explicit links are typically unnecessary as
+        > DOCUMENT will produce the same link for e.g. PPRINT,
+        > [PPRINT][function], or [PPRINT][] if
+        > *DOCUMENT-LINK-TO-HYPERSPEC* is non-NIL and the PPRINT
+        > function in the running Lisp is not linkable. When
+        > Browsing Live Documentation, a slight difference is that
+        > everything is linkable, so using the CLHS link bypasses the
+        > page with the definition in the running Lisp.
 
     - glossary terms:
 
-        - [lambda list][(clhs glossary-term)]
-          (lambda list)
+        - [lambda list][(clhs glossary-term)] ⟶
+          lambda list
 
     - issues:
 
-        - [ISSUE:AREF-1D][clhs] (ISSUE:AREF-1D)
+        - [ISSUE:AREF-1D][clhs] ⟶ ISSUE:AREF-1D
 
-        - [ISSUE:AREF-1D][(clhs section)] (ISSUE:AREF-1D)
+        - [ISSUE:AREF-1D][(clhs section)] ⟶
+          ISSUE:AREF-1D
 
-    - issue summaries: These render
-       as (SUMMARY:CHARACTER-PROPOSAL:2-6-5):
+    - issue summaries:
 
-        - [SUMMARY:CHARACTER-PROPOSAL:2-6-5][clhs]
+        - [SUMMARY:AREF-1D][clhs] ⟶ SUMMARY:AREF-1D
 
-        - [SUMMARY:CHARACTER-PROPOSAL:2-6-5][(clhs section)]
+        - [SUMMARY:AREF-1D][(clhs section)] ⟶
+          SUMMARY:AREF-1D
 
         Since these summary ids are not particularly reader friendly,
-        the anchor text a Specific Reflink with Text may be used:
+        the anchor text of a Specific Reflink with Text may be used:
 
-        - [see this][SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs section)]
-          (see this).
+        [see this][SUMMARY:CHARACTER-PROPOSAL:2-6-5 (clhs section)]
+        ⟶ see this.
+
+        > Note: When *DOCUMENT-HYPERSPEC-ROOT* is a :METASPEC, which
+        > lacks summary pages, issue summaries link to the issue page.
 
     - sections:
 
-        - by section number: [3.4][clhs] or [3.4][(clhs
-          section)] (3.4)
+        - [3.4][clhs] or [3.4][(clhs section)] ⟶ 3.4
 
-        - by section title: With the locative (CLHS SECTION),
-          substring matching against the title starting at word
-          boundaries is performed. With the locative CLHS (where
-          SECTION is not specified explicitly), the name must match
-          the title exactly. For example, [lambda list][(clhs
-          section)] refers to the same definition as [lambda
-          lists][clhs] (Lambda Lists).
+            These are string matches against the section number as a
+            string.
 
-        - by filename: [03_d][clhs] or [03_d][(clhs
-          section)] (03_d)
+        - [lambda lists][clhs] ⟶ Lambda Lists
 
-        - by alias
+            With the locative CLHS (where SECTION is not specified
+            explicitly), the name must match the section title.
 
-            - Format directives are aliases of
-              the sections describing them. Thus, [~c][clhs] is
-              equivalent to [22.3.1.1][clhs] and [Tilde C:
-              Character][clhs]. The full list is
-              ~C ~% ~& ~|
+        - [lambda li][(clhs section)] ⟶ lambda li
+
+            With the locative (CLHS SECTION), the first section in the
+            spec whose title has the given name as a substring starting
+            at a word boundary is linked to.
+
+        - [~c][clhs] ⟶ ~c
+
+            Format directives are aliases of the
+            sections describing them. Thus, [~c][clhs] is equivalent
+            to [22.3.1.1][clhs] and [Tilde C: Character][clhs]. The
+            full list is ~C ~% ~& ~|
             ~~ ~R ~D ~B
             ~O ~X ~F ~E
             ~G ~$ ~A ~S
@@ -889,9 +1116,11 @@ in the context of Generating Documentation).
             ~) ~P ~; ~^
             ~Newline.
 
-            - Similarly, reader macro characters are aliases of
-              the sections describing them. The full list is
-              ( ) ' ;
+        - [#.][clhs] ⟶ #.
+
+            Similarly, reader macro characters are aliases of
+            the sections describing them. The full list is
+            ( ) ' ;
             " ` , #
             #\\ #' #( #*
             #: #. #B #O
@@ -900,41 +1129,42 @@ in the context of Generating Documentation).
             #+ #- #| #<
             #).
 
-            - Finally, loop keywords have
-              aliases to the sections describing them. For example, the
-              strings loop:for, for and :for are aliases of CLHS
-              6.1.2.1. The loop:* aliases are convenient for
-              completion at the prompt when
-              Browsing Live Documentation, while the other aliases are
-              for defaulting to buffer contents.
+        - [loop:for][clhs] ⟶ loop:for
+
+            Loop keywords have aliases to the
+            sections describing them. For example, the strings
+            loop:for, for and :for are aliases of CLHS 6.1.2.1.
+            The loop:* aliases are convenient for completion at the
+            prompt when Browsing Live Documentation, while the other
+            aliases are for defaulting to buffer contents.
 
     As the above examples show, the NESTED-LOCATIVE argument of the CLHS
     locative may be omitted. In that case, definitions, glossary terms,
     issues, issue summaries, and sections are considered in that order.
-    Sections are considered last because a substring of a section title
-    can be matched by chance easily.
 
     All examples so far used Reflinks. Autolinking also works if the
     name is marked up as code or is codified (e.g. in
-    COS clhs (COS clhs).
+    COS clhs ⟶ COS clhs).
 
     As mentioned above, M-. does not do anything over CLHS
     references. Slightly more usefully, the live documentation
-    browser understands CLHS links so one
-    can enter inputs like 3.4 clhs, "lambda list" clhs or
+    browser understands CLHS links, so
+    one can enter inputs like 3.4 clhs, "lambda list" clhs or
     error (clhs function).
 
     CLHS references do not RESOLVE.
 
 ## Navigating Sources in Emacs
 
-Integration into SLIME's M-. (slime-edit-definition) allows
-one to visit the SOURCE-LOCATION of a definition. PAX extends
-standard Slime functionality by
+Integration into SLIME's or SLY's
+M-. (slime-edit-definition) allows one to visit the
+SOURCE-LOCATION of a definition. PAX extends standard SLIME /
+SLY functionality by
 
 - adding support for all kinds of definitions (see e.g.
   ASDF:SYSTEM, READTABLE in
-  Basic Locative Types), not just the ones Slime knows about,
+  Basic Locative Types), not just the ones the client knows
+  about,
 
 - providing a portable way to refer to even standard definitions,
 
@@ -960,14 +1190,15 @@ When M-. is invoked, it first tries to find a name in the
 current buffer at point. If no name is found, then it
 prompts.
 
-First, (slime-sexp-at-point) is taken as a word, from which the
-name will be parsed. Then, candidate locatives are
-looked for before and after the word. Thus, if a locative is the
-previous or the next expression, then M-. will go straight to the
-definition which corresponds to the locative. If that fails, M-.
-will try to find the definitions in the normal way, which may
-involve popping up an xref buffer and letting the user interactively
-select one of possible definitions.
+First, the sexp at point (slime-sexp-at-point) or
+(sly-sexp-at-point) is taken as a word,from which the name will
+be parsed. Then, candidate locatives are looked for
+before and after the word. Thus, if a locative is the previous or
+the next expression, then M-. will go straight to the definition
+which corresponds to the locative. If that fails, M-. will try
+to find the definitions in the normal way, which may involve popping
+up an xref buffer and letting the user interactively select one of
+possible definitions.
 
 M-. works on parenthesized references, such as those in
 DEFSECTION:
@@ -1040,34 +1271,35 @@ In all of the above NAME is a raw name, meaning that print
 will be recognized as PRINT and pax as "PAX".
 
 The package in which symbols are read is the Elisp
-slime-current-package. In Lisp buffers, this is the buffer's
-package, else it's the package of the Slime repl buffer.
+slime-current-package or sly-current-package. In Lisp
+buffers,this is the buffer's package, else it's the package of the
+client repl buffer.
 
 #### M-. Completion
 
-When M-. prompts for the definition to edit, TAB-completion is
-available in the minibuffer for both names and locatives. To reduce
-clutter, string names are completed only if they are typed
+When \\M-. prompts for the definition to edit, TAB-completion
+is available in the minibuffer for both names and locatives. To
+reduce clutter, string names are completed only if they are typed
 explicitly with an opening quotation mark, and they are
 case-sensitive. Examples:
 
-- pri<TAB> invokes the usual Slime completion.
+- pri<TAB> ⟶ whatever the usual client completion lists.
 
-- print <TAB> (note the space) lists FUNCTION and (PAX:CLHS
+- print <TAB> (note the space) ⟶ FUNCTION and (PAX:CLHS
   FUNCTION) as locatives.
 
-- class dref:<TAB> lists DREF:XREF and DREF:DREF (all the classes
-  in the package DREF).
+- class dref:<TAB> ⟶ DREF:XREF and DREF:DREF (plus some
+  internal classes in the package DREF).
 
-- pax:locative <TAB> lists all locative types (see the CL
+- pax:locative <TAB> ⟶ all locative types (see the CL
   function DREF:LOCATIVE-TYPES).
 
-- package "MGL<TAB> lists the names of packages that start with
+- package MGL<TAB> ⟶ the names of packages that start with
   "MGL".
 
-- package <TAB> lists the names of all packages as strings and
-   also CLASS, MGL-PAX:LOCATIVE because PACKAGE denotes a class and
-   also a locative.
+- package <TAB> ⟶ the names of all packages as strings and
+  also CLASS, MGL-PAX:LOCATIVE because PACKAGE denotes a
+  class and also a locative.
 
 For more powerful search, see Apropos.
 
@@ -1079,7 +1311,7 @@ For more powerful search, see Apropos.
 
     Write DOCUMENTABLE in FORMAT to STREAM diverting some output to PAGES.
     FORMAT is one of :PLAIN,
-    :MARKDOWN, :HTML and
+    :MARKDOWN, :HTML,
     :PDF or NIL. STREAM may be a
     STREAM object, T or NIL as with CL:FORMAT.
 
@@ -1105,10 +1337,10 @@ For more powerful search, see Apropos.
     Definitions that do not define a first-class object are supported
     via DRef:
 
-        (document (dref:locate 'foo 'type))
+        (document (dref:dref 'foo 'type))
 
     There are quite a few special variables that affect how output is
-    generated, see Codification, Linking to the HyperSpec,
+    generated. See Codification, Linking to the HyperSpec,
     Linking to Sections, Link Format and Output Formats.
 
     For the details, see the following sections, starting with
@@ -1117,8 +1349,8 @@ For more powerful search, see Apropos.
 #### DOCUMENTABLE
 
 The DOCUMENTABLE argument of DOCUMENT may be a single object (e.g.
-#'PRINT'), a definition such as (DREF 'PRINT 'FUNCTION),
-a string, or a nested list of these. More precisely, DOCUMENTABLE is
+#'PRINT), a definition such as (DREF 'PRINT 'FUNCTION), a
+string, or a nested list of these. More precisely, DOCUMENTABLE is
 one of the following:
 
 - single definition designator: A DREF or anything else
@@ -1136,12 +1368,14 @@ one of the following:
 
 - [variable] *DOCUMENT-TIGHT* NIL
 
-    If NIL, then DOCUMENT adds a newline between consecutive
-    atomic documentables on the same page.
+    Normally, DOCUMENT calls ENSURE-MD-PARAGRAPH before and after
+    documenting each atomic DOCUMENTABLE. If *DOCUMENT-TIGHT*
+    is true, then this doesn't happen for top-level string
+    documentables.
 
 #### Return Values
 
-If PAGES are NIL, then DOCUMENT - like CL:FORMAT - returns a
+If PAGES are NIL, then DOCUMENT – like CL:FORMAT – returns a
 string (when STREAM is NIL) else NIL.
 
 If PAGES, then a list of output designators are returned, one for
@@ -1163,11 +1397,9 @@ non-empty pages in the PAGES argument of DOCUMENT in that order.
 
 The PAGES argument of DOCUMENT is to create multi-page documents
 by routing some of the generated output to files, strings or
-streams. PAGES is a list of page specification elements. A page spec
-is a property list with keys :OBJECTS, :OUTPUT,
-:URI-FRAGMENT, :SOURCE-URI-FN, :HEADER-FN and :FOOTER-FN. OBJECTS is
-a list of objects (references are allowed but not required) whose
-documentation is to be sent to :OUTPUT.
+streams. PAGES is a list of page specs. A page spec is a property
+list with keys :OBJECTS, :OUTPUT, :URI-FRAGMENT,
+:SOURCE-URI-FN, :HEADER-FN and :FOOTER-FN.
 
 PAGES may look something like this:
 
@@ -1204,74 +1436,109 @@ PAGES may look something like this:
        :footer-fn 'write-html-footer))
 
 Documentation is initially sent to a default stream (the STREAM
-argument of DOCUMENT), but output is redirected if the thing being
-currently documented is the :OBJECT of a PAGE-SPEC.
+argument of DOCUMENT), but output is temporary redirected to :OUTPUT
+for the duration of generating documentation for a docstring or
+definition that matches :OBJECTS, shadowing any existing
+redirection if any. This nesting typically happens when a SECTION
+references another definition and they both have their own page
+specs.
 
-- :OUTPUT can be a number things:
+- :OBJECTS is a list of objects whose definitions are LOCATEable.
+In addition, docstrings can be included. The latter can be useful if
+DOCUMENTABLE includes a docstring.
 
-    - If it's NIL, then output will be collected in a string.
+    - A docstring matches :OBJECTS if it is EQ to one of its elements.
 
-    - If it's T, then output will be sent to *STANDARD-OUTPUT*.
+    - A definition matches :OBJECTS if it is XREF= to one of its
+      DREF elements.
 
-    - If it's a stream, then output will be sent to that stream.
+    If multiple page specs match, then the first one has precedence.
 
-    - If it's a list whose first element is a string or a pathname, then
-      output will be sent to the file denoted by that and the rest of
-      the elements of the list are passed on to CL:OPEN. One extra
-      keyword argument is :ENSURE-DIRECTORIES-EXIST. If it's true,
-      ENSURE-DIRECTORIES-EXIST will be called on the pathname before
-      it's opened.
+- :OUTPUT can be a number of things:
 
-    Note that even if PAGES is specified, STREAM acts as a catch all,
-    absorbing the generated documentation for references not claimed by
-    any pages.
+    - NIL: collect output into a string.
 
-- :HEADER-FN, if not NIL, is a function of a single stream argument,
-  which is called just before the first write to the page. Since
-  :FORMAT :HTML only generates HTML fragments, this makes it
+    - T: send output to *STANDARD-OUTPUT*.
+
+    - a STREAM: send output to that stream.
+
+    - a LIST: send output to a file. The file is opened by APPLYing
+      CL:OPEN to the list. One extra keyword argument is
+      :ENSURE-DIRECTORIES-EXIST. If it's true,
+      ENSURE-DIRECTORIES-EXIST will be called on the pathname (the
+      first element) before it's opened.
+
+    Note that even if PAGES is specified, STREAM acts as a catch
+    all, absorbing the generated documentation for references not
+    claimed by any pages.
+
+- :HEADER-FN, if not NIL, is a function of a single stream
+  argument, which is called just before the first write to the page.
+  Since :FORMAT :HTML only generates HTML fragments, this makes it
   possible to print arbitrary headers, typically setting the title,
   CSS stylesheet, or charset.
 
 - :FOOTER-FN is similar to :HEADER-FN, but it's called after the
-   last write to the page. For HTML, it typically just closes the
-   body.
+  last write to the page. For HTML, it typically just closes the
+  body.
 
-- :URI-FRAGMENT is a string such as "doc/manual.html" that specifies
-  where the page will be deployed on a webserver. It defines how
-  links between pages will look. If it's not specified and :OUTPUT
-  refers to a file, then it defaults to the name of the file. If
-  :URI-FRAGMENT is NIL, then no links will be made to or from that
-  page.
+- :URI-FRAGMENT is a string such as "doc/manual.html" that
+  specifies where the page will be deployed on a webserver. It
+  defines how links between pages will look. If it's not specified
+  and :OUTPUT refers to a file, then it defaults to the name of the
+  file. If :URI-FRAGMENT is NIL, then no links will be made to or
+  from that page.
 
-- :SOURCE-URI-FN is a function of a single, DREF argument.
-  If it returns a value other than NIL, then it must be a string
-  representing an URI. This affects *DOCUMENT-MARK-UP-SIGNATURES*
-  and *DOCUMENT-FANCY-HTML-NAVIGATION*. Also see
-  MAKE-GIT-SOURCE-URI-FN.
+- :SOURCE-URI-FN is a function of a single, DREF
+  argument. If it returns a value other than NIL, then it must be a
+  string representing an URI. This affects
+  *DOCUMENT-MARK-UP-SIGNATURES* and
+  *DOCUMENT-FANCY-HTML-NAVIGATION*. Also see MAKE-GIT-SOURCE-URI-FN.
 
 #### Package and Readtable
 
-While generating documentation, symbols may be read (e.g. from
-docstrings) and printed. What values of *PACKAGE* and *READTABLE*
-are used is determined separately for each definition being
-documented.
+While generating documentation, symbols may be read from docstrings
+and printed. Our goal in general is to use the *PACKAGE* and
+*READTABLE* in effect at the time the docstring was READ. This keeps
+the correspondence between
 
-- If the values of *PACKAGE* and *READTABLE* in effect at the time
-  of definition were captured (e.g. by DEFINE-LOCATIVE-TYPE and
-  DEFSECTION), then they are used.
+- M-. and Linking, and
 
-- Else, if the definition has a Home Section (see below), then the
+- interned symbols and Codification.
+
+What values of *PACKAGE* and *READTABLE* are used is determined
+separately for each definition being documented. For a SECTION, its
+SECTION-PACKAGE and SECTION-READTABLE are in effect.
+
+For non-SECTION definitions, the package and the readtable are given
+by the following rules. If multiple rules provide a non-NIL package,
+then the first such rule takes precedence and similarly for the
+readtable.
+
+- DOCSTRING: The second value returned by DOCSTRING for the
+  definition provides the package.
+
+    - If the value of *PACKAGE* in effect at the time of definition
+      was captured (e.g. by DEFINE-LOCATIVE-TYPE), then DOCSTRING
+      returns that.
+
+    - The user may provide defaults for the package. See
+      DREF-EXT:DOCSTRING* (especially the package-wide default).
+
+- Home section: If the definition has a HOME-SECTION, then the
   home section's SECTION-PACKAGE and SECTION-READTABLE are used.
 
-- Else, if the definition has an argument list, then the package of
-  the first argument that's not external in any package is used.
+- Arglist heuristic: If the definition has an argument list, then
+  the package of the first argument that's not external in any
+  package is used.
 
-- Else, if the definition is named by a symbol, then its
-  SYMBOL-PACKAGE is used, and *READTABLE* is set to the standard
-  readtable (NAMED-READTABLES:FIND-READTABLE :COMMON-LISP).
+- Name heuristic: If the definition is named by a symbol,
+  then its SYMBOL-PACKAGE is used, and *READTABLE* is set to the
+  standard readtable (NAMED-READTABLES:FIND-READTABLE
+  :COMMON-LISP).
 
-- Else, *PACKAGE* is set to the CL-USER package and *READTABLE* to
-  the standard readtable.
+- Default: *PACKAGE* is set to the CL-USER package and
+  *READTABLE* to the standard readtable.
 
 The values thus determined come into effect after the name itself is
 printed, for printing of the arglist and the docstring.
@@ -1284,41 +1551,41 @@ printed, for printing of the arglist and the docstring.
 In the above, the <!> marks the place where *PACKAGE* and
 *READTABLE* are bound.
 
-##### Home Section
+- [function] HOME-SECTION OBJECT
 
-The home section of an object is a SECTION that contains the
-object's definition in its SECTION-ENTRIES or NIL. In the
-overwhelming majority of cases there should be at most one
-containing section.
+    The home section of an object is a SECTION that contains the
+    object's definition in its SECTION-ENTRIES or NIL. In the
+    overwhelming majority of cases there should be at most one
+    containing section.
 
-If there are multiple containing sections, the following apply.
+    If there are multiple containing sections, the following apply.
 
-- If the name of the definition is a non-keyword symbol, only
-  those containing sections are considered whose package is closest
-  to the SYMBOL-PACKAGE of the name, where closest is defined as
-  having the longest common prefix between the two PACKAGE-NAMEs.
+    - If the name of the definition is a non-keyword symbol, only
+      those containing sections are considered whose package is closest
+      to the SYMBOL-PACKAGE of the name, where closest is defined as
+      having the longest common prefix between the two PACKAGE-NAMEs.
 
-- If there are multiple sections with equally long matches or the
-  name is not a non-keyword symbol, then it's undefined which one is
-  the home section.
+    - If there are multiple sections with equally long matches or the
+      name is not a non-keyword symbol, then it's undefined which one is
+      the home section.
 
-For example, (MGL-PAX:DOCUMENT FUNCTION) is an entry in the
-MGL-PAX::@BASICS section. Unless another section that contains
-it is defined in the MGL-PAX package, the home section is guaranteed
-to be MGL-PAX::@BASICS because the SYMBOL-PACKAGEs of
-MGL-PAX:DOCUMENT and MGL-PAX::@BASICS are the same (hence their
-common prefix is maximally long).
+    For example, (MGL-PAX:DOCUMENT FUNCTION) is an entry in the
+    MGL-PAX::@BASICS section. Unless another section that contains it
+    is defined in the MGL-PAX package, the home section is guaranteed
+    to be MGL-PAX::@BASICS because the SYMBOL-PACKAGEs of
+    MGL-PAX:DOCUMENT and MGL-PAX::@BASICS are the same (hence their
+    common prefix is maximally long).
 
-This scheme would also work, for example, if the home package
-of DOCUMENT were MGL-PAX/IMPL, and it were reexported from
-MGL-PAX because the only way to externally change the home package
-would be to define a containing section in a package like
-MGL-PAX/IMP.
+    This scheme would also work, for example, if the home package
+    of DOCUMENT were MGL-PAX/IMPL, and it were reexported from
+    MGL-PAX because the only way to externally change the home package
+    would be to define a containing section in a package like
+    MGL-PAX/IMP.
 
-Thus, relying on the package system makes it possible to find the
-intended home section of a definition among multiple containing
-sections with high probability. However, for names which are not
-symbols, there is no package system to advantage of.
+    Thus, relying on the package system makes it possible to find the
+    intended home section of a definition among multiple containing
+    sections with high probability. However, for names which are not
+    symbols, there is no package system to take advantage of.
 
 - [variable] *DOCUMENT-NORMALIZE-PACKAGES* T
 
@@ -1336,8 +1603,8 @@ exploration of the Lisp, much like describe-function,
 apropos-command and other online help commands in Emacs, for which
 direct parallels are provided.
 
-Still, even without Emacs and SLIME, limited functionality can be
-accessed through PAX Live Home Page by starting the live
+Still, even without Emacs and SLIME or SLY, limited functionality
+is available through the PAX Live Home Page by starting the live
 documentation web server manually.
 
 If Emacs Setup has been done, the Elisp function
@@ -1364,38 +1631,40 @@ M-. except:
   LISP-LOCATIVE-TYPES because it doesn't need SOURCE-LOCATION.
 
     This also means that completion works for CLHS
-    definitions:
+    definitions. The following examples show completion prefixes and
+    the matches found:
 
-    - "lambda list<TAB> lists "lambda list" and "lambda list
-      keywords", both HyperSpec glossary entries. This is similar
-      to common-lisp-hyperspec-glossary-term in Elisp but also
-      works for HyperSpec section titles.
+    - "lambda list<TAB> ⟶ "lambda list" and "lambda
+      list keywords", both HyperSpec glossary entries. This is
+       similar to common-lisp-hyperspec-glossary-term in Elisp but
+      also works for HyperSpec section titles.
 
-    - "#<TAB> lists all sharpsign reader macros (similar to
+    - "#<TAB> ⟶ all sharpsign reader macros (similar to
       common-lisp-hyperspec-lookup-reader-macro in Elisp).
 
-    - "~<TAB> lists all CL:FORMAT directives (similar to
+    - "~<TAB> ⟶ all CL:FORMAT directives (similar to
       common-lisp-hyperspec-format in Elisp).
 
-    - "loop:~<TAB> lists all loop keywords.
+    - "loop:~<TAB> ⟶ all loop keywords.
 
 - It works in non-lisp-mode buffers by reinterpreting a few lines
   of text surrounding point as lisp code (hence the suggested
-  global binding).
+  global binding) in package MGL-PAX.
 
 - It supports fragment syntax at the prompt:
 
-        NAME LOCATIVE FRAGMENT-NAME FRAGMENT-LOCATIVE
+        <name> <locative> <fragment-name> <fragment-locative>
 
-    This is like NAME LOCATIVE, but the browser scrolls to the
-    definition of FRAGMENT-NAME FRAGMENT-LOCATIVE within that
+    This is like <NAME> <LOCATIVE>, but the browser scrolls to the
+    definition of <FRAGMENT-NAME> <FRAGMENT-LOCATIVE> within that
     page.
 
     For example, entering this at the prompt will generate the
     entire PAX manual as a single page and scroll to the very
     section you are reading within it:
 
-        pax::@pax-manual pax:section pax::@browsing-live-documentation pax:section
+        pax::@pax-manual pax:section pax::@browsing-live-documentation
+        pax:section
 
 - If the empty string is entered at the prompt, and there is no
   existing w3m buffer or w3m is not used, then PAX Live Home Page
@@ -1405,6 +1674,31 @@ M-. except:
 The convenience function
 mgl-pax-current-definition-toggle-view (C-c C-d c) documents the
 definition with point in it.
+
+- [function] BROWSINGP
+
+    Whether we are Browsing Live Documentation.
+    Useful when Extending DOCUMENT or dynamically generating
+    documentation with DEFSECTION's :SPLICE.
+
+    When this is true and *BROWSE-CONTEXT* is NIL, all definitions
+    present in the running Lisp are linkable, and they are linked to
+    with magic pax: URLs.
+
+- [variable] *BROWSE-CONTEXT* NIL
+
+    Controls the linking behaviour when BROWSINGP and affects LIVEP.
+    Its purpose is to make it easier to see live how offline, generated
+    documentation would turn out.
+
+    When NIL, live browsing will allow linking to all definitions in the
+    running Lisp.
+
+    When non-NIL, it is interpreted as a DOCUMENTABLE, and live
+    browsing will link only to definitions reachable from it.
+
+    For convenience, the value :PAX-WORLD is equivalent to listing all
+    registered sections.
 
 #### Browsing with w3m
 
@@ -1429,8 +1723,8 @@ In addition, the following PAX-specific key bindings are available:
 
 - p moves to the previous PAX definition on the page.
 
-- u follows the first Up: link (to the first containing
-  SECTION) if any.
+- u follows the first Up: link (to the first containing SECTION)
+  if any.
 
 - U is like u but positions the cursor at the top of the page.
 
@@ -1481,10 +1775,10 @@ The Elisp functions mgl-pax-apropos, mgl-pax-apropos-all, and
 mgl-pax-apropos-package can display the results of DREF-APROPOS in
 the live documentation browser.
 These extend the functionality of slime-apropos,
-slime-apropos-all and slime-apropos-package to support more
-kinds of definitions in an extensible way. The correspondence
-is so close that the PAX versions might take over the Slime key
-bindings.
+slime-apropos-all and slime-apropos-package (and their sly-
+versions) to support more kinds of definitions in an
+extensible way. The correspondence is so close that the PAX versions
+might take over the client key bindings.
 
 Note that apropos functionality is also exposed via the
 PAX Live Home Page.
@@ -1612,9 +1906,10 @@ up documentation and access Apropos via the input boxes provided.
 
 - [function] ENSURE-WEB-SERVER &KEY PORT HYPERSPEC-ROOT
 
-    Start or update a web server on PORT for Browsing Live Documentation.
-    Returns the base URL of the server (e.g. http://localhost:32790),
-    which goes to the PAX Live Home Page. If the web server is running
+    Start or update a web server on PORT of localhost for
+    Browsing Live Documentation. Returns the base URL of the
+    server (e.g. http://localhost:32790), which goes to the
+    PAX Live Home Page. If the web server is running
     already (ENSURE-WEB-SERVER) simply returns its base URL.
 
     Note that even when using Emacs but Browsing with Other Browsers,
@@ -1641,19 +1936,20 @@ up documentation and access Apropos via the input boxes provided.
 ##### Top-level PAX Sections
 
 The PAX Live Home Page lists the top-level PAX sections: those
-that have no other SECTIONs referencing them (see DEFSECTION).
+that have no other SECTIONs referencing them (see HOME-SECTION) and
+those registered in PAX World.
 
 ##### ASDF:SYSTEMs and Related PACKAGEs
 
-The PAX Live Home Page lists all ASDF:SYSTEMs and PACKAGEs in the Lisp.
-For easier overview, the they are grouped based on their
+The PAX Live Home Page lists all ASDF:SYSTEMs and PACKAGEs in the
+Lisp. For easier overview, they are grouped based on their
 SOURCE-LOCATIONs. Two systems are in the same group if the directory
 of one (i.e. the directory of the .asd file in which it was
 defined) is the same or is below the other's.
 
-A PACKAGE presented under a group of systems, if the SOURCE-LOCATION
-of the package is below the the top-most directory among the systems
-in the group.
+A PACKAGE is presented under a group of systems if the
+SOURCE-LOCATION of the package is below the top-most directory among
+the systems in the group.
 
 ##### Systemless Packages
 
@@ -1671,6 +1967,62 @@ definitions.
 
     Two definitions are related if the directory of one's
     SOURCE-LOCATIONs contains the directory of the other's.
+
+#### Browsing Dynamic Content
+
+Both Apropos and PAX Live Home Page generate dynamic content via
+the pax-eval: mechanism, which allows certain functions to be
+evaluated with literal arguments.
+
+The following example demonstrates the basic mechanics. We define
+GENERATE-RANDOM, which returns a DOCUMENTABLE (a single string
+here). Next, we tell the web server that this function is safe to
+call when processing a pax-eval: URL. Finally, we define a
+section that dynamically generates content with DEFSECTION's :SPLICE
+feature. This content includes a pax-eval: link to
+GENERATE-RANDOM.
+
+    (defun generate-random (limit)
+      (format nil "Your random number is ~S.~%" (random limit)))
+    
+    (pushnew 'generate-random *browse-safe-functions*)
+    
+    (defsection @random (:export nil)
+      :splice (list (if (livep)
+                        (format nil "[Get a random number](~A)"
+                                (make-pax-eval-url `(generate-random 10)))
+                        "Cannot generate dynamic offline documentation")))
+
+> Note: In live documentation, you could play with the above
+> example right here.
+
+- [function] MAKE-PAX-EVAL-URL FORM
+
+    Return a pax-eval: URL that, when visited, calls (APPLY (FIRST
+    FORM) (REST FORM)) and DOCUMENTs the returned DOCUMENTABLE.
+
+    Using APPLY this way is like EVAL, but it does not evaluate the
+    arguments. To tighten security further, an error is signalled
+    if (FIRST FORM) is not among *BROWSE-SAFE-FUNCTIONS*.
+
+    > Note: The returned value depends on whether one is
+    > Browsing with w3m.
+
+- [variable] *BROWSE-SAFE-FUNCTIONS* (PAX-LIVE-HOME-PAGE PAX-APROPOS* GENERATE-RANDOM)
+
+    A list of symbols naming functions which are allowed to be
+    evaluated through pax-eval: URLs.
+
+    The default lists functions necessary for the dynamically generated
+    PAX Live Home Page and the Apropos result pages.
+
+- [function] LIVEP
+
+    User-defined dynamically generated content is advised to
+    be guarded by LIVEP. This way, setting *BROWSE-CONTEXT* can serve
+    its purpose.
+
+    This is (AND (BROWSINGP) (NULL *BROWSE-CONTEXT*)).
 
 ### Markdown Support
 
@@ -1709,7 +2061,7 @@ definitions, for example
     See DEFINE-GLOSSARY-TERM for a better alternative to Markdown
     reference links.
 
-Docstrings of definitions which do not have a Home Section and are
+Docstrings of definitions that do not have a HOME-SECTION and are
 not PAX constructs themselves (e.g SECTION, GLOSSARY-TERM, NOTE) are
 assumed to have been written with no knowledge of PAX and to conform
 to Markdown only by accident. These docstrings are thus sanitized
@@ -1728,10 +2080,10 @@ then the first one is automatically escaped. Thus, the following two
 docstrings are equivalent:
 
         The characters #\Space, #\Tab and
-        #Return are in the whitespace group.
-        
+        #\Return are in the whitespace group.
+    
         The characters #\Space, #\Tab and
-        \#Return are in the whitespace group.
+        \#\Return are in the whitespace group.
 
 #### Markdown in Titles
 
@@ -1739,7 +2091,7 @@ docstrings are equivalent:
 
     A title is a STRING associated with a definition (e.g. with
     the TITLE argument of DEFSECTION or DEFINE-GLOSSARY-TERM). Titles
-    are accessible DOCTITLE and processed according to
+    are accessible via DOCTITLE and processed according to
     Markdown in Titles.
 
 Titles undergo Codification and may be a single paragraph
@@ -1771,8 +2123,7 @@ See the documentation of 3BMD and Colorize for the details.
 
 #### MathJax
 
-Displaying pretty mathematics between in TeX format is
-supported via MathJax.
+Displaying pretty mathematics in TeX format is supported via MathJax.
 
 - Inline
 
@@ -1825,7 +2176,7 @@ strings can be a pain. Pythonic String Reader can help with that.
 - [variable] *DOCUMENT-UPPERCASE-IS-CODE* T
 
     When true, interesting names extracted from codifiable words
-    marked up as code with backticks. For example, this docstring
+    are marked up as code with backticks. For example, this docstring
 
         "T PRINT CLASSes SECTION *PACKAGE* MGL-PAX ASDF
         CaMeL Capital"
@@ -1859,8 +2210,8 @@ strings can be a pain. Pythonic String Reader can help with that.
       lowercase characters at all, or
 
     - there is more than one uppercase character and no lowercase
-      characters between them (e.g. CLASSes, nonREADable,
-      CLASS-NAMEs but not Classes or aTe.
+      characters between them (e.g. CLASSes, unREADable,
+      CLASS-NAMEs but not Classes or aTe).
 
 - [glossary-term] interesting
 
@@ -1958,9 +2309,9 @@ warning is signalled.
 
 Examples:
 
-- [`EQL`][type] renders as EQL.
+- [`EQL`][type] ⟶ EQL
 
-- [EQL][type] renders as EQL.
+- [EQL][type] ⟶ EQL
 
 The Markdown link definition (i.e. type above) needs no backticks
 to mark it as code, but here and below, the second example relies on
@@ -1979,9 +2330,10 @@ else as a symbol.
 
 Examples:
 
-- [see this][eql type] renders as see this.
+- [see this][output-label restart] ⟶ see
+  this
 
-- [see this]["MGL-PAX" package] renders as see this.
+- [see this]["MGL-PAX" package] ⟶ see this
 
 ##### Unspecific Reflink
 
@@ -1994,11 +2346,11 @@ UNRESOLVABLE-REFLINK warning is signalled.
 
 Examples:
 
-- single link: [PRINT][] renders as PRINT.
+- single link: [PRINT][] ⟶ PRINT
 
-- multiple links: [EQL][] renders as EQL.
+- multiple links: [OUTPUT-LABEL][] ⟶ OUTPUT-LABEL
 
-- no definitions: [BAD-NAME][] renders as BAD-NAME.
+- no definitions: [BAD-NAME][] ⟶ BAD-NAME
 
 ##### Unspecific Reflink with Text
 
@@ -2008,14 +2360,11 @@ The DEFINITIONS of NAME are determined, and those definitions are
 linked to. If NAME has no definitions, then an UNRESOLVABLE-REFLINK
 warning is signalled.
 
-In this form, if NAME starts with #\", then it's read as a string,
-else as as symbol.
-
 Examples:
 
-- [see this][print] renders as see this.
+- [see this][print] ⟶ see this
 
-- [see this][eql] renders as see this.
+- [see this][output-label] ⟶ see this
 
 ##### Markdown Reflink
 
@@ -2023,46 +2372,59 @@ Format: [label][id]
 
 This is a normal Markdown reference link if id is not a valid locative.
 
-- [see this][user-defined] renders unchanged.
+    (dref:dref 'user-defined 'locative)
+    .. debugger invoked on LOCATE-ERROR:
+    ..   Could not locate USER-DEFINED LOCATIVE.
+    ..   USER-DEFINED is not a valid locative type or locative alias.
 
-        (dref:dref 'user-defined 'locative)
-        .. debugger invoked on LOCATE-ERROR:
-        ..   Could not locate USER-DEFINED LOCATIVE.
-        ..   USER-DEFINED is not a valid locative type or locative alias.
+    (document "[see this][user-defined]
+    
+    [user-defined]: http://x.y" :format :html)
+    .. <p><a href="http://x.y" >see this</a></p>
+    ..
 
-        (document "[see this][user-defined]" :format :markdown)
-        .. [see this][user-defined]
-        ..
+    (document "[see this][user-defined]" :format :html)
+    .. WARNING:
+    ..    Unresolvable reference link (:LABEL ("see" " " "this") :DEFINITION
+    ..                                 ("user-defined"))
+    ..
+    .. [see this][user-defined]
+    ..
 
 Use URLs with DEFINE-GLOSSARY-TERM as a better alternative to
 Markdown reference links (see Markdown in Docstrings).
 
 ##### Unresolvable Links
 
-- [condition] UNRESOLVABLE-REFLINK WARNING
+- [condition] UNRESOLVABLE-REFLINK WARNING CONDITION-CONTEXT-MIXIN
 
     When DOCUMENT encounters a Reflink that looks
     like a PAX construct but has no matching definition, it signals an
-    UNRESOLVABLE-REFLINK warning.
+    UNRESOLVABLE-REFLINK warning with the OUTPUT-REFLINK and
+    OUTPUT-LABEL restarts available.
 
-    - If the OUTPUT-REFLINK restart is invoked, then no warning is
-      printed and the Markdown link is left unchanged. MUFFLE-WARNING is
-      equivalent to OUTPUT-REFLINK.
+    If the warning is not handled, then it is printed to *ERROR-OUTPUT*,
+    and it behaves as if OUTPUT-LABEL was invoked.
 
-    - If the OUTPUT-LABEL restart is invoked, then no warning is printed
-      and the Markdown link is replaced by its label. For example,
-      [NONEXISTENT][function] becomes NONEXISTENT.
+- [restart] OUTPUT-REFLINK
 
-    - If the warning is not handled, then it is printed to
-      *ERROR-OUTPUT*, and it behaves as if OUTPUT-LABEL was invoked.
+    In the context of an UNRESOLVABLE-REFLINK, print no warning, and leave
+    the Markdown link unchanged. MUFFLE-WARNING is equivalent to
+    OUTPUT-REFLINK.
+
+- [restart] OUTPUT-LABEL
+
+    In the context of an UNRESOLVABLE-REFLINK, print no warning, and
+    replace the Markdown link by its label. For example,
+    [NONEXISTENT][function] becomes NONEXISTENT.
 
 - [function] OUTPUT-REFLINK &OPTIONAL CONDITION
 
-    Invoke the OUTPUT-REFLINK restart. See UNRESOLVABLE-REFLINK.
+    Invoke the OUTPUT-REFLINK restart.
 
 - [function] OUTPUT-LABEL &OPTIONAL CONDITION
 
-    Invoke the OUTPUT-LABEL restart. See UNRESOLVABLE-REFLINK.
+    Invoke the OUTPUT-LABEL restart.
 
 #### Autolink
 
@@ -2085,18 +2447,16 @@ attempted.
 
 Examples:
 
-- PRINT function renders as PRINT function.
+- PRINT function ⟶ PRINT function
 
-- type EQL renders as type EQL.
+- type EQL ⟶ type EQL
 
-- type EQL function renders as type EQL function.
+- type EQL function ⟶ type EQL function
 
-If LOCATIVE has spaces, then it needs to be marked up as code, too.
-For example,
+- DREF-NAME `(reader dref)` ⟶ DREF-NAME (reader dref)
 
-    DREF-NAME `(reader dref)`
-
-renders as DREF-NAME (reader dref).
+    In this example LOCATIVE has spaces, so it needs to be marked up
+    as code, too.
 
 ##### Unspecific Autolink
 
@@ -2111,38 +2471,39 @@ first.
 
 Examples:
 
-- PRINT renders as PRINT.
+- PRINT ⟶ PRINT
 
-- EQL renders as EQL.
+- EQL ⟶ EQL
 
 Unspecific Autolinking is suppressed if the name found has a
 Local Definition or was linked to before in the same docstring:
 
-- "My other CAR is also a CAR" renders as "My other CAR is also a
-  CAR".
+- My other CAR is also a CAR ⟶ My other CAR is also a
+  CAR
 
-- "[COS][] and COS" renders as "COS and COS".
+- [COS][] and COS ⟶ COS and COS
 
-- "[EQL][type] and EQL" renders as "EQL and EQL".
+- [EQL][type] and EQL ⟶ EQL and EQL
 
-- "EQ and the EQ function" renders as "EQ and the EQ function".
+- EQ and the EQ function ⟶ EQ and the EQ function
 
 Unspecific Autolinking to T and NIL is also suppressed (see
 *DOCUMENT-LINK-TO-HYPERSPEC*):
 
-- "T and NIL" renders as "T and NIL".
+- T and NIL ⟶ T and NIL
 
 As an exception, a single link (be it either a Specific Link or an
-unambiguous Unspecific Link) to a SECTION or GLOSSARY-TERM is not
-suppressed to allow their titles to be displayed properly:
+unambiguous Unspecific Link) to a SECTION, GLOSSARY-TERM or NOTE is
+not suppressed to allow their titles to be displayed or their
+docstring to be included properly:
 
-- "@NAME and @NAME" renders as "name and name".
+- @NAME and @NAME ⟶ name and name
 
 ##### Escaping Autolinking
 
 In the common case, when *DOCUMENT-UPPERCASE-IS-CODE* is true,
 prefixing an uppercase word with a backslash prevents it from being
-codified and thus also prevents Autolinking form kicking in. For
+codified and thus also prevents Autolinking from kicking in. For
 example,
 
     \DOCUMENT
@@ -2161,34 +2522,52 @@ DISLOCATED or the ARGUMENT locative may be used as in
 - [variable] *DOCUMENT-LINK-TO-HYPERSPEC* T
 
     If true, consider definitions found in the Common Lisp HyperSpec
-    for linking. For example,
+    for linking. Consider the following rendering example:
 
-    - PRINT renders as PRINT.
+    - PRINT ⟶ PRINT
 
-    In offline documentation, this would be a link to the hyperspec
-    unless #'PRINT in the running Lisp is DOCUMENTABLE.
+    In offline documentation, this is a link to the HyperSpec unless
+    #'PRINT in the running Lisp is DOCUMENTABLE, in which case a link
+    is made to that definition (according to Unspecific Link
+    filtering).
 
-    When Browsing Live Documentation, everything is linkable, so the
-    generated link will go to a disambiguation page that lists the
-    definition in the Lisp and in the HyperSpec.
+    When Browsing Live Documentation, everything is linkable (unless
+    restricted by *BROWSE-CONTEXT*), so the generated link will go to a
+    disambiguation page that lists the definition in the Lisp and in the
+    HyperSpec.
 
     Locatives work as expected (see *DOCUMENT-LINK-CODE*): FIND-IF
     links to FIND-IF, FUNCTION links to FUNCTION, and
     [FUNCTION][type] links to FUNCTION.
 
     Unspecific Autolinking to T and NIL is suppressed. If desired, use
-    Reflinks such as [T][] (that links to T) or
-    [T][constant] (that links to T).
+    Reflinks such as [T][] (⟶ T) or
+    [T][constant] (⟶ T).
 
     Note that linking explicitly with the CLHS locative is not subject
-    to the value of this variable.
+    to the value of this variable, so the following renderings are
+    unchanged even if *DOCUMENT-LINK-TO-HYPERSPEC* is NIL:
+
+    - [PRINT][clhs] ⟶ PRINT
+
+    - PRINT clhs ⟶  PRINT clhs
+
+    See also the filtering of Unspecific Links.
 
 - [variable] *DOCUMENT-HYPERSPEC-ROOT* "http://www.lispworks.com/documentation/HyperSpec/"
 
-    A URL of the Common Lisp HyperSpec.
+    The URL to the Common Lisp HyperSpec or the Metaspec where
+    *DOCUMENT-LINK-TO-HYPERSPEC* and explicit CLHS links go.
+    The URL may not have a scheme, in which case file is assumed.
+
+    In its full form, this is either (:HYPERSPEC <URL>) or (:METASPEC
+    <URL>). If a string, then :HYPERSPEC is assumed.
+
+    To use the Metaspec, set this to e.g. (:METASPEC "https://metaspec.dev/").
+
     The default value is the canonical location. When invoked from
     Emacs, the Elisp variable
-    common-lisp-hyperspec-root is in effect.
+    mgl-pax-hyperspec-root is in effect.
 
 #### Linking to Sections
 
@@ -2215,7 +2594,7 @@ table of contents and navigation links.
 
     - If negative, then no table of contents is generated.
 
-    - If non-negative, and there are multiple top-level sections on a
+    - If non-negative and there are multiple top-level sections on a
       page, then they are listed at the top of the page.
 
     - If positive, then for each top-level section a table of contents
@@ -2248,6 +2627,19 @@ table of contents and navigation links.
     Whether definitions of things other than SECTIONs
     are allowed to be linkable.
 
+- [glossary-term] possibly linkable
+
+    A definition is said to be possibly linkable in the context of a
+    currently executing call to DOCUMENT if
+
+    - we are LIVEP, or
+
+    - the definition identifies an external resource (e.g. it has a
+      CLHS), or
+
+    - the definition is reachable from the @DOCUMENTABLE argument of
+      DOCUMENT (see also *BROWSE-CONTEXT*).
+
 - [glossary-term] linkable
 
     When a reference is encountered to definition D
@@ -2260,14 +2652,14 @@ table of contents and navigation links.
 
     ... and
 
-    - We are Browsing Live Documentation, or
+    - we are Browsing Live Documentation, or
 
     - D is an external definition (CLHS or denotes a
       GLOSSARY-TERM with a URL), or
 
-    - D's page is C, or
+    - D has a page and it's C, or
 
-    - D's page is relativizable to C.
+    - D has a page that's relativizable to C.
 
     In the above, D's page is the last of the pages in the
     DOCUMENTABLE to which D's documentation is written (see :OBJECTS in
@@ -2302,19 +2694,30 @@ PACKAGEs, ASDF:SYSTEMs and CLHS
 sections from cluttering the documentation without the control
 provided by importing symbols.
 
-2. All references with LOCATIVE-TYPE LOCATIVE are filtered out.
+2. Links to the CLHS are filtered out when the
+corresponding non-CLHS definition is being
+documented (and thus among the links).
 
-3. Non-linkable definitions are removed.
+3. All references with LOCATIVE-TYPE LOCATIVE are filtered out.
 
-4. If the definitions include a GENERIC-FUNCTION, then
+4. Non-linkable definitions are removed.
+
+5. If there is a definition with a non-SETF locative, then all
+definitions with a SETF locative are filtered out.
+
+6. If the definitions include a GENERIC-FUNCTION, then
 all definitions with LOCATIVE-TYPE METHOD,
 ACCESSOR, READER and WRITER are
 removed to avoid linking to a possibly large number of methods.
 
 If at most a single definition remains, then the output is the same
-as with a Specific Link. If multiple definitions remain, then the
-link text is output followed by a number of numbered links, one to
-each definition.
+as with a Specific Link.
+
+If multiple definitions remain, then the link text is output
+followed by a number of numbered links, one to each definition. When
+Browsing Live Documentation, ambiguities can be much more frequent;
+and thus a single disambiguation page is linked to instead (but see
+*BROWSE-CONTEXT*).
 
 #### Link Format
 
@@ -2332,17 +2735,17 @@ The following variables control various aspects of links and URLs.
     <a id="MGL-PAX:FOO%20FUNCTION">, and its URL will end
     with #MGL-PAX:FOO%20FUNCTION.
 
-    Note that to make the URL independent of whether a symbol is
-    internal or external to their SYMBOL-PACKAGE, single
-    colon is printed where a double colon would be expected. Package and
-    symbol names are both printed verbatim except for escaping colons
-    and spaces with a backslash. For exported symbols with no funny
-    characters, this coincides with how PRIN1 would print the symbol,
-    while having the benefit of making the URL independent of the Lisp
-    printer's escaping strategy and producing human-readable output for
-    mixed-case symbols. No such promises are made for non-ASCII
-    characters, and their URLs may change in future versions. Locatives
-    are printed with PRIN1.
+    > Note: To make the URL independent of whether a symbol is
+    > internal or external to their SYMBOL-PACKAGE,
+    > single colon is printed where a double colon would be expected.
+    > Package and symbol names are both printed verbatim except for
+    > escaping colons and spaces with a backslash. For exported symbols
+    > with no funny characters, this coincides with how PRIN1 would
+    > print the symbol, while having the benefit of making the URL
+    > independent of the Lisp printer's escaping strategy and producing
+    > human-readable output for mixed-case symbols. No such promises are
+    > made for non-ASCII characters, and their URLs may change in
+    > future versions. Locatives are printed with PRIN1.
 
     Version 1 is based on the more strict HTML4 standard and the id of
     FOO is "x-28MGL-PAX-3A-3AFOO-20FUNCTION-29". This is supported
@@ -2388,11 +2791,18 @@ The following variables control various aspects of links and URLs.
 - [variable] *DOCUMENT-BASE-URL* NIL
 
     When *DOCUMENT-BASE-URL* is non-NIL, this is prepended to all
-    Markdown relative URLs. It must be a valid URL without no query and
-    fragment parts (that is, http://lisp.org/doc/ but not
-    http://lisp.org/doc?a=1 or http://lisp.org/doc#fragment). Note
-    that intra-page links using only URL fragments (e.g. and explicit
-    HTML links (e.g. <a href="...">) in Markdown are not
+    Markdown relative URLs. It must be a valid URL without query or
+    fragment parts. For example,
+
+        http://lisp.org/doc/
+
+    but not either of the following:
+
+        http://lisp.org/doc?a=1
+        http://lisp.org/doc#fragment.
+
+    Note that intra-page links using only URL fragments (e.g. and
+    explicit HTML links (e.g. <a href="...">) in Markdown are not
     affected.
 
 ### Local Definition
@@ -2437,7 +2847,7 @@ works.
   and downcasing off. Use this for things that are not Lisp code but
   which need to be in a monospace font.
 
-In the following examples capital C/D/A letters mark the presence,
+In the following examples, capital C/D/A letters mark the presence,
 and a/b/c the absence of codification, downcasing, and autolinking
 assuming all these features are enabled by
 *DOCUMENT-UPPERCASE-IS-CODE*, *DOCUMENT-DOWNCASE-UPPERCASE-CODE*,
@@ -2446,7 +2856,7 @@ and *DOCUMENT-LINK-CODE*.
     DOCUMENT                => [`document`][1234]    (CDA)
     \DOCUMENT               => DOCUMENT              (cda)
     `\DOCUMENT`             => `document`            (CDa)
-    `\\DOCUMENT`            => `DOCUMENT`            (CdA)
+    `\\DOCUMENT`            => `DOCUMENT`            (Cda)
     [DOCUMENT][]            => [`document`][1234]    (CDA)
     [\DOCUMENT][]           => [DOCUMENT][1234]      (cdA)
     [`\DOCUMENT`][]         => [`document`][1234]    (CDA) *
@@ -2454,8 +2864,304 @@ and *DOCUMENT-LINK-CODE*.
     [DOCUMENT][dislocated]  => `document`            (CDa)
 
 Note that in the example marked with *, the single backslash,
-that would normally turn autolinking off, is ignored because it is
-in an explicit link.
+that would normally turn autolinking off is ignored because it is in
+an explicit link.
+
+### Indexing
+
+PAX can create indices that cross-reference definitions and
+concept keys with where they are mentioned in the documentation.
+
+- [glossary-term] referrer
+
+    If the documentation of a definition links to
+    another definition, the former is considered a referrer to the
+    latter. See referent.
+
+- [glossary-term] referent
+
+    A definition is considered a referent of another definition
+    if the latter's documentation links to it. See
+    referrer.
+
+#### Indexing Definitions
+
+PAX generates indices with entries like this:
+
+    foo [my-lib] (fn)
+      ↩ d: My Lib Utilities
+      ↩ f: bar, baz
+
+MY-LIB:FOO here is a function whose documentation has been linked
+to by the My Lib Utilities SECTION as well as the BAR
+and BAZ functions (grouped together under f). For example, BAR
+could be defined like this:
+
+    (defun bar (x)
+      "Extends FOO."
+      (1+ (foo x)))
+
+In this example, MY-LIB:FOO is the referent and the others are
+the referrers. If there are no referrers or they are in the same
+group, then a single line is printed. Here is an example for the
+latter:
+
+    foo [my-lib] (fn) ↩ f: bar, baz
+
+#### Indexing Concepts
+
+Let's first DEFINE-CONCEPTs:
+
+    (define-concept @albert-einstein (:title "Albert Einstein"
+                                      :keys ("Einstein, Albert")))
+    
+    (define-concept @einstein-summation (:title "Einstein summation"
+                                         :keys ("Einstein summation")))
+
+CONCEPTs are definitions, but in the generated documentation,
+links to them are hidden, and they
+are not meant to be documented themselves. They exist to endow their
+referrers with concept keys:
+
+    (defun einsum (x)
+      "Implement @EINSTEIN-SUMMATION by @ALBERT-EINSTEIN."
+      x)
+
+This makes EINSUM a referrer to the concept
+@EINSTEIN-SUMMATION, and thus will be indexed under the concept
+keys of @EINSTEIN-SUMMATION.
+
+DEFSECTION and DEFINE-GLOSSARY-TERM can associate concepts with the
+section or glossary term being defined:
+
+    (defsection @famous-people (:title "Famous People"
+                                :concepts (@albert-einstein))
+      "Let's start with one of the most famous, Albert Einstein.")
+
+This is like the mention in EINSUM, but it also makes the section
+a primary source of information. These are typeset more
+prominently in the generated documentation. If the section only
+mentions Einstein in passing, then don't use the :CONCEPTS argument,
+just mention @ALBERT-EINSTEIN in a section docstring as EINSUM
+does.
+
+Now, let's define a section to hold them together, configure a
+minimal index, and see what comes out:
+
+    (defsection @test (:title "Test" :export nil)
+      (@famous-people section)
+      (einsum function))
+    
+    (defun print-concept-index (documentable)
+      (let* ((*document-index-formats* '(:plain))
+             (*document-indices* '((:concepts t :title "Concept Index")))
+             (output (document documentable :stream nil)))
+        (princ (subseq output (search "## Concept Index" output)))))
+    
+    (print-concept-index @test)
+    .. ## Concept Index
+    ..
+    .. - Einstein summation ↩ f: EINSUM
+    ..
+    .. - Einstein, Albert
+    ..
+    ..     - ↩ d: Famous People
+    ..
+    ..     - ↩ f: EINSUM
+    ..
+
+This is okay, but let's group summation and Albert under
+Einstein by breaking the string keys into lists of strings:
+
+    (define-concept @albert-einstein (:title "Albert Einstein"
+                                      :keys (("Einstein" "Albert"))))
+    
+    (define-concept @einstein-summation (:title "Einstein summation"
+                                         :keys (("Einstein" "summation"))))
+    
+    (print-concept-index @test)
+    .. ## Concept Index
+    ..
+    .. - Einstein
+    ..
+    ..     - Albert
+    ..
+    ..         - ↩ d: Famous People
+    ..
+    ..         - ↩ f: EINSUM
+    ..
+    ..     - summation ↩ f: EINSUM
+    ..
+
+See DEFINE-CONCEPT about pure multiplexer concepts (those
+without :TITLEs) and how concepts can inherit the keys of other
+concepts.
+
+Also, see concept subkey on how to order concepts in the output.
+
+- [macro] DEFINE-CONCEPT NAME (&KEY TITLE KEYS)
+
+    Define a CONCEPT for Indexing Concepts. TITLE is a STRING or NIL,
+    while KEYS is a list of concept keys and SYMBOLs (naming other
+    concepts, see below). See also the CONCEPT locative.
+
+    When Generating Documentation, if a link would be made
+    to a CONCEPT, then:
+
+    - The concept's :KEYS are recorded as referents with the definition
+      being documented as the referrer.
+
+        SYMBOLs in :KEYS are resolved to the concepts they name, and
+        they are substituted with their keys recursively (circularities
+        are not allowed, but there are no checks for them).
+
+    - In the docstring being processed, the text denoting the name of
+      the concept is replaced by the concept's :TITLE or the empty
+      string if the title is NIL. In an ambiguous Unspecific Link, the
+      links to concepts are simply removed.
+
+    By convention, names of TITLEd concepts start with a #\@ character,
+    to indicate that these names are part of the sentence flow, as their
+    titles are substituted for their mentions. Names of unTITLEd
+    concepts start with a #\~ character to indicate that they are pure
+    index key multiplexers, and do not appear in the generated
+    documentation.
+
+    See also DEFINE-GLOSSARY-TERM.
+
+- [glossary-term] concept key
+
+    A concept key identifies an entry in an index.
+    It is a concept subkey or a list of concept subkeys. Concept keys
+    occur in DEFINE-CONCEPT, DEFSECTION and DEFINE-GLOSSARY-TERM.
+
+    - Single subkey: For example, the key "Einstein, Albert"
+      consists of a single subkey. A single subkey is equivalent to a
+      one-element list.
+
+    - List of subkeys: When Einstein summation is also referenced, we
+      can instead use the lists ("Einstein," "Albert") and ("Einstein,"
+      "summation") to ensure that their referrers are grouped together
+      under "Einstein,".
+
+        List concept keys can be arbitrarily long, although the
+        PDF Output imposes a limit of 9.
+
+- [glossary-term] concept subkey
+
+    A concept subkey (a part of a concept key) can be a string or a
+    cons of strings. In the latter form, the CAR is for printing, and
+    the CDR is for sorting. For example, use ("Éclair" . "Eclair") to
+    have "Éclair" printed but sorted as if it were "Eclair". Sorting
+    is done with plain STRING<, which is not Unicode-aware.
+
+    Note that print names are ESCAPE-MARKDOWNed.
+
+#### Configuring Indices
+
+- [variable] *DOCUMENT-INDEX-SECTIONS* :HOMELESS-DOCUMENTABLE
+
+    Controls what sections can get an index (if *DOCUMENT-INDEX-FORMATS*
+    also allows it and they are non-empty).
+
+    - NIL: No indices are generated.
+
+    - :DOCUMENTABLE: Sections that appear in DOCUMENTABLE (at any
+      level) can get indices. Their subsections cannot.
+
+    - :HOMELESS-DOCUMENTABLE: Sections that appear in DOCUMENTABLE
+      and have no HOME-SECTION can get indices.
+
+- [variable] *DOCUMENT-INDEX-FORMATS* (:HTML :PDF)
+
+    The list of Output Formats for which index generation is allowed.
+
+- [variable] *DOCUMENT-INDICES* "<value omitted>"
+
+    A nested list of index specifications. Each spec is of the form
+
+        (&key title documentation document-referrer-groups
+              dtype concepts children)
+
+    Non-CONCEPT referents recorded during documentation generation
+    are assigned to the first (in depth-first order) spec with a
+    matching DTYPE. For referents that are
+    concepts, their keys are assigned to the first spec with :CONCEPTS
+    true.
+
+    Specs are processed in the following way and order:
+
+    - If a spec and all its :CHILDREN are empty (nothing was assigned to
+      them above), then they are not output.
+
+    - Else, a dynamically generated SECTION with TITLE (a Markdown
+      string) is entered.
+
+    - If DOCUMENTATION is non-NIL, then it is a Markdown
+      docstring and is written as is to the output.
+
+    - If DOCUMENT-REFERRER-GROUPS is true, then the
+      ABBREVs and DOCUMENTATIONs in
+      *DOCUMENT-INDEX-REFERRER-GROUPS* are listed in the output.
+
+    - The referents assigned to this spec are output along with their
+      referrers (see the examples in Indexing Concepts).
+
+    - The CHILDREN specs are processed.
+
+    - The dynamically generated section is closed.
+
+    The default value specifies separate indices for
+
+    - functions, macros and methods
+
+    - variables
+
+    - types
+
+    - other things
+
+    - CONCEPTs and GLOSSARY-TERMs.
+
+    They are all grouped under an "Indices" section, that has
+    :DOCUMENT-REFERRER-GROUPS.
+
+- [variable] *DOCUMENT-INDEX-REFERENT-LOCATIVE-TYPE-ABBREVS* ((GENERIC-FUNCTION "_(gf)_") #'"_(fn)_" (VARIABLE "_(var)_")
+ (ASDF/SYSTEM:SYSTEM "_(asdf:system)_"))
+
+    A list of (LOCATIVE-TYPE ABBREV) elements, where ABBREV (a
+    Markdown string) is printed instead of the referent's locative when
+    its DREF-LOCATIVE-TYPE is LOCATIVE-TYPE.
+
+    The default behaviour is to bind *PACKAGE* to the package of the
+    symbol naming the definition (if it's a symbol) and print the
+    locative with *PRINT-CASE* :DOWNCASE, omitting the package of the
+    locative type.
+
+- [variable] *DOCUMENT-INDEX-REFERRER-GROUPS* "<value omitted>"
+
+    A list of (DTYPE ABBREV &KEY DOCUMENTATION) elements that defines
+    the grouping of referrers of similar types in referrer lists. For
+    example, the default value of this variable has this element:
+
+        ((or function macro compiler-macro method) "↩ _f_:"
+           :documentation "_f_: for definitions in the function namespace ...")
+
+    Thus, in the following example, the definitions of BAR and BAZ
+    are grouped together under ↩ f: because they are both DTYPEP (OR
+    FUNCTION MACRO COMPILER-MACRO METHOD):
+
+        foo [my-lib] (fn)
+          ↩ d: My Lib Utilities
+          ↩ f: bar, baz
+
+    - In general, the first matching DTYPE wins. See DTYPEs.
+
+    - ABBREV may be a Markdown string or a cons of strings to control
+      sort order in the manner of concept subkeys.
+
+    - DOCUMENTATION is a Markdown string for
+      :DOCUMENT-REFERRER-GROUPS in *DOCUMENT-INDICES*.
 
 ### Output Formats
 
@@ -2467,11 +3173,11 @@ in an explicit link.
     provided, see PAGES), and the symbol becomes a self-link for your
     permalinking pleasure.
 
-    For example, a reference is rendered in Markdown roughly as:
+    For example, a reference is rendered in Markdown roughly as
 
         - [function] foo x y
 
-    With this option on, the above becomes:
+    With this option on, the above becomes
 
         - [function] **foo** *x y*
 
@@ -2480,9 +3186,8 @@ in an explicit link.
 
 #### Plain Output
 
-This is the default :FORMAT of DOCUMENT, intended to be a
-replacement for CL:DOCUMENTATION. :PLAIN (short for plain text) is
-very similar to :MARKDOWN, but most of the markup that would make
+This is the default :FORMAT of DOCUMENT. :PLAIN (short for plain text)
+is very similar to :MARKDOWN, but most of the markup that would make
 reading in, say, the REPL unpleasant is removed.
 
 - Markup for Markdown emphasis, Markdown inline code,
@@ -2494,6 +3199,17 @@ reading in, say, the REPL unpleasant is removed.
 - No section numbering.
 
 - No table of contents.
+
+:PLAIN is used by the following methods, which hook PAX constructs
+into standard CL:DOCUMENTATION.
+
+- [method] DOCUMENTATION (SECTION SECTION) (DOC-TYPE (EQL T))
+
+- [method] DOCUMENTATION (SYMBOL SYMBOL) (DOC-TYPE (EQL SECTION))
+
+- [method] DOCUMENTATION (GLOSSARY-TERM GLOSSARY-TERM) (DOC-TYPE (EQL T))
+
+- [method] DOCUMENTATION (SYMBOL SYMBOL) (DOC-TYPE (EQL GLOSSARY-TERM))
 
 #### Markdown Output
 
@@ -2521,7 +3237,7 @@ globally unbound, then no arglist is printed.
 
 When the printed initform is too long, it is truncated.
 
-- Depending of what the SETF locative refers to, the ARGLIST of the
+- Depending on what the SETF locative refers to, the ARGLIST of the
 setf expander, setf function, or the method
 signature is printed as with the METHOD locative.
 
@@ -2556,12 +3272,14 @@ printed.
 
 - When documentation is being generated for a definition with
 the SECTION locative, a new (sub)section is opened (see
-WITH-HEADING), within which documentation for its each of its
-SECTION-ENTRIES is generated. A fresh line is printed after all
-entries except the last.
+WITH-HEADING), within which documentation for its SECTION-ENTRIES is
+generated, separated from each other by ENSURE-MD-PARAGRAPH.
 
 - For definitions with a GLOSSARY-TERM locative, no arglist is
 printed, and if non-NIL, GLOSSARY-TERM-TITLE is printed as name.
+
+- For definitions with a CONCEPT locative, no documentation is
+generated.
 
 - For definitions with a GO locative, its LOCATIVE-ARGS are printed
 as its arglist, along with a redirection message.
@@ -2577,7 +3295,7 @@ printed as the arglist. There is no docstring.
 
 - [glossary-term] public superclasses
 
-    The public superclasses of a class are tightest envelope of
+    The public superclasses of a class are the tightest envelope of
     superclasses with names exported from some package. This envelope is
     constructed by recursing depth-first into the superclass hierarchy.
     If the name of the superclass currently processed is exported from
@@ -2592,7 +3310,8 @@ uses [LaTeX](https://www.latex-project.org/). Make sure that they
 are installed.
 
     (with-open-file (s "x.pdf" :direction :output :if-exists :supersede
-                               :if-does-not-exist :create)
+                               :if-does-not-exist :create
+                               :element-type '(unsigned-byte 8))
       (pax:document "Hello, World!" :stream s :format :pdf))
 
 To see how the output looks like, visit
@@ -2638,10 +3357,12 @@ can be customized with the following variables.
     *DOCUMENT-PANDOC-PDF-HEADER-INCLUDES* and
     *DOCUMENT-PANDOC-PDF-METADATA-BLOCK*.
 
-- [variable] *DOCUMENT-PANDOC-PDF-HEADER-INCLUDES* "<too messy to include>"
+- [variable] *DOCUMENT-PANDOC-PDF-HEADER-INCLUDES* DEFAULT-PANDOC-PDF-HEADER-INCLUDES
 
-    LaTeX code (a string) to include in the preamble via
-    [header-includes](https://pandoc.org/MANUAL.html#layout).
+    LaTeX code to include in the preamble via
+    [header-includes](https://pandoc.org/MANUAL.html#layout). This may
+    be a STRING or a function designator of no arguments that returns a
+    STRING.
 
     The default includes have no configuration knobs. Look at the value
     to see how to customize it.
@@ -2681,7 +3402,7 @@ doesn't work.
 ### Utilities for Generating Documentation
 
 Two convenience functions are provided to serve the common case of
-having an ASDF system with some readmes and a directory with for the
+having an ASDF system with some readmes and a directory with the
 HTML documentation and the default CSS stylesheet.
 
 - [function] UPDATE-ASDF-SYSTEM-READMES OBJECT ASDF-SYSTEM &KEY (URL-VERSIONS '(1)) (FORMATS '(:MARKDOWN))
@@ -2729,14 +3450,14 @@ HTML documentation and the default CSS stylesheet.
                               :mgl-pax
                               "https://github.com/melisgl/mgl-pax"))))
 
-See the following variables, which control HTML generation.
+The following variables control HTML generation.
 
 - [variable] *DOCUMENT-HTML-DEFAULT-STYLE* :DEFAULT
 
-    The HTML style to use. It's either STYLE is either :DEFAULT or
-    :CHARTER. The :DEFAULT CSS stylesheet relies on the default
-    fonts (sans-serif, serif, monospace), while :CHARTER bundles some
-    fonts for a more controlled look.
+    The HTML style to use. It's either :DEFAULT or :CHARTER. The :DEFAULT
+    CSS stylesheet relies on the default fonts (sans-serif, serif,
+    monospace), while :CHARTER bundles some fonts for a more controlled
+    look.
 
     The value of this variable affects the default style of
     UPDATE-ASDF-SYSTEM-HTML-DOCS.
@@ -2789,7 +3510,7 @@ See the following variables, which control HTML generation.
     above the table of contents. A block is of the form (&KEY TITLE ID
     LINKS), where TITLE will be displayed at the top of the block in a
     HTML DIV with ID followed by the links. LINKS is a list of (URI
-    LABEL) elements, where URI maybe a string or an object being
+    LABEL) elements, where URI may be a string or an object being
     DOCUMENTed or a REFERENCE thereof.
 
 - [variable] *DOCUMENT-HTML-BOTTOM-BLOCKS-OF-LINKS* NIL
@@ -2800,14 +3521,18 @@ See the following variables, which control HTML generation.
 #### GitHub Workflow
 
 It is generally recommended to commit generated readmes (see
-UPDATE-ASDF-SYSTEM-READMES), so that users have something to read
+UPDATE-ASDF-SYSTEM-READMES) so that users have something to read
 without reading the code and sites like GitHub can display them.
 
-HTML documentation can also be committed, but there is an issue with
-that: when linking to the sources (see MAKE-GIT-SOURCE-URI-FN), the
-commit id is in the link. This means that code changes need to be
-committed first, and only then can HTML documentation be regenerated
-and committed in a followup commit.
+Also, by registering in PAX World, you get documentation generated
+in various formats periodically. If you want to manage this
+yourself, there are a couple of things to keep in mind.
+
+First, HTML documentation can also be committed, but there is an
+issue with that: when linking to the sources (see
+MAKE-GIT-SOURCE-URI-FN), the commit id is in the link. This means
+that code changes need to be committed first, and only then can HTML
+documentation be regenerated and committed in a followup commit.
 
 The second issue is that GitHub is not very good at serving HTML
 files from the repository itself (and
@@ -2838,27 +3563,32 @@ and the gh-pages site.
     All arguments are passed on to MAKE-GIT-SOURCE-URI-FN, leaving
     URI-FORMAT-STRING at its default, which is suitable for GitHub.
 
-- [function] MAKE-GIT-SOURCE-URI-FN ASDF-SYSTEM GIT-FORGE-URI &KEY GIT-VERSION (URI-FORMAT-STRING "~A/blob/~A/~A#L~S")
+- [function] MAKE-GIT-SOURCE-URI-FN ASDF-SYSTEM GIT-FORGE-URI &KEY GIT-VERSION GIT-ROOT (URI-FORMAT-STRING "~A/blob/~A/~A#L~S")
 
     Return an object suitable as :SOURCE-URI-FN of a page spec (see
     the PAGES argument of DOCUMENT). The function looks at the source
     location of the object passed to it, and if the location is found,
-    the path is made relative to the top-level directory of the git
-    checkout containing the file of the ASDF-SYSTEM and finally an URI
-    pointing to your git forge (such as GitHub) is returned. A warning
-    is signalled whenever the source location lookup fails or if the
-    source location points to a directory not below the directory of
-    ASDF-SYSTEM.
+    the path is made relative to the GIT-ROOT (the top-level directory
+    of the git checkout), and finally an URI pointing to your git
+    forge (such as GitHub) is returned.
+
+    - If ASDF-SYSTEM is non-NIL, then GIT-ROOT defaults to the directory
+      of the .asd file of the system. Similarly, GIT-VERSION defaults
+      current commit id in the checkout at GIT-ROOT.
+
+    - If both GIT-ROOT and GIT-VERSION are explicitly provided,
+      ASDF-SYSTEM has no effect.
+
+    If GIT-ROOT is not specified and cannot be determined from
+    ASDF-SYSTEM, then no links to the git forge will be generated.
+
+    A warning is signalled whenever the source location lookup fails or
+    if the source location points to a directory not below GIT-ROOT.
 
     If GIT-FORGE-URI is "https://github.com/melisgl/mgl-pax/" and
     GIT-VERSION is "master", then the returned URI may look like this:
 
         https://github.com/melisgl/mgl-pax/blob/master/src/pax-early.lisp#L12
-
-    If GIT-VERSION is NIL, then an attempt is made to determine to
-    current commit id from the .git in the directory holding
-    ASDF-SYSTEM. If no .git directory is found, then no links to
-    the git forge will be generated.
 
     URI-FORMAT-STRING is a CL:FORMAT control string for four arguments:
 
@@ -2878,16 +3608,21 @@ and the gh-pages site.
 
 PAX World is a registry of documents, which can generate
 cross-linked HTML documentation pages for all the registered
-documents. There is an official [PAX
-World](https://melisgl.github.io/mgl-pax-world/).
+documents. There is an official PAX World at <https://fixnum.com/>,
+which is updated every few hours. To have your stuff there,
+REGISTER-DOC-IN-PAX-WORLD in your ASDF system and file an issue at
+<https://github.com/melisgl/mgl-pax-world/issues> to make PAX World
+actually load it.
 
-- [function] REGISTER-DOC-IN-PAX-WORLD NAME SECTIONS PAGE-SPECS
+- [function] REGISTER-DOC-IN-PAX-WORLD ID SECTIONS PAGE-SPECS
 
-    Register SECTIONS and PAGE-SPECS under NAME (a symbol) in PAX
-    World. By default, UPDATE-PAX-WORLD generates documentation for all
-    of these. SECTIONS and PAGE-SPECS must be lists of SECTIONs and
-    PAGE-SPECs (SEE DOCUMENT) or designators of function of no arguments
-    that return such lists.
+    Register SECTIONS and PAGE-SPECS under ID (an arbitrary symbol) in
+    PAX World. By default, UPDATE-PAX-WORLD generates documentation for
+    all of these. SECTIONS and PAGE-SPECS must be lists of SECTIONs and
+    PAGE-SPECs (see PAGES) or designators of functions with no
+    arguments that return such lists.
+
+    Using an existing ID overwrites the previous registration.
 
 For example, this is how PAX registers itself:
 
@@ -2897,12 +3632,11 @@ For example, this is how PAX registers itself:
     (defun pax-pages ()
       `((:objects ,(pax-sections)
          :source-uri-fn ,(make-git-source-uri-fn
-                          :mgl-pax
-                          "https://github.com/melisgl/mgl-pax"))))
+                          "mgl-pax" "https://github.com/melisgl/mgl-pax"))))
     
     (register-doc-in-pax-world :pax 'pax-sections 'pax-pages)
 
-- [function] UPDATE-PAX-WORLD &KEY (DOCS *REGISTERED-PAX-WORLD-DOCS*) DIR UPDATE-CSS-P (STYLE *DOCUMENT-HTML-DEFAULT-STYLE*)
+- [function] UPDATE-PAX-WORLD &KEY (DOCS *REGISTERED-PAX-WORLD-DOCS*) (FORMATS '(:HTML)) DIR UPDATE-CSS-P (STYLE *DOCUMENT-HTML-DEFAULT-STYLE*)
 
     Generate HTML documentation for all DOCS. Files are created in
     DIR ((asdf:system-relative-pathname :mgl-pax "world/") by
@@ -2914,69 +3648,258 @@ For example, this is how PAX registers itself:
     PAGE-SPECS is augmented with HTML headers, footers and output
     location specifications (based on the name of the section).
 
-    If necessary a default page spec is created for every section.
+    If necessary, a default page spec is created for every section.
 
 ## Transcripts
 
-What are transcripts for? When writing a tutorial, one often wants
-to include a REPL session with maybe a few defuns and a couple of
-forms whose output or return values are shown. Also, in a function's
-docstring an example call with concrete arguments and return values
-speaks volumes. A transcript is a text that looks like a REPL
-session, but which has a light markup for printed output and return
-values, while no markup (i.e. prompt) for Lisp forms. PAX
+What are transcripts for? When writing a tutorial, one often
+wants to include a REPL session with maybe a few defuns and a couple
+of forms whose output or return values are shown. Also, in a
+function's docstring an example call with concrete arguments and
+return values speaks volumes. A transcript is a text that looks like
+a REPL session, but which has a light markup for printed output and
+return values, while no markup (i.e. prompt) for Lisp forms. PAX
 transcripts may include output and return values of all forms, or
 only selected ones. In either case, the transcript itself can be
-easily generated from the source code.
+easily generated from the source code. The main worry associated
+with including examples in the documentation is that they tend to
+get out-of-sync with the code. This is solved by being able to parse
+back and update transcripts.
 
-The main worry associated with including examples in the
-documentation is that they tend to get out-of-sync with the code.
-This is solved by being able to parse back and update transcripts.
-In fact, this is exactly what happens during documentation
-generation with PAX. Code sections tagged with cl-transcript are
-retranscribed and checked for consistency (that is, no difference in
-output or return values). If the consistency check fails, an error
-is signalled that includes a reference to the object being
-documented.
+### Transcribing in Documentation
 
-Going beyond documentation, transcript consistency checks can be
-used for writing simple tests in a very readable form. For example:
+Consider this function:
 
-    (+ 1 2)
-    => 3
+    (defun foo (x)
+      "Return X + 1 and log what happened."
+      (format t "Adding 1 to ~S~%" x)
+      (1+ x))
+
+Let's add an example to the docstring:
+
+    (defun foo (x)
+      "Return X + 1 and log what happened.
+      For example,
     
-    (values (princ :hello) (list 1 2))
-    .. HELLO
-    => :HELLO
-    => (1 2)
+      ```cl
+      (foo 7)
+      .. Adding 1 to 7
+      ..
+      => 8
+      ```"
+      (format t "Adding 1 to ~S~%" x)
+      (1+ x))
+
+In this transcript above, output lines are prefixed with ".. " and
+return values with "=> ". The transcript could have been generated
+with (TRANSCRIBE "(foo 7)" *STANDARD-OUTPUT*) or interactively
+by invoking mgl-pax-transcribe-last-expression in Emacs with the
+point right after (FOO 7) (see Transcript API and
+Transcribing with Emacs).
+
+If we want PAX to check that the transcript is consistent with the
+code when Generating Documentation, we add the cl-transcript tag
+to the code block:
+
+    (defun foo (x)
+      "Return X + 1 and log what happened.
+      For example,
+    
+      ```cl-transcript
+      (foo 7)
+      .. Adding 1 to 7
+      ..
+      => 8
+      ```"
+      (format t "Adding 1 to ~S~%" x)
+      (+ x 2))
+
+Since the code was also changed to (+ X 2), documenting this
+function causes the following error:
+
+    (document #'foo)
+    .. debugger invoked on TRANSCRIPTION-VALUES-CONSISTENCY-ERROR:
+    ..   Transcription error: Readable value "8" in source is not EQUAL to "9".
+    ..     [While documenting (MGL-PAX::FOO COMMON-LISP:FUNCTION)]
+    ..
+    ..   Form:
+    ..   "(foo 7)"
+
+When Browsing Live Documentation, any errors signalled during
+transcription are downgraded to warnings.
+
+When such fancy transcripts are not required, Raw String Matching
+is also an option.
 
 All in all, transcripts are a handy tool especially when combined
-with the Emacs support to regenerate them and with
-PYTHONIC-STRING-READER's triple-quoted strings, that
+with the Emacs support to update them and with
+PYTHONIC-STRING-READER's triple-quoted strings, which
 allow one to work with nested strings with less noise. The
 triple-quote syntax can be enabled with:
 
     (in-readtable pythonic-string-syntax)
 
-### Transcribing with Emacs
+### cl-transcript
 
-Typical transcript usage from within Emacs is simple: add a Lisp
-form to a docstring or comment at any indentation level. Move the
-cursor right after the end of the form as if you were to evaluate it
-with C-x C-e. The cursor is marked by #\^:
+The cl-transcript code blocks have the following syntax:
 
-    This is part of a docstring.
-    
-    ```cl-transcript
-    (values (princ :hello) (list 1 2))^
+    ```cl-transcript (&key dynenv expect (lang "common-lisp") &allow-other-keys)
+    <content>
     ```
 
-Note that the use of fenced code blocks with the language tag
-cl-transcript is only to tell PAX to perform consistency checks at
-documentation generation time.
+Note that arguments matching &ALLOW-OTHER-KEYS are passed to the
+EXPECT function (if provided) or
+TRANSCRIBE.
+
+#### Controlling the Dynamic Environment
+
+When the TRANSCRIBE function is called directly, the forms in the
+transcript are evaluated in the current dynamic environment with the
+following exceptions.
+
+- The variables *, **, ***, /,
+//, ///, -, +, ++, +++ are
+locally bound and updated as in a new REPL session.
+
+- *STANDARD-OUTPUT*, *ERROR-OUTPUT*,
+*TRACE-OUTPUT*, *DEBUG-IO*, *QUERY-IO* and
+*TERMINAL-IO* are redirected to capture the
+output.
+
+If TRANSCRIBE or the EXPECT function is
+invoked by Emacs or by the DOCUMENT
+function, a new dynamic
+environment is established by STANDARD-TRANSCRIBE-DYNENV (similar in
+spirit to WITH-STANDARD-IO-SYNTAX), which binds printer and reader
+variables to fixed values to make IO more predictable. This default
+can be overridden with the :DYNENV argument of cl-transcript:
+
+    ```cl-transcript (:dynenv my-transcript)
+    ...
+    ```
+
+In this case, instead of calling TRANSCRIBE directly,
+MY-TRANSCRIPT is called with a thunk (a function of no arguments)
+that wraps a call to TRANSCRIBE. Once MY-TRANSCRIPT establishes
+the desired dynamic environment, it should call its argument. The
+following definition of MY-TRANSCRIPT simply packages up oft-used
+settings to TRANSCRIBE.
+
+    (defun my-transcript (fn)
+      (standard-transcribe-dynenv
+        (let ((*transcribe-check-consistency*
+                '((:output my-transcript-output=)
+                  (:readable equal)
+                  (:unreadable nil))))
+          (funcall fn))))
+    
+    (defun my-transcript-output= (string1 string2)
+      (string= (my-transcript-normalize-output string1)
+               (my-transcript-normalize-output string2)))
+    
+    (defun my-transcript-normalize-output (string)
+      (squeeze-whitespace (delete-trailing-whitespace (delete-comments string))))
+
+The default for :DYNENV is STANDARD-TRANSCRIBE-DYNENV, and it is
+generally a good idea to use it as the above example does, but this
+is not required. Specify :DYNENV NIL explicitly if you want to use
+the current dynamic environment without any changes.
+
+A more involved solution could establish bindings for global
+variables set in transcripts, unintern symbols created or even
+create a temporary package for evaluation.
+
+- [function] STANDARD-TRANSCRIBE-DYNENV FN
+
+    Bind printer and reader variables to standard values and call FN.
+
+    The bindings are the same as with WITH-STANDARD-IO-SYNTAX, but
+
+    - *PACKAGE* and *READTABLE* are unaffected (because both DOCUMENT
+      and Emacs set these up);
+
+    - *PRINT-READABLY* is NIL, *PRINT-PRETTY* is T, *PRINT-CIRCLE* is T
+      and *PRINT-RIGHT-MARGIN* is 72.
+
+    This function is the default for the :DYNENV argument of
+    cl-transcript. A function that overrides the default may want to
+    call STANDARD-TRANSCRIBE-DYNENV with a lambda that establishes more
+    bindings.
+
+#### Raw String Matching
+
+Transcripts consist of forms to be evaluated, their output and
+return values. However, there are situations where this is too
+restrictive. Perhaps we don't want to include the form in the code
+block because it's too hairy or is described elsewhere. In this
+case, instead of transcribing with TRANSCRIBE, use the :EXPECT
+argument to cl-transcribe to take matters into your own hands and
+specify a function that computes the exact string that the code
+block should match:
+
+    (defun foo (x)
+      "Return X + 1 and log what happened.
+      For example, `(FOO 7)` prints
+    
+      ```cl-transcript (:expect log-of-foo-7)
+      Adding 1 to 7
+      ```"
+      (format t "Adding 1 to ~S~%" x)
+      (+ x 2))
+    
+    (defun log-of-foo-7 ()
+      "Adding 1 to 7")
+
+The returned string need not include the final newline.
+
+Signals TRANSCRIPTION-CONSISTENCY-ERROR if the expected string and
+the actual code block contents are not STRING=.
+
+#### Controlling the Output Language
+
+The LANG argument of cl-transcript controls the language of the
+output code block when generating documentation. By default, the
+output code block start with
+
+    ```common-lisp
+
+If LANG is NIL, then no language is specified in the output:
+
+    ```
+
+Else, LANG is written (as if by PRINC with *PRINT-CASE* :DOWNCASE)
+to the output. For example, if LANG is the symbol SOME-PKG::ELISP,
+the output is
+
+    ```elisp
+
+### Transcribing with Emacs
+
+With Emacs set up, we can have two Elisp
+functions at our disposal for working with transcripts.
+
+- mgl-pax-transcribe-last-expression: Evaluates a single form, and
+  insert its output and return values into the current buffer.
+
+- mgl-pax-retranscribe-region: Retranscribes a region as with
+  TRANSCRIBE :UPDATE-ONLY T. The region defaults to the innermost
+  enclosing cl-transcript block if any.
+
+These functions work in any major and minor mode where the basic
+sexp movements are sufficiently Lisp-like. They also work anywhere
+in the buffer, including docstrings and comments at any indentation
+level. Like DOCUMENT, they understand :DYNENV, :EXPECT and :LANG
+arguments of cl-transcript and pass on the other arguments to
+TRANSCRIBE or the :EXPECT function.
+
+For example, consider this buffer content, which may be part of a
+docstring. Move the cursor right after the end of the form as if you
+were to evaluate it with C-x C-e. The cursor is marked by ^:
+
+    (values (princ :hello) (list 1 2))^
 
 Now invoke the Elisp function mgl-pax-transcribe where the cursor
-is, and the fenced code block from the docstring becomes:
+is to insert the transcribed output and return values:
 
     (values (princ :hello) (list 1 2))
     .. HELLO
@@ -2984,42 +3907,49 @@ is, and the fenced code block from the docstring becomes:
     => (1 2)
     ^
 
-Then you change the printed message and add a comment to the second
+Then, change the printed message and add comments to the second
 return value:
 
     (values (princ :hello-world) (list 1 2))
     .. HELLO
     => :HELLO
-    => (1
+    => ;; This is a list.
+       (1
         ;; This value is arbitrary.
         2)
 
-When generating the documentation you get a
-TRANSCRIPTION-CONSISTENCY-ERROR because the printed output and the
-first return value changed, so you regenerate the documentation by
-marking the region bounded by #\| and the cursor at #\^ in the
+Obviously, the transcript is now out-of-date, and if it is in a
+cl-transcript code block in a docstring, then DOCUMENT will signal
+a TRANSCRIPTION-CONSISTENCY-ERROR. So, let's update the transcript
+by marking the region bounded by | and the cursor at ^ in this
 example:
 
     |(values (princ :hello-world) (list 1 2))
     .. HELLO
     => :HELLO
-    => (1
+    => ;; This is a list.
+       (1
         ;; This value is arbitrary.
         2)
     ^
 
-then invoke the Elisp function mgl-pax-retranscribe-region to get:
+Then, invoke the Elisp function mgl-pax-retranscribe-region to get
 
     (values (princ :hello-world) (list 1 2))
     .. HELLO-WORLD
     => :HELLO-WORLD
-    => (1
+    => ;; This is a list.
+       (1
         ;; This value is arbitrary.
         2)
     ^
 
-Note how the indentation and the comment of (1 2) were left alone,
+Note how the indentation and comments of (1 2) were left alone,
 but the output and the first return value got updated.
+
+Also note that when the cursor is in cl-transcript code block,
+mgl-pax-retranscribe-region defaults to the whole block when there
+is no active region.
 
 Alternatively, C-u 1 mgl-pax-transcribe will emit commented markup:
 
@@ -3042,28 +3972,39 @@ but in comments too:
     ;;;; => :HELLO
     ;;;; => (1 2)
 
+With mgl-pax-transcribe-last-expression, we strip the
+longest run of leading spaces and semicolons common to all
+lines of the expression in the buffer.
+
+For mgl-pax-retranscribe-region, the longest run is
+truncated so that it does not extend beyond the column of the
+first form to be transcribed. Without this rule, the syntax
+used
+
+    ;;(list 1 2)
+    ;;;=> (1
+    ;;;->  2)
+
+would be ambiguous, as the ;=> could refer to => in the
+:DEFAULT syntax or to ;=> in :COMMENTED-1.
+
 The dynamic environment of the transcription is determined by the
 :DYNENV argument of the enclosing cl-transcript code block (see
 Controlling the Dynamic Environment).
 
-Transcription support in Emacs can be enabled by loading
-src/mgl-pax.el. See Emacs Setup.
-
 ### Transcript API
 
-- [function] TRANSCRIBE INPUT OUTPUT &KEY UPDATE-ONLY (INCLUDE-NO-OUTPUT UPDATE-ONLY) (INCLUDE-NO-VALUE UPDATE-ONLY) (ECHO T) (CHECK-CONSISTENCY *TRANSCRIBE-CHECK-CONSISTENCY*) DEFAULT-SYNTAX (INPUT-SYNTAXES *TRANSCRIBE-SYNTAXES*) (OUTPUT-SYNTAXES *TRANSCRIBE-SYNTAXES*) DYNENV
+- [function] TRANSCRIBE INPUT OUTPUT &KEY UPDATE-ONLY (INCLUDE-NO-OUTPUT UPDATE-ONLY) (INCLUDE-NO-VALUE UPDATE-ONLY) (ECHO T) (CHECK-CONSISTENCY *TRANSCRIBE-CHECK-CONSISTENCY*) DEFAULT-SYNTAX (INPUT-SYNTAXES *TRANSCRIBE-SYNTAXES*) (OUTPUT-SYNTAXES *TRANSCRIBE-SYNTAXES*)
 
     Read forms from INPUT and write them (iff ECHO) to OUTPUT
     followed by any output and return values produced by calling EVAL on
-    the form. The variables *, **, ***,
-    /, //, ///, -, +,
-    ++, +++ are locally bound and updated as in a
-    REPL. Since TRANSCRIBE EVALuates
-    arbitrary code anyway, forms are read with *READ-EVAL* T.
+    the form.
 
     INPUT can be a stream or a string, while OUTPUT can be a stream or
-    NIL, in which case output goes into a string. The return value is
-    the OUTPUT stream or the string that was constructed.
+    NIL, in which case output goes into a string.
+    The return value is the OUTPUT stream or the string that was
+    constructed. As the second value, a generalized boolean indicating
+    whether any form was transcribed is returned.
 
     Go up to Transcribing with Emacs for nice examples. A more
     mind-bending one is this:
@@ -3073,6 +4014,7 @@ src/mgl-pax.el. See Emacs Setup.
         .. 42
         => 42
         "
+        => T
 
     However, the above may be a bit confusing since this documentation
     uses TRANSCRIBE markup syntax in this very example, so let's do it
@@ -3146,8 +4088,8 @@ src/mgl-pax.el. See Emacs Setup.
     string is different from what was in INPUT, provided that INPUT
     contained the output. Similarly, for values, a continuable
     TRANSCRIPTION-VALUES-CONSISTENCY-ERROR is signalled if a value read
-    from the source does not print as the as the value returned by EVAL.
-    This allows readable values to be hand-indented without failing
+    from the source does not print as the value returned by EVAL. This
+    allows readable values to be hand-indented without failing
     consistency checks:
 
         (list 1 2)
@@ -3213,7 +4155,7 @@ src/mgl-pax.el. See Emacs Setup.
     values for a form in INPUT, then the syntax remains undetermined.
 
     When OUTPUT is written, the prefixes to be used are looked up in
-    DEFAULT-SYNTAX of OUTPUT-SYNTAXES, if DEFAULT-SYNTAX is not NIL. If
+    DEFAULT-SYNTAX of OUTPUT-SYNTAXES if DEFAULT-SYNTAX is not NIL. If
     DEFAULT-SYNTAX is NIL, then the syntax used by the same form in the
     INPUT is used or (if that could not be determined) the syntax of the
     previous form. If there was no previous form, then the first syntax
@@ -3231,17 +4173,9 @@ src/mgl-pax.el. See Emacs Setup.
         ;=> (1
         ;->    2)
 
-    To translate the above to uncommented syntax,
-    use :DEFAULT-SYNTAX :DEFAULT. If DEFAULT-SYNTAX is NIL (the
-    default), the same syntax will be used in the output as in the input
-    as much as possible.
-
-    Dynamic Environment
-
-    If DYNENV is non-NIL, then it must be a function that establishes
-    the dynamic environment in which transcription shall take place. It
-    is called with a single argument: a thunk (a function of no
-    arguments). See Controlling the Dynamic Environment for an example.
+    To translate the above to uncommented syntax, use :DEFAULT-SYNTAX
+    :DEFAULT. If DEFAULT-SYNTAX is NIL (the default), the same syntax
+    will be used in the output as in the input as much as possible.
 
 - [variable] *TRANSCRIBE-CHECK-CONSISTENCY* NIL
 
@@ -3282,7 +4216,7 @@ src/mgl-pax.el. See Emacs Setup.
 
     See TRANSCRIBE for how the actual syntax to be used is selected.
 
-- [condition] TRANSCRIPTION-ERROR ERROR
+- [condition] TRANSCRIPTION-ERROR ERROR CONDITION-CONTEXT-MIXIN
 
     Represents syntactic errors in the SOURCE argument
     of TRANSCRIBE and also serves as the superclass of
@@ -3292,7 +4226,8 @@ src/mgl-pax.el. See Emacs Setup.
 
     A common superclass for
     TRANSCRIPTION-OUTPUT-CONSISTENCY-ERROR and
-    TRANSCRIPTION-VALUES-CONSISTENCY-ERROR.
+    TRANSCRIPTION-VALUES-CONSISTENCY-ERROR. Signalled by
+    Raw String Matching.
 
 - [condition] TRANSCRIPTION-OUTPUT-CONSISTENCY-ERROR TRANSCRIPTION-CONSISTENCY-ERROR
 
@@ -3314,7 +4249,7 @@ tests is also a possibility. Here, we focus on the former.
 
 When a Markdown code block tagged cl-transcript is processed
 during Generating Documentation, the code in it is replaced with
-the output of with (TRANSCRIBE <CODE> NIL :UPDATE-ONLY T
+the output of (TRANSCRIBE <CODE> NIL :UPDATE-ONLY T
 :CHECK-CONSISTENCY T). Suppose we have the following example of the
 function GREET, that prints hello and returns 7.
 
@@ -3370,39 +4305,8 @@ output.
     ==> #<SIMPLE-ERROR {1008A81533}>
     ```
 
-#### Controlling the Dynamic Environment
-
-The dynamic environment in which forms in the transcript are
-evaluated can be controlled via the :DYNENV argument of
-cl-transcript.
-
-    ```cl-transcript (:dynenv my-transcript)
-    ...
-    ```
-
-In this case, instead of calling TRANSCRIBE directly, the call will
-be wrapped in a function of no arguments and passed to the function
-MY-TRANSCRIPT, which establishes the desired dynamic environment
-and calls its argument. The following definition of MY-TRANSCRIPT
-simply packages up oft-used settings to TRANSCRIBE.
-
-    (defun my-transcript (fn)
-      (let ((*transcribe-check-consistency*
-              '((:output my-transcript-output=)
-                (:readable equal)
-                (:unreadable nil))))
-        (funcall fn)))
-    
-    (defun my-transcript-output= (string1 string2)
-      (string= (my-transcript-normalize-output string1)
-               (my-transcript-normalize-output string2)))
-    
-    (defun my-transcript-normalize-output (string)
-      (squeeze-whitespace (delete-trailing-whitespace (delete-comments string))))
-
-A more involved solution could rebind global variables set in
-transcripts, unintern symbols created or even create a temporary
-package for evaluation.
+It is often a good idea to package up these settings in the
+:DYNENV argument of cl-transcript (see Controlling the Dynamic Environment).
 
 #### Utilities for Consistency Checking
 
@@ -3457,24 +4361,24 @@ Navigating Sources in Emacs for names with Lisp DEFINITIONS, and Linking for nam
 definition.
 
 This is not as straightforward as it sounds because it needs to
-handle cases like nonREADable, PRINTed, and all the various forms of
+handle cases like unREADable, PRINTed, and all the various forms of
 Linking in docstrings as well as in comments, and the (NAME
 LOCATIVE) syntax in DEFSECTION.
 
 - [glossary-term] word
 
     A word is a string from which we want to extract a name. When
-    Navigating, the word is
-    slime-sexp-at-point or the label of a Markdown reference link if point
-    is over one. Similarly, when Generating Documentation, it is a
-    non-empty string between whitespace characters in a docstring or the
-    label of a Markdown reference link.
+    Navigating, the word is the sexp or
+    the label of a Markdown reference link if point is over one. Similarly,
+    when Generating Documentation, it is a non-empty string between
+    whitespace characters in a docstring or the label of a
+    Markdown reference link.
 
 - [glossary-term] raw name
 
     A raw name is a string from which a name may be read. Raw names
-    correspond to an intermediate parsing step between words an names.
-    See Names in Raw Names.
+    correspond to an intermediate parsing step between words and
+    names. See Names in Raw Names.
 
 - [glossary-term] name
 
@@ -3499,7 +4403,7 @@ restricted to symbols (see Names in Raw Names).
   littering the documentation with links without the control
   provided by explicitly IMPORTing symbols.
 
-For a word, a number of raw names is generated by trimming
+For a word, a number of raw names are generated by trimming
 delimiter characters and plural markers, and for each raw name a
 number of names are considered until one is found suitable in the
 context. The following subsections describe the details of the
@@ -3577,17 +4481,18 @@ The rules are:
    READ-FROM-STRING can read the embedded string from it, then that
    string is considered as a name and nothing else.
 
-<br/>
+#### Name Parsing Example
+
 For example, when M-. is pressed while point is over
-nonREADable., the last word of the sentence It may be
-nonREADable., the following raw names are considered until one is
+unREADable., the last word of the sentence It may be
+unREADable., the following raw names are considered until one is
 found with a definition:
 
-1. The entire word, "nonREADable.".
+1. The entire word, "unREADable.".
 
 2. Trimming left does not produce a new raw name.
 
-3. Trimming right removes the dot and gives "nonREADable".
+3. Trimming right removes the dot and gives "unREADable".
 
 4. Trimming both is the same as trimming right.
 
@@ -3614,7 +4519,7 @@ Parsing deviates from READ in the following ways.
   locative.
 
 - Read-time evaluation (#.) follows normal READ semantics.
-  Thus, (method ((eql #.(find-package 'cl)))) may INTERN the
+  Thus, (METHOD ((EQL #.(FIND-PACKAGE 'CL)))) may INTERN the
   symbol CL.
 
 - A locative that involves unreadable objects that print using the
@@ -3626,7 +4531,7 @@ Parsing deviates from READ in the following ways.
 - [glossary-term] prints to an equivalent string
 
     An object with an unreadable representation is said to print to
-    some string S if its PRIN1 representation (under WITH-STANDARD-IO-SYNTAX
+    a string equivalent to S if its PRIN1 representation (under WITH-STANDARD-IO-SYNTAX
     but in the current package and with *PRINT-READABLY* NIL) is the same as S, where consecutive whitepace characters are
     replaced with a single space in both strings, and the comparison is case-insensitive.
 
@@ -3643,10 +4548,11 @@ there are only a couple of PAX generic functions left to extend.
 
 - [generic-function] DOCUMENT-OBJECT* OBJECT STREAM
 
-    Write OBJECT in *FORMAT* to STREAM.
-    Specialize this on a subclass of DREF if that subclass is
-    not RESOLVEable, else on the type of object it resolves to. This
-    function is for extension only. Don't call it directly.
+    Write the documentation of OBJECT in Markdown to STREAM.
+    The output may depend on *FORMAT*. Specialize this on a subclass of
+    DREF if that subclass is not RESOLVEable, else on the type
+    of object it resolves to. This function is for extension only. Don't
+    call it directly.
 
 - [generic-function] EXPORTABLE-REFERENCE-P PACKAGE SYMBOL LOCATIVE-TYPE LOCATIVE-ARGS
 
@@ -3658,9 +4564,10 @@ there are only a couple of PAX generic functions left to extend.
     The default method calls EXPORTABLE-LOCATIVE-TYPE-P with
     LOCATIVE-TYPE and ignores the other arguments.
 
-    By default, SECTIONs and GLOSSARY-TERMs are not exported although
-    they are EXPORTABLE-LOCATIVE-TYPE-P. To export symbols naming
-    sections from MGL-PAX, the following method could be added:
+    By default, SECTIONs, GLOSSARY-TERMs, CONCEPTs and NOTEs are not
+    exported although they are EXPORTABLE-LOCATIVE-TYPE-P. To export
+    symbols naming sections from MGL-PAX, the following method could be
+    added:
 
         (defmethod exportable-reference-p ((package (eql (find-package 'mgl-pax)))
                                            symbol (locative-type (eql 'section))
@@ -3672,15 +4579,14 @@ there are only a couple of PAX generic functions left to extend.
     Return true if symbols in references with
     LOCATIVE-TYPE are to be exported by default when they occur in a
     DEFSECTION. The default method returns T, while the methods for
-    locative types SECTION, GLOSSARY-TERM,
-    PACKAGE, ASDF:SYSTEM, METHOD and
-    INCLUDE return NIL.
+    locative types PACKAGE, METHOD,
+    ASDF:SYSTEM, and INCLUDE return NIL.
 
     This function is called by the default method of
     EXPORTABLE-REFERENCE-P to decide what symbols DEFSECTION shall
     export when its EXPORT argument is true.
 
-Also note that due to the Home Section logic, especially for
+Also note that due to the HOME-SECTION logic, especially for
 locative types with string names, DREF-EXT:DOCSTRING* should
 probably return a non-NIL package.
 
@@ -3701,14 +4607,14 @@ more naturally by defining an alias.
     ;;; This version of FOO has a harder to read docstring because
     ;;; it needs to disambiguate the MY-STRING reference.
     (defun foo (x)
-      "FOO takes and argument X, a [MY-STRING][class] object.")
+      "FOO takes an argument X, a [MY-STRING][class] object.")
     
     ;;; Define OBJECT as an alias for the CLASS locative.
     (define-locative-alias object class)
     
     ;;; Note how no explicit link is needed anymore.
     (defun foo (x)
-      "FOO takes an argument X, a MY-CLASS object.")
+      "FOO takes an argument X, a MY-STRING object.")
 
 Similarly, defining the indefinite articles as aliases of the CLASS
 locative can reduce the need for explicit linking.
@@ -3723,14 +4629,15 @@ export the symbols A and AN.
 
 For all definitions that it encounters, DOCUMENT calls
 DOCUMENT-OBJECT* to generate documentation. The following utilities
-are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
+are for writing new DOCUMENT-OBJECT* methods. They emit Markdown
+encoded in an unspecified format internal to DOCUMENT.
 
 - [variable] *FORMAT*
 
     Bound by DOCUMENT to its FORMAT argument, this allows Markdown
     output to depend on the output format.
 
-- [macro] WITH-HEADING (STREAM &KEY DREF LINK-TITLE-TO) &BODY BODY
+- [macro] WITH-HEADING (STREAM &KEY DREF LINK-TITLE-TO (NUMBERED T)) &BODY BODY
 
     Write a Markdown heading with the DOCTITLE of DREF to STREAM.
 
@@ -3741,8 +4648,16 @@ are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
 
     - If *DOCUMENT-LINK-SECTIONS*, generate anchors based on DREF.
 
-    - LINK-TITLE-TO behaves like the LINK-TITLE-TO argument of
-      DEFSECTION.
+    - LINK-TITLE-TO designates a definition (via DREF:LOCATE).
+      When Generating Documentation in HTML, WITH-HEADING
+    will link the title to LINK-TITLE-TO (a DREF) or – if that's NIL
+    – to its own anchor. If LINK-TITLE-TO is not a definition
+    currently documented, the resulting link will be broken. (EXPERIMENTAL)
+
+    - NUMBERED controls whether a heading number is assigned to the
+      heading. The heading number reflects the nesting structure of
+      WITH-HEADINGS (e.g. 3.1.2). Descendants of unnumbered headings are
+      unnumbered regardless of NUMBERED.
 
 - [generic-function] DOCTITLE* OBJECT
 
@@ -3753,7 +4668,7 @@ are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
 
     This function is for extension only. Do not call it directly.
 
-- [macro] DOCUMENTING-DEFINITION (STREAM &KEY DREF PACKAGE READTABLE (ARGLIST NIL)) &BODY BODY
+- [macro] DOCUMENTING-DEFINITION (STREAM &KEY DREF PACKAGE READTABLE ARGLIST) &BODY BODY
 
     Write DREF to STREAM as described in
     *DOCUMENT-MARK-UP-SIGNATURES*, and establish DREF as a
@@ -3782,7 +4697,19 @@ are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
           is printed without the outermost parens and with the package
           names removed from the argument names.
 
-        - If its is a string, then it must be valid Markdown.
+            &AUX variables, SUPPLIED-P-PARAMETERs, and VAR in
+            the (KEYWORD VAR) form of keyword arguments f are considered
+            internal and are not printed. If the default value of an
+            optional or keyword argument is NIL, then it is not printed.
+            See Ordinary Lambda List. Thus,
+
+                (x &key a (b nil) (c nil cp) ((:d *d*) 4) (e 5 ep) &aux f g)
+
+            is documented as
+
+                x &key a b c (d 4) (e 5)
+
+        - If it is a string, then it must be valid Markdown.
 
     - It is not allowed to have WITH-HEADING within the dynamic
       extent of BODY.
@@ -3793,7 +4720,7 @@ are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
 
 - [function] DOCUMENT-DOCSTRING DOCSTRING STREAM &KEY (INDENTATION "    ") EXCLUDE-FIRST-LINE-P (PARAGRAPHP T)
 
-    Write DOCSTRING to STREAM, sanitizing the Markdown from it, performing Codification and
+    Write DOCSTRING to STREAM, sanitizing the Markdown in it, performing Codification and
     Linking, finally prefixing each line with INDENTATION. The prefix
     is not added to the first line if EXCLUDE-FIRST-LINE-P. If
     PARAGRAPHP, then add a newline before and after the output.
@@ -3820,6 +4747,13 @@ are for writing new DOCUMENT-OBJECT* methods, which emit Markdown.
     Like PRIN1-TO-STRING, but bind *PRINT-CASE* depending on
     *DOCUMENT-DOWNCASE-UPPERCASE-CODE* and *FORMAT*, and
     ESCAPE-MARKDOWN.
+
+- [function] ENSURE-MD-PARAGRAPH STREAM
+
+    Ensure that output previously written to STREAM is in a separate
+    Markdown paragraph than the output that follows. Calling this
+    function multiple times without writing anything else to STREAM in
+    between is equivalent to calling it once.
 
 ### Sections
 
@@ -3855,12 +4789,10 @@ presented.
     documentation (see Markdown Output) and is returned by DOCTITLE
     for SECTION objects and SECTION definitions.
 
-- [function] SECTION-LINK-TITLE-TO SECTION
-
 - [function] SECTION-ENTRIES SECTION
 
     A list of Markdown docstrings and XREFs in the order they
-    occurred in DEFSECTION.
+    occurred in DEFSECTION. :SPLICEs are reevaluated.
 
 ### Glossary Terms
 
@@ -3882,11 +4814,8 @@ they are presented.
 
     A title or NIL. Used in generated
     documentation (see Markdown Output) and is returned by DOCTITLE
-    for GLOSSARY-TERM objects and GLOSSARY-TERM definitions..
+    for GLOSSARY-TERM objects and GLOSSARY-TERM definitions.
 
 - [reader] GLOSSARY-TERM-URL GLOSSARY-TERM (:URL)
 
     A string or NIL.
-
-* * *
-###### \[generated by [MGL-PAX](https://github.com/melisgl/mgl-pax)\]

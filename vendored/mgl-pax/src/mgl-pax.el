@@ -10,11 +10,21 @@
 ;;;;
 ;;;; - `mgl-pax-reload'
 ;;;;
-;;;; - `mgl-pax-hijack-slime-doc-keys'
-;;;;
 ;;;; - `mgl-pax-browser-function'
 ;;;;
 ;;;; - `mgl-pax-web-server-port'
+;;;;
+;;;; - `mgl-pax-hyperspec-root'
+;;;;
+;;;; Backend-specific key bindings setup (see MGL-PAX::@EMACS-KEYS):
+;;;;
+;;;; - `mgl-pax-hijack-slime-doc-keys' variable and function
+;;;;
+;;;; - `mgl-pax-unhijack-slime-doc-keys' function
+;;;;
+;;;; - `mgl-pax-hijack-sly-doc-keys' variable and function
+;;;;
+;;;; - `mgl-pax-unhijack-sly-doc-keys' function
 ;;;;
 ;;;; NAVIGATE (see MGL-PAX::@NAVIGATING-IN-EMACS)
 ;;;; --------------------------------------------
@@ -57,11 +67,159 @@
   (require 'cl-lib nil t)
   ;; For emacs 23, look for bundled version
   (require 'cl-lib "lib/cl-lib")
-  (require 'slime))
+  (require 'cl-generic)
+  (require 'url-util))
 
 (eval-when-compile
   ;; For byte-compiling uses of the `w3m-anchor' macro
   (require 'w3m))
+
+(defgroup mgl-pax nil
+  "Interaction with the Common Lisp MGL-PAX library."
+  :group 'lisp
+  :prefix "mgl-pax-")
+
+
+;;;; A protocol for interfacing with an underlying Lisp interaction
+;;;; mode (such as :slime or :sly).
+
+(defvar mgl-pax-backend nil)
+
+(eval-and-compile
+  (defun mgl-pax-backend-function-name-for (symbol)
+    (intern (concat (symbol-name symbol) "/backend"))))
+
+(cl-defmacro mgl-pax-definterface (name (&rest lambda-list) &body body)
+  (declare (indent defun))
+  (let ((generic-function (mgl-pax-backend-function-name-for name))
+        (docstring (when (stringp (car body)) (car body))))
+    `(progn
+       (cl-defgeneric ,generic-function (backend ,@lambda-list)
+         ,@body
+         (:method (backend ,@lambda-list)
+           (mgl-pax-check-backend backend)))
+       (defun ,name (&rest args)
+         ,(help-add-fundoc-usage (or docstring "") lambda-list)
+         (apply #',generic-function mgl-pax-backend args)))))
+
+(defun mgl-pax-check-backend (backend)
+  (cl-case backend
+    ((:slime)
+     (unless (featurep 'slime)
+       (error "Can't use :slime mgl-pax-backend because SLIME is not loaded.")))
+    ((:sly)
+     (unless (featurep 'sly)
+       (error "Can't use :sly mgl-pax-backend because SLY is not loaded.")))
+    (t
+     (error "Unsupported mgl-pax-backend %s" backend))))
+
+(cl-defmacro mgl-pax-defimpl (name backend (&rest lambda-list) &body body)
+  (declare (indent defun))
+  `(cl-defmethod ,(mgl-pax-backend-function-name-for name)
+     ((backend (eql ',backend)) ,@lambda-list)
+     ,@body))
+
+(mgl-pax-definterface mgl-pax-eval (sexp &optional package)
+  "Evaluate `sexp' under the current Common Lisp connection, possibly
+under `package'.")
+
+(mgl-pax-definterface mgl-pax-remote-execute-sexp (sexp package &key ok abort)
+  "Asynchronously execute `sexp' inside `package' under the current
+Common Lisp connection, calling either `ok' with the results of the
+evaluation or `abort' with the description of an error condition.")
+
+(mgl-pax-definterface mgl-pax-check-connected ()
+  "Asserts that we have an active Common Lisp connection, signaling
+otherwise.")
+
+(mgl-pax-definterface mgl-pax-sexp-at-point (&optional interactive)
+  "Returns a string representation of the expression at point, or
+`nil'.")
+
+(mgl-pax-definterface mgl-pax-bounds-of-sexp-at-point ()
+  "Returns, as a pair, the bounds of the current expression at point,
+or `nil'.")
+
+(mgl-pax-definterface mgl-pax-bounds-of-symbol-at-point ()
+  "Returns, as a pair, the bounds of the current symbol at point, or
+`nil'.")
+
+(mgl-pax-definterface mgl-pax-symbol-start-pos ()
+  "Returns the start position of the symbol at point.")
+
+(mgl-pax-definterface mgl-pax-last-expression ()
+  "Returns a string representation of the last expression before
+point.")
+
+(mgl-pax-definterface mgl-pax-forward-sexp (&optional count)
+  "Steps point over the current expression, taking comments and reader
+conditionals into account. If `count' is provided and it is a positive
+integer, step over that many expressions.")
+
+(mgl-pax-definterface mgl-pax-flash-region (start end &optional timeout)
+  "Temporarily highlight the region from `start' to `end' for
+`timeout' seconds, or a default if `nil'.")
+
+(mgl-pax-definterface mgl-pax-call-with-buffer-package (package function)
+  "Call `function' with no arguments. The Common Lisp package
+associated with the current buffer is the string `package' for the
+call.")
+
+(mgl-pax-definterface mgl-pax-visit-lisp-location (dspec-and-location-list)
+  "Visit the buffer containing `dspec-and-location-list'.")
+
+(mgl-pax-definterface mgl-pax-set-up-backend-doc-keybindings ()
+  "Set up buffer-local keybindings in such a way that, among other
+things, `M-.' and `M-.' can be used to navigate the find-definition
+stack as if under a Lisp buffer.")
+
+(mgl-pax-definterface mgl-pax-read-lisp-from-minibuffer (prompt
+                                                         &optional
+                                                         initial-value history)
+  "Read a string from the minibuffer, possibly prompting with Common
+Lisp-specific editing features and completions. `prompt',
+`initial-value' and `history' are as for `read-from-minibuffer'.")
+
+(mgl-pax-definterface mgl-pax-current-package ()
+  "Return the Common Lisp package for the current context.")
+
+(mgl-pax-definterface mgl-pax-set-buffer-package (package)
+  "Set the Common Lisp package associated with the current buffer.")
+
+(mgl-pax-definterface mgl-pax-read-package-name (prompt &optional initial-value)
+  "Read a package name from the minibuffer.")
+
+(mgl-pax-definterface mgl-pax-list-all-package-names ()
+  "Enumerate all package names known to the currently-connected Common
+Lisp system.")
+
+(defvar mgl-pax-edit-lisp-definition-hook nil)
+
+(defun mgl-pax-run-edit-lisp-definition-hooks (name where)
+  "Backend-neutral function for running hooks with NAME and WHERE."
+  (run-hook-with-args-until-success 'mgl-pax-edit-lisp-definition-hook
+                                    name where))
+
+(defun mgl-pax-propagating-lisp-interaction-mode (mode cl-form)
+  "Wraps a Common Lisp CL-FORM so that the Lisp image knows wich MODE sent it."
+  `(cl:funcall
+    (cl:or (cl:when (cl:find-package "MGL-PAX")
+             (cl:find-symbol "CALL-WITH-LISP-INTERACTION-MODE" "MGL-PAX"))
+           (cl:lambda (mode fun)
+             (cl:declare (cl:ignore mode))
+             (cl:funcall fun)))
+    ,mode (cl:lambda () ,cl-form)))
+
+;;; Taken verbatim from `slime-recently-visited-buffer'.
+(defun mgl-pax-recently-visited-buffer (mode)
+  "Return the most recently visited buffer whose major-mode is MODE.
+Only considers buffers that are not already visible."
+  (cl-loop for buffer in (buffer-list)
+           when (and (with-current-buffer buffer (eq major-mode mode))
+                     (not (string-match "^ " (buffer-name buffer)))
+                     (null (get-buffer-window buffer 'visible)))
+           return buffer
+           finally (error "Can't find unshown buffer in %S" mode)))
 
 
 ;;;; Autoloading of MGL-PAX on the Common Lisp side
@@ -85,9 +243,9 @@ other mgl-pax commands in interactive use."
 
 ;;; See MGL-PAX::CHECK-PAX-ELISP-VERSION.
 (defvar mgl-pax-version)
-;;; The next line is `(setq mgl-pax-version (mgl-pax-read-version))`
-;;; in the sources, which gets replaced by the the version in
-;;; `version.lisp-expr` by MGL-PAX:INSTALL-PAX-ELISP.
+;;; The next line must be `(setq mgl-pax-version
+;;; (mgl-pax-read-version))' in the sources, which gets replaced by
+;;; the version in `version.lisp-expr` by MGL-PAX:INSTALL-PAX-ELISP.
 (setq mgl-pax-version (mgl-pax-read-version))
 
 ;;; Check that the Elisp and CL PAX versions match, ensure that
@@ -100,16 +258,18 @@ other mgl-pax commands in interactive use."
 ;;; the immediately containing function was `called-interactively-p'
 ;;; (and `mgl-pax-autoload' is true, of course).
 ;;;
-;;; If the ASDF-SYSTEM is `:mgl-pax/document' and `(mgl-pax-use-w3m)`
+;;; If the ASDF-SYSTEM is `:mgl-pax/document' and `(mgl-pax-use-w3m)'
 ;;; is nil, then `:mgl-pax/web' is loaded instead and the web server
 ;;; is started.
-(cl-defmacro mgl-pax-with-component ((asdf-system) &body body)
+(cl-defmacro mgl-pax-with-component
+    ((asdf-system &optional (interactivep `(called-interactively-p 'any)))
+     &body body)
   (declare (indent 1))
   `(let* ((asdf-system (if (and (eq ',asdf-system :mgl-pax/document)
                                 (not (mgl-pax-use-w3m)))
                            :mgl-pax/web
                          ',asdf-system))
-          (interactivep (called-interactively-p 'any))
+          (interactivep ,interactivep)
           (autoload (and mgl-pax-autoload interactivep)))
      (mgl-pax-maybe-autoload
       asdf-system
@@ -146,7 +306,7 @@ other mgl-pax commands in interactive use."
                                       (cl:ignore-errors
                                        (asdf:find-system ',asdf-system))))
                            (cl:funcall f ',mgl-pax-version)))))
-    (cond ((slime-eval check-form)
+    (cond ((mgl-pax-eval check-form)
            (when cont (funcall cont t)))
           ((not autoload)
            (when cont (funcall cont nil)))
@@ -165,10 +325,10 @@ other mgl-pax commands in interactive use."
                (cl:t
                 (cl:format
                  cl:t
-                 ";; FAILED autoloading ~S.~%~
+                 ";; FAILED to autoload ~S.~%~
                   ;; Evaluate (ASDF:LOAD-SYSTEM ~S) to debug.~%~
                   ;; If there are missing dependencies, ~
-                  under Quicklisp for example, evaluate~%~
+                  (e.g. under Quicklisp), evaluate~%~
                   ;; (QL:QUICKLOAD ~S).~%~
                   ;;~%~
                   ;; Proceeding to unload mgl-pax from Emacs.~%~
@@ -179,10 +339,10 @@ other mgl-pax commands in interactive use."
             cont)))))
 
 (defun mgl-pax-component-loaded-p (asdf-system)
-  (slime-eval`(asdf:component-loaded-p (cl:ignore-errors
-                                        (asdf:find-system ',asdf-system)))))
+  (mgl-pax-eval `(asdf:component-loaded-p (cl:ignore-errors
+                                           (asdf:find-system ',asdf-system)))))
 
-(defvar mgl-pax-file-name)
+(defvar mgl-pax-file-name nil)
 (setq mgl-pax-file-name load-file-name)
 
 (defun mgl-pax-reload ()
@@ -193,36 +353,9 @@ See MGL-PAX::@EMACS-SETUP."
                             ".el")))
     (unload-feature 'mgl-pax t)
     (load-file sourcefile)))
-
-;;; This is called automatically by (unload-feature 'mgl-pax).
-(defun mgl-pax-unload-function ()
-  (mgl-pax-unhijack-slime-doc-keys)
-  (advice-remove 'slime-edit-definition #'slime-edit-definition@mgl-pax))
 
 
 ;;;; MGL-PAX::@EMACS-SETUP
-
-(defcustom mgl-pax-hijack-slime-doc-keys t
-  "If true, then bind mgl-pax functions in `slime-mode-map'
-  by `mgl-pax-hijack-slime-doc-keys' upon loading `mgl-pax'. See
-  MGL-PAX::@EMACS-KEYS for details."
-  :type 'boolean
-  :group 'mgl-pax)
-
-(defvar mgl-pax-slime-doc-map-overrides
-  '((?a slime-apropos mgl-pax-apropos)
-    (?z slime-apropos-all mgl-pax-apropos-all)
-    (?p slime-apropos-package mgl-pax-apropos-package)
-    (?f slime-describe-function mgl-pax-document)
-    (?d slime-describe-symbol mgl-pax-hideshow-documentation)
-    (?c nil mgl-pax-hideshow-comments)
-    (?v nil mgl-pax-current-definition-toggle-view)
-    (?u nil mgl-pax-edit-parent-section)))
-
-(defun mgl-pax-hijack-slime-doc-keys ()
-  "See MGL-PAX::@EMACS-SETUP."
-  (interactive)
-  (mgl-pax-override-keys slime-doc-map mgl-pax-slime-doc-map-overrides))
 
 (defun mgl-pax-override-keys (keymap overrides &optional reversep)
   (cl-loop for (key old new) in overrides do
@@ -235,14 +368,6 @@ See MGL-PAX::@EMACS-SETUP."
            (let ((key `[(control ,key)]))
              (when (eq (lookup-key keymap key) old)
                (define-key keymap key new)))))
-
-(defun mgl-pax-unhijack-slime-doc-keys ()
-  "See MGL-PAX::@EMACS-SETUP."
-  (interactive)
-  (mgl-pax-override-keys slime-doc-map mgl-pax-slime-doc-map-overrides t))
-
-(when mgl-pax-hijack-slime-doc-keys
-  (mgl-pax-hijack-slime-doc-keys))
 
 
 ;;;; Browser configuration (see MGL-PAX::@EMACS-SETUP)
@@ -263,16 +388,35 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
   :type 'natnum
   :group 'mgl-pax)
 
+(defcustom mgl-pax-hyperspec-root nil
+  "A URL to the Common Lisp HyperSpec or Metaspec.
+May be `nil' (in which case `common-lisp-hyperspec-root' is used),
+a URL string (implicitly `:hyperspec'), or a list of the form
+`(:hyperspec URL)' or `(:metaspec URL)' (e.g. `(:metaspec
+\"https://metaspec.dev/\")')."
+  :type '(choice (const :tag "Use `common-lisp-hyperspec-root'" nil)
+                 (string :tag "HyperSpec URL")
+                 (list :tag "Tagged Spec URL"
+                       (choice (const :tag "HyperSpec" :hyperspec)
+                               (const :tag "Metaspec" :metaspec))
+                       (string :tag "URL")))
+  :group 'mgl-pax)
+
 (defun mgl-pax-use-w3m ()
   (eq (or mgl-pax-browser-function browse-url-browser-function)
       'w3m-browse-url))
 
-(defvar mgl-pax-web-server-base-url)
+(defvar mgl-pax-web-server-base-url nil)
+
+(defun mgl-pax-hyperspec-root ()
+  (or mgl-pax-hyperspec-root
+      (and (boundp 'common-lisp-hyperspec-root)
+           common-lisp-hyperspec-root)))
 
 (defun mgl-pax-call-with-web-server/async (fn)
   (mgl-pax-eval-async
    `(mgl-pax::ensure-web-server-for-emacs
-     :hyperspec-root ',common-lisp-hyperspec-root
+     :hyperspec-root ',(mgl-pax-hyperspec-root)
      :port ,mgl-pax-web-server-port)
    (lambda (values)
      (if (eq (cl-first values) :error)
@@ -301,21 +445,22 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
 ;;; Like `slime-eval-async', but call abort-cont on :abort and
 ;;; establish an nlx barrier.
 (defun mgl-pax-eval-async (sexp ok-cont &optional abort-cont package)
-  (slime-rex (ok-cont abort-cont (buffer (current-buffer)))
-      (sexp (or package (slime-current-package)))
-    ((:ok result)
-     (when ok-cont
-       (set-buffer buffer)
-       (mgl-pax-with-nlx-barrier
-        (funcall ok-cont result))))
-    ((:abort condition)
-     (if abort-cont
-         (mgl-pax-with-nlx-barrier
-          (funcall abort-cont condition))
-       (message "Evaluation aborted on %s." condition)))))
+  (let ((buffer (current-buffer)))
+    (mgl-pax-remote-execute-sexp
+     sexp (or package (mgl-pax-current-package))
+     :ok (lambda (result)
+           (when ok-cont
+             (set-buffer buffer)
+             (mgl-pax-with-nlx-barrier
+              (funcall ok-cont result))))
+     :abort (lambda (condition)
+              (if abort-cont
+                  (mgl-pax-with-nlx-barrier
+                   (funcall abort-cont condition))
+                (message "Evaluation aborted on %s." condition))))))
 
-(defun mgl-pax-eval (sexp)
-  (let ((values (slime-eval sexp)))
+(defun mgl-pax-eval* (sexp)
+  (let ((values (mgl-pax-eval sexp)))
     (if (eq (cl-first values) :error)
         (error "%s" (cl-second values))
       (cl-second values))))
@@ -340,7 +485,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
             (scan-error
              (goto-char end)))
           (let* ((sexp-end (point))
-                 (sexp (slime-trim-whitespace
+                 (sexp (string-trim
                         (buffer-substring-no-properties
                          sexp-start sexp-end))))
             (when (or allow-empty (cl-plusp (length sexp)))
@@ -367,16 +512,16 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
 ;;;
 ;;; `slime-sexp-at-point' works fine in code, but in printed
 ;;; representations and docstrings heuristics are needed (just think
-;;; "SYM." and "#<SYM"), which we leave for the the Common Lisp side
-;;; to resolve. However, we handle here the complications caused by
+;;; "SYM." and "#<SYM"), which we leave for the Common Lisp side to
+;;; resolve. However, we handle here the complications caused by
 ;;; Markdown, whose syntax for code (`nil`) and reference links
 ;;; ([title][id]) is used by PAX, maybe both at the same time as in
 ;;; [`FOO`][function] or [FOO][`function`]. ?` is a delimiter, but ?\[
-;;; is not, which means that `slime-sexp-at-point' on FOO will
-;;; result in NAME being "FOO" or "[FOO][". "[FOO][" is a valid symbol
-;;; name, so we definitely want to look up definitions for it. In
-;;; addition, we also look up definitions for the symbol whose name
-;;; has the parts beyond [] cut off.
+;;; is not, which means that `slime-sexp-at-point' on FOO will result
+;;; in NAME being "FOO" or "[FOO][". "[FOO][" is a valid symbol name,
+;;; so we definitely want to look up definitions for it. In addition,
+;;; we also look up definitions for the symbol whose name has the
+;;; parts beyond [] cut off.
 (defun mgl-pax-wall-at-point ()
   ;; `mgl-pax-call-in-lisp-mode' makes this function work even in
   ;; non-lisp buffers.
@@ -386,8 +531,8 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
      ;; without the semicolons
      (mgl-pax-call-uncommented
       (lambda ()
-        (let ((word (slime-sexp-at-point))
-              (bounds (slime-bounds-of-sexp-at-point)))
+        (let ((word (mgl-pax-sexp-at-point))
+              (bounds (mgl-pax-bounds-of-sexp-at-point)))
           (when bounds
             (let ((locatives (mgl-pax-find-locatives bounds))
                   (wall (mgl-pax-parse-reflink bounds)))
@@ -407,25 +552,38 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
                        (line-beginning-position 4)))
           (lisp-mode-hook ()))
       (with-temp-buffer
-        (lisp-mode)
-        (insert text-before)
-        (save-excursion (insert text-after))
-        (funcall fn)))))
+        (mgl-pax-call-with-buffer-package
+         "MGL-PAX"
+         (lambda ()
+           (lisp-mode)
+           (insert text-before)
+           (save-excursion (insert text-after))
+           (funcall fn)))))))
+
+(defvar mgl-pax-recomment-fn nil)
+(defvar mgl-pax-call-uncommented-bounds nil)
 
 ;;; If point is in a comment, then call FN in in temporary buffer with
 ;;; all consecutive comment lines uncommented and point position at
 ;;; the original position. Else just call FN.
 (defun mgl-pax-call-uncommented (fn)
-  (let ((comment-bounds (mgl-pax-comment-lines-bounds)))
+  (let* ((comment-bounds (mgl-pax-comment-lines-bounds))
+         (mgl-pax-call-uncommented-bounds comment-bounds))
     (if comment-bounds
-        (let ((comment (apply #'buffer-substring comment-bounds))
+        (let ((comment (apply #'buffer-substring-no-properties comment-bounds))
               (pos (1+ (- (point) (car comment-bounds)))))
           (with-temp-buffer
             (lisp-mode)
             (insert comment)
             (goto-char pos)
-            (uncomment-region (point-min) (point-max))
-            (funcall fn)))
+            ;; In temporary buffers, undo is disabled by default.
+            (setq buffer-undo-list nil)
+            (let ((handle (prepare-change-group (current-buffer))))
+              (uncomment-region (point-min) (point-max))
+              (let ((mgl-pax-recomment-fn
+                     (lambda ()
+                       (cancel-change-group handle))))
+                (funcall fn)))))
       (funcall fn))))
 
 (defun mgl-pax-comment-lines-bounds ()
@@ -447,19 +605,48 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
                   (re-search-backward comment-start-skip
                                       (line-beginning-position)
                                       t)
-                  (ignore-errors
-                    (while (looking-at-p comment-start-skip)
-                      (forward-char -1)))
+                  ;; comment-start-skip matches the space before the
+                  ;; first ; character for some reason
+                  (when (looking-at " ")
+                    (forward-char))
                   (point))))
       (list beg end))))
 
 (defun mgl-pax-in-comment-p ()
   (elt (syntax-ppss) 4))
 
+;;; Like slime-last-expression, but also works in comments and returns
+;;; the boundaries of the sexp as well.
+(defun mgl-pax-last-expression-and-bounds ()
+  (mgl-pax-call-uncommented
+   (lambda ()
+     (let ((start (make-marker))
+           (end (make-marker)))
+       (set-marker-insertion-type start t)
+       (set-marker-insertion-type end t)
+       (save-excursion
+         (backward-sexp)
+         (set-marker start (point)))
+       (save-excursion
+         (goto-char start)
+         (forward-sexp)
+         (set-marker end (point)))
+       (let ((offset (if mgl-pax-call-uncommented-bounds
+                         (1- (cl-first mgl-pax-call-uncommented-bounds))
+                       0))
+             (sexp (buffer-substring-no-properties start end)))
+         (when mgl-pax-recomment-fn
+           ;; Undoing uncomment-region moves the start and end
+           ;; markers.
+           (funcall mgl-pax-recomment-fn))
+         (list sexp
+               (+ offset start)
+               (+ offset end)))))))
+
 ;;; Return the sexps before and after (slime-sexp-at-point),
 ;;; skipping some markup.
 (cl-defun mgl-pax-find-locatives
-    (&optional (bounds (slime-bounds-of-symbol-at-point)))
+    (&optional (bounds (mgl-pax-bounds-of-symbol-at-point)))
   (remove nil (list (mgl-pax-locative-before (car bounds))
                     (mgl-pax-locative-after (cdr bounds)))))
 
@@ -468,7 +655,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
     (goto-char (1- point))
     (unless (looking-at "(")
       (skip-chars-backward ";` \n\t")
-      (let ((sexp (ignore-errors (slime-last-expression))))
+      (let ((sexp (ignore-errors (mgl-pax-last-expression))))
         (unless (equal sexp "")
           sexp)))))
 
@@ -493,7 +680,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
 
 ;;; Return the next sexp as a string or nil.
 (defun mgl-pax-next-sexp ()
-  (let ((string (slime-trim-whitespace
+  (let ((string (string-trim
                  (buffer-substring-no-properties
                   (point)
                   (save-excursion
@@ -506,7 +693,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
 ;;; Markdown reference link. Return the name and the locative string
 ;;; as a list like ("FOO" ("function")).
 (cl-defun mgl-pax-parse-reflink
-    (&optional (bounds (slime-bounds-of-symbol-at-point)))
+    (&optional (bounds (mgl-pax-bounds-of-symbol-at-point)))
   (when bounds
     (let ((wall ()))
       (cl-flet ((add (start end)
@@ -561,15 +748,13 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
 ;;;
 ;;; - Capture the buffer context in `mgl-pax-edit-definition-wall'
 ;;;   when defaulting.
-(define-advice slime-edit-definition (:around (oldfun &optional name where)
-                                      mgl-pax)
-  (interactive)
-  (mgl-pax-with-component (:mgl-pax/navigate)
+(defun mgl-pax-edit-definition-advice (interactivep oldfun &optional name where)
+  (mgl-pax-with-component (:mgl-pax/navigate interactivep)
     (or (when (and interactivep (not current-prefix-arg))
           ;; Default to buffer context.
-          (when-let (name (slime-sexp-at-point))
+          (when-let (name (mgl-pax-sexp-at-point))
             (let ((mgl-pax-edit-definition-wall (mgl-pax-wall-at-point)))
-              (funcall oldfun name where)
+              (mgl-pax-call-old-edit-definition oldfun name where)
               t)))
         ;; Prompt. This involves `mgl-pax-completions-at-point',
         ;; which needs :MGL-PAX/NAVIGATE for completion.
@@ -577,7 +762,23 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
                         (mgl-pax-read-from-minibuffer "Edit Definition of: "
                                                       'navigate)
                       name)))
-          (funcall oldfun name where)))))
+          (mgl-pax-call-old-edit-definition oldfun name where)))))
+
+(defun mgl-pax-shorten-definition-name (name)
+  (let ((one-line (replace-regexp-in-string "[ \t\n\r]+" " " name)))
+    (truncate-string-to-width one-line 80 nil nil " ...")))
+
+(defun mgl-pax-call-old-edit-definition (oldfun name where)
+  (condition-case err
+      (funcall oldfun name where)
+    (error
+     (if (and (stringp name)
+              (string-prefix-p "No known definition for: "
+                               (error-message-string err)))
+         (error "No definition for %S in package %s"
+                (mgl-pax-shorten-definition-name name)
+                (mgl-pax-current-package))
+       (signal (car err) (cdr err))))))
 
 (defun mgl-pax-edit-definition (name &optional where)
   (ignore where)
@@ -587,7 +788,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
          (mgl-pax-edit-reference name)
        (mgl-pax-edit-wall mgl-pax-edit-definition-wall)))))
 
-(add-hook 'slime-edit-definition-hooks 'mgl-pax-edit-definition)
+(add-hook 'mgl-pax-edit-lisp-definition-hook 'mgl-pax-edit-definition)
 
 (defun mgl-pax-edit-wall (wall)
   (mgl-pax-locate-definitions wall))
@@ -611,28 +812,24 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
             ((= n 2) sexps)
             (t
              (message "Ignoring trailing junk %S" (cl-subseq sexps 2))
-             (sit-for 1)
              (cl-subseq sexps 0 2))))))
 
 (defun mgl-pax-locate-definitions (wall)
-  (slime-eval `(mgl-pax::locate-definitions-for-emacs ',wall)))
+  (mgl-pax-eval `(mgl-pax::locate-definitions-for-emacs ',wall)))
 
 (defun mgl-pax-visit-locations (dspec-and-location-list)
   (when (consp dspec-and-location-list)
     (if (eq (car dspec-and-location-list) :error)
         (error "%s" (cl-second dspec-and-location-list))
-      (slime-edit-definition-cont
-       (slime-postprocess-xrefs dspec-and-location-list)
-       "dummy name"
-       nil))))
+      (mgl-pax-visit-lisp-location dspec-and-location-list))))
 
 
 ;;;; Completion of locatives for `slime-edit-definition' (see
 ;;;; MGL-PAX::@M-.-COMPLETION) and also for `mgl-pax-document',
 ;;;; `mgl-pax-apropos' and `mgl-pax-apropos-all'.
 
-(add-to-list 'slime-completion-at-point-functions
-             'mgl-pax-completions-at-point)
+;;;; The backend is responsible for arranging for
+;;;; `mgl-pax-completions-at-point' to be called at the right time.
 
 ;;; The context in which `mgl-pax-completions-at-point' is invoked.
 ;;; This affects whether the name entered the list of possible
@@ -644,7 +841,7 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
   (cl-assert (member completing-for
                      '(navigate document apropos apropos-package)))
   (let ((mgl-pax-completing-for completing-for))
-    (slime-read-from-minibuffer prompt)))
+    (mgl-pax-read-lisp-from-minibuffer prompt)))
 
 (defun mgl-pax-completions-at-point ()
   (when (and mgl-pax-completing-for
@@ -699,11 +896,11 @@ See `mgl-pax-autoload'. If nil, then a free port will be used."
                                                    t))))
     (when start
       (let* ((string (buffer-substring-no-properties (1+ start) (point)))
-             (matches (slime-eval `(mgl-pax::string-name-completions-for-emacs
-                                    ,string :locative-types
-                                    ,(if (eq mgl-pax-completing-for 'navigate)
-                                         '(dref:lisp-locative-types)
-                                       '(dref:locative-types))))))
+             (matches (mgl-pax-eval `(mgl-pax::string-name-completions-for-emacs
+                                      ,string :locative-types
+                                      ,(if (eq mgl-pax-completing-for 'navigate)
+                                           '(dref:lisp-locative-types)
+                                         '(dref:locative-types))))))
         ;; KLUDGE: Returning this even if MATCHES is () prevents other
         ;; completion functions from running, which is quite desirable
         ;; as currently these functions (`slime-complete-symbol*' and
@@ -755,7 +952,7 @@ buffer."
         (when (< 200 (length snippet))
           (setq snippet (cl-subseq snippet 0 200)))
         (down-list)
-        (slime-forward-sexp)
+        (mgl-pax-forward-sexp)
         (forward-char)
         (let ((next (mgl-pax-next-sexp)))
           (when next
@@ -767,8 +964,7 @@ buffer."
 ;;;;
 ;;;; Like `C-h f` (describe-function) but for Common Lisp via PAX.
 
-(make-variable-buffer-local
- (defvar mgl-pax-doc-dir nil))
+(defvar-local mgl-pax-doc-dir nil)
 
 (defvar mgl-pax-doc-buffers ())
 
@@ -826,7 +1022,7 @@ does the same but scrolls to the documentation of the DEFSECTION
 macro on that page."
   ;; end-include
   (interactive (list nil))
-  (slime-check-connected)
+  (mgl-pax-check-connected)
   (mgl-pax-require-w3m)
   ;; Handle the interactive defaults here because it involves async
   ;; calls.
@@ -868,7 +1064,7 @@ macro on that page."
                       '(mgl-pax::pax-live-home-page))
                    pax-url)))
     ;; Call `mgl-pax-call-document-for-emacs' with DIR nil to check
-    ;; for errors (e.g. "no definition for xxx") before launching a
+    ;; for errors (e.g. "No definition for xxx") before launching a
     ;; browser.
     (mgl-pax-call-document-for-emacs
      pax-url nil
@@ -915,9 +1111,9 @@ macro on that page."
                               ;; Maybe pop to a pax doc buffer.
                               (when (and (not (mgl-pax-in-doc-buffer-p))
                                          mgl-pax-doc-buffers)
-                                (let ((package (slime-current-package)))
+                                (let ((package (mgl-pax-current-package)))
                                   (pop-to-buffer (cl-first mgl-pax-doc-buffers))
-                                  (setq slime-buffer-package package)))
+                                  (mgl-pax-set-buffer-package package)))
                               (with-no-warnings (w3m-goto-url url :reload))
                               (mgl-pax-set-up-doc-buffer doc-dir))))))
           ;; Display the docs of this very documentation browser if
@@ -932,9 +1128,9 @@ macro on that page."
              :ok-cont (lambda (url)
                         (if (null url)
                             (mgl-pax-prompt-and-document)
-                          (let ((package (slime-current-package)))
+                          (let ((package (mgl-pax-current-package)))
                             (with-no-warnings (w3m-goto-url url :reload))
-                            (setq slime-buffer-package package))
+                            (mgl-pax-set-buffer-package package))
                           (mgl-pax-set-up-doc-buffer doc-dir)))
              :abort-cont (lambda (condition)
                            (ignore condition)
@@ -953,9 +1149,7 @@ macro on that page."
   (with-suppressed-warnings ((free-vars w3m-mode-map))
     (use-local-map (copy-keymap w3m-mode-map)))
   ;; `M-.' visits the source when pressed on a "pax:" link.
-  (local-set-key (kbd "M-.") 'slime-edit-definition)
-  (local-set-key (kbd "M-,") 'slime-pop-find-definition-stack)
-  (local-set-key (kbd "C-c C-d") 'slime-doc-map)
+  (mgl-pax-set-up-backend-doc-keybindings)
   ;; Make reloading regenerate the documentation.
   (local-set-key (kbd "R") 'mgl-pax-doc-reload)
   (local-set-key (kbd "n") 'mgl-pax-doc-next-definition)
@@ -979,13 +1173,12 @@ macro on that page."
       (delete-directory doc-dir nil nil))))
 
 (defun mgl-pax-urllike-to-url (schemeless-pax-url)
-  (if (zerop (length (slime-trim-whitespace schemeless-pax-url)))
+  (if (zerop (length (string-trim schemeless-pax-url)))
       "pax:"
     (cl-destructuring-bind (sexp-1 sexp-2 &optional fragment-1 fragment-2)
         (mgl-pax-parse-reference schemeless-pax-url :allow-fragment)
-      (let ((pkg (if (slime-current-package)
-                     (concat "?pkg="
-                             (url-hexify-string (slime-current-package)))
+      (let ((pkg (if-let (pkg (mgl-pax-current-package))
+                     (concat "?pkg=" (url-hexify-string pkg))
                    ""))
             (fragment (if fragment-1
                           (concat "#" (url-hexify-string
@@ -1003,7 +1196,7 @@ macro on that page."
                        (url-hexify-string sexp-2) pkg fragment)))))))
 
 (defun mgl-pax-names-or-locatives (sexp-1 prefix)
-  (let ((values (slime-eval
+  (let ((values (mgl-pax-eval
                  `(mgl-pax::names-or-locatives-for-emacs
                    ,sexp-1 ,prefix
                    :definitions ',(if (eq mgl-pax-completing-for 'navigate)
@@ -1038,7 +1231,7 @@ macro on that page."
 
 (cl-defun mgl-pax-call-document-for-emacs (url dir &key ok-cont abort-cont)
   (mgl-pax-eval-async
-   `(mgl-pax::document-for-emacs  ',url ',dir ',common-lisp-hyperspec-root)
+   `(mgl-pax::document-for-emacs  ',url ',dir ',(mgl-pax-hyperspec-root))
    (lambda (values)
      (if (eq (cl-first values) :url)
          (apply ok-cont (cl-rest values))
@@ -1063,8 +1256,7 @@ if the current page was generated from a PAX URL."
 
 (defun mgl-pax-call-redocument-for-emacs (file-url dir cont)
   (mgl-pax-eval-async
-   `(mgl-pax::redocument-for-emacs ',file-url ',dir
-                                   ',common-lisp-hyperspec-root)
+   `(mgl-pax::redocument-for-emacs ',file-url ',dir ',(mgl-pax-hyperspec-root))
    (lambda (values)
      (if (eq (cl-first values) :error)
          (error "%s" (cl-second values))
@@ -1233,12 +1425,12 @@ move point to the beginning of the buffer."
   (let ((url (mgl-pax-doc-pax-url (mgl-pax-doc-url))))
     (mgl-pax-doc-edit-pax-definition url)))
 
-(add-hook 'slime-edit-definition-hooks 'mgl-pax-doc-edit-definition)
+(add-hook 'mgl-pax-edit-lisp-definition-hook 'mgl-pax-doc-edit-definition)
 
 (defun mgl-pax-doc-edit-pax-definition (pax-url)
   (when (string-prefix-p "pax:" pax-url)
     (let ((dspec-and-location-list
-           (slime-eval `(mgl-pax::locate-pax-url-for-emacs ',pax-url))))
+           (mgl-pax-eval `(mgl-pax::locate-pax-url-for-emacs ',pax-url))))
       (if dspec-and-location-list
           (mgl-pax-visit-locations dspec-and-location-list)
         (error "No source location for %s"
@@ -1265,12 +1457,16 @@ move point to the beginning of the buffer."
 ;;;; definition (see MGL-PAX::@BROWSING-WITH-OTHER-BROWSERS).
 
 (defun mgl-pax-edit-for-cl (dspec-and-location-list)
-  ;; There may be no `lisp-mode' buffer at all.
-  (ignore-errors (slime-recently-visited-buffer 'lisp-mode))
+  "Visits the DSPEC-AND-LOCATION-LIST elements that Lisp found.
+Each element in DSPEC-AND-LOCATION-LIST is a (DSPEC LOCATION) pair as
+Lisp hands them to Emacs. Note that there may be no `lisp-mode' buffer
+at all."
+  (ignore-errors (mgl-pax-recently-visited-buffer 'lisp-mode))
   (mgl-pax-sync-current-buffer)
-  (x-focus-frame nil)
-  (raise-frame)
-  (mgl-pax-visit-locations dspec-and-location-list))
+  (select-frame-set-input-focus (selected-frame))
+  (mgl-pax-visit-locations dspec-and-location-list)
+  ;; We have to return something SLYNK can serialize.
+  t)
 
 (defun mgl-pax-sync-current-buffer ()
   ;; https://emacs.stackexchange.com/q/10921
@@ -1279,7 +1475,7 @@ move point to the beginning of the buffer."
 
 (defun mgl-pax-current-definition-toggle-view ()
   "Document the definition `point' is in with `mgl-pax-document'.
-In a PAX doc buffer, it's equivalent to pressing `v'
+In a PAX doc buffer, it's equivalent to pressing `v'.
 (`mgl-pax-doc-edit-current-definition')."
   (interactive)
   (if (mgl-pax-in-doc-buffer-p)
@@ -1288,10 +1484,11 @@ In a PAX doc buffer, it's equivalent to pressing `v'
       (mgl-pax-document (mgl-pax-current-definition-pax-url)))))
 
 (defun mgl-pax-current-definition-pax-url ()
-  (let ((values (slime-eval `(mgl-pax::current-definition-pax-url-for-emacs
-                              ',(buffer-name)
-                              ',(buffer-file-name)
-                              ',(mgl-pax-current-definition-possible-names)))))
+  (let ((values (mgl-pax-eval
+                 `(mgl-pax::current-definition-pax-url-for-emacs
+                   ',(buffer-name)
+                   ',(buffer-file-name)
+                   ',(mgl-pax-current-definition-possible-names)))))
     (if (eq (cl-first values) :error)
         (error "%s" (cl-second values))
       (cl-second values))))
@@ -1438,11 +1635,11 @@ Also, see `mgl-pax-apropos-all'."
 (defun mgl-pax-completions-at-point-for-apropos-dtype (start)
   ;; For apropos, the first sexp is a pattern for a name, not a whole
   ;; name, so it does not affect completion.
-  (let ((start (max start (slime-symbol-start-pos))))
+  (let ((start (max start (mgl-pax-symbol-start-pos))))
     (list start (point)
-          (mgl-pax-eval `(mgl-pax::dtype-symbols-for-emacs
-                          ,(buffer-substring-no-properties
-                            start (point)))))))
+          (mgl-pax-eval* `(mgl-pax::dtype-symbols-for-emacs
+                           ,(buffer-substring-no-properties
+                             start (point)))))))
 
 (defun mgl-pax-read-apropos-package-from-minibuffer ()
   (mgl-pax-read-from-minibuffer "Package pattern: " 'apropos-package))
@@ -1454,7 +1651,7 @@ Also, see `mgl-pax-apropos-all'."
 (defun mgl-pax-package-names-as-keywords ()
   (mapcar (lambda (name)
             (concat ":" name))
-          (slime-eval `(swank:list-all-package-names t))))
+          (mgl-pax-list-all-package-names)))
 
 (defun mgl-pax-make-pax-eval-url (sexp)
   (concat "pax-eval:" (url-encode-url (prin1-to-string sexp))))
@@ -1471,10 +1668,11 @@ Also, see `mgl-pax-apropos-all'."
   "Show apropos listing for symbols in PACKAGE.
 With prefix argument include internal symbols.
 The empty string means the current package."
-  (interactive (list (let ((pkg (slime-read-package-name
-                                 "PAX Apropos for Package: ")))
-                       (if (string= pkg "") (slime-current-package) pkg))
-                     current-prefix-arg))
+  (interactive (list
+                (let ((pkg
+                       (mgl-pax-read-package-name "PAX Apropos for Package: ")))
+                  (if (string= pkg "") (mgl-pax-current-package) pkg))
+                current-prefix-arg))
   (mgl-pax-with-component (:mgl-pax/document)
     (mgl-pax-apropos "" (not internal) `'(,package) nil)))
 
@@ -1490,97 +1688,210 @@ MGL-PAX:*SYNTAXES* as the SYNTAX argument to MGL-PAX:TRANSCRIBE.
 Without a prefix argument, the first syntax is used."
   (interactive)
   (mgl-pax-with-component (:mgl-pax/transcribe)
-    (let* ((dynenv (mgl-pax-find-cl-transcript-dynenv))
-           (sexp (mgl-pax-call-uncommented 'slime-last-expression))
-           (start (point))
-           (prefix (save-excursion
-                     ;; Go to the first line of the sexp.
-                     (forward-line (- (cl-count ?\n sexp)))
-                     (mgl-pax-line-prefix))))
-      (unless (mgl-pax-blank-line-prefix-p)
-        (insert "\n"))
-      (insert
-       (mgl-pax-transcribe sexp (mgl-pax-transcribe-syntax-arg)
-                           nil nil nil dynenv))
-      (string-insert-rectangle
-       (save-excursion (goto-char start)
-                       (forward-line 1)
-                       (point))
-       (save-excursion (forward-line -1) (point))
-       prefix)
-      ;; The transcript ends with a newline. Delete it if it would
-      ;; result in a blank line.
-      (when (looking-at "\n")
-        (delete-char 1)))))
+    (cl-destructuring-bind (sexp sexp-begin sexp-end)
+        (mgl-pax-last-expression-and-bounds)
+      (let* ((cl-transcript-args (cl-first (mgl-pax-find-cl-transcript-block)))
+             (prefix (save-excursion
+                       (goto-char sexp-begin)
+                       (mgl-pax-transcription-prefix))))
+        (cl-destructuring-bind (transcript did-something-p)
+            (mgl-pax-transcribe sexp (mgl-pax-transcribe-syntax-arg)
+                                nil nil cl-transcript-args nil)
+          (if (not did-something-p)
+              (message "No forms found to transcribe.")
+            (unless (mgl-pax-blank-p (line-beginning-position) (point))
+              (insert "\n")
+              (delete-trailing-whitespace (line-beginning-position 0)
+                                          (line-end-position 0)))
+            (let ((start (point))
+                  (end (progn (insert transcript) (point))))
+              (string-insert-rectangle start (1- end) prefix))
+            (unless (mgl-pax-blank-p (point) (line-end-position))
+              (insert prefix))
+            (mgl-pax-eat-space)))))))
 
-(defun mgl-pax-blank-line-prefix-p ()
-  (let ((string (buffer-substring-no-properties (line-beginning-position)
-                                                (point))))
-    (string-match-p "^[[:space:];]*$" string)))
+(defun mgl-pax-eat-space ()
+  (interactive)
+  (let ((start (point)))
+    (save-excursion
+      (skip-chars-forward " \t" (line-end-position))
+      (when (and (eolp) (not (eobp)))
+        (forward-char 1))
+      (delete-region start (point)))))
 
-;;; Return the longest run of whitespace and semicolon characters at
-;;; the beginning of the current line as a string.
-(defun mgl-pax-line-prefix ()
-  (save-excursion
-    ;; This may more after a prompt on the line ...
-    (move-beginning-of-line nil)
-    ;; ... so don't match the true beginning of the line with ^.
-    (re-search-forward "[[:space:];]*")
-    (match-string 0)))
+(defun mgl-pax-blank-p (start end)
+  (let ((string (buffer-substring-no-properties start end)))
+    (string-match-p "^[ \t]*$" string)))
+
+(defun mgl-pax-transcription-prefix ()
+  (let* ((p (point))
+         (comment-start-pos
+          (when (mgl-pax-in-comment-p)
+            (save-excursion
+              (move-beginning-of-line nil)
+              (when (re-search-forward comment-start-skip p t)
+                (match-beginning 4))))))
+    (if (and comment-start-pos (< comment-start-pos p))
+        (save-excursion
+          (goto-char comment-start-pos)
+          (let ((semicolons ))
+            (concat (make-string (current-column) ?\s)
+                    (progn
+                      (re-search-forward ";*")
+                      (match-string 0))
+                    (progn
+                      (re-search-forward "[[:space:]]*")
+                      (match-string 0)))))
+      (save-excursion
+        ;; This may move after a prompt on the line ...
+        (move-beginning-of-line nil)
+        ;; ... so don't match the true beginning of the line with ^.
+        (re-search-forward "[[:space:]]*")
+        (match-string 0)))))
 
 (defun mgl-pax-retranscribe-region (start end)
-  "Updates the transcription in the current region (as in calling
-MGL-PAX:TRANSCRIBE with :UPDATE-ONLY T). Use a numeric prefix
-argument as an index to select one of the Common Lisp
-MGL-PAX:*TRANSCRIBE-SYNTAXES* as the SYNTAX argument to
-MGL-PAX:TRANSCRIBE. Without a prefix argument, the syntax of the
-input will not be changed."
-  (interactive "r")
+  "Update the transcription in the active region (as in calling
+MGL-PAX:TRANSCRIBE with :UPDATE-ONLY T). If there is no active region,
+default to the innermost enclosing `cl-transcript' block.
+
+Use a numeric prefix argument as an index to select one of the Common
+Lisp MGL-PAX:*TRANSCRIBE-SYNTAXES* as the SYNTAX argument to
+MGL-PAX:TRANSCRIBE. Without a prefix argument, the syntax of the input
+will not be changed (modulo ambiguity in syntax detection)."
+  (interactive
+   (cond ((use-region-p)
+          (list (region-beginning) (region-end)))
+         ((and (not transient-mark-mode) (mark))
+          (let ((m (mark)))
+            (list (min (point) m) (max (point) m))))
+         (t
+          (list (point) (point)))))
   (mgl-pax-with-component (:mgl-pax/transcribe)
-    (let ((dynenv (mgl-pax-find-cl-transcript-dynenv)))
+    (cl-destructuring-bind (&optional cl-transcript-args block-start block-end)
+        (mgl-pax-find-cl-transcript-block)
+      (when (and (= start end) block-start block-end)
+        (setq start block-start
+              end block-end)
+        (mgl-pax-flash-region start end 0.2))
       (let ((point-at-start-p (= (point) start))
-            (transcript (mgl-pax-transcribe
-                         (buffer-substring-no-properties start end)
-                         (mgl-pax-transcribe-syntax-arg)
-                         t t nil dynenv)))
-        (if (string= transcript (buffer-substring-no-properties start end))
-            (deactivate-mark)
-          (if point-at-start-p
-              (save-excursion
-                (goto-char start)
-                (delete-region start end)
-                (insert transcript))
-            (save-excursion
-              (goto-char start)
-              (delete-region start end))
-            (insert transcript)))))))
+            (input (buffer-substring-no-properties start end)))
+        (cl-destructuring-bind (transcript did-something-p)
+            (mgl-pax-transcribe input (mgl-pax-transcribe-syntax-arg) t t
+                                cl-transcript-args
+                                (save-excursion
+                                  (goto-char start)
+                                  (current-column)))
+          (unless (string-suffix-p "\n" input)
+            (setq transcript (substring transcript 0 -1)))
+          (cond ((not did-something-p)
+                 (message "No forms found to transcribe."))
+                ((string= transcript input)
+                 (deactivate-mark))
+                (point-at-start-p
+                 (save-excursion
+                   (goto-char start)
+                   (delete-region start end)
+                   (insert transcript)))
+                (t
+                 (save-excursion
+                   (goto-char start)
+                   (delete-region start end))
+                 (insert transcript))))))))
 
 (defun mgl-pax-transcribe-syntax-arg ()
   (if current-prefix-arg
       (prefix-numeric-value current-prefix-arg)
     nil))
 
-;;; Within the current defun, find the first occurrence of "```"
-;;; backwards from point, and if it is followed by "cl-transcript",
-;;; return its dynenv argument."
-(defun mgl-pax-find-cl-transcript-dynenv ()
+(defun mgl-pax-find-cl-transcript-block ()
+  "If point is in a  cl-transcript Markdown code block (```cl-transcript
+... ```),  return the rest  of the line after  \"```cl-transcript\", the
+start of the line following it, and the start of the line of the closing
+\"```\". If not in such a code block, return nil."
   (save-excursion
-    (save-restriction
-      (narrow-to-defun)
-      (when (search-backward "```" nil t)
-        (when (looking-at "```cl-transcript")
-          (save-restriction
-            (narrow-to-region (point) (save-excursion
-                                        (end-of-line)
-                                        (point)))
-            (when (search-forward ":dynenv" nil t)
-              (mgl-pax-next-sexp))))))))
+    (let ((p (point)))
+      ;; Move to the end of the line so that we find match even if
+      ;; point is right over it.
+      (end-of-line)
+      (when (search-backward "```cl-transcript" nil t)
+        (let* ((opener-column (current-column))
+               (args-start (match-end 0))
+               (args-end (line-end-position))
+               (end-pos nil))
+          ;; Look for a closing ``` at the same indentation level
+          (goto-char args-start)
+          (while (and (not end-pos)
+                      (search-forward "```" nil t))
+            (save-excursion
+              (goto-char (match-beginning 0))
+              (when (= (current-column) opener-column)
+                (setq end-pos (point)))))
+          ;; The +3 (the length of "```") allows matching if the
+          ;; cursor is over or right after the match.
+          (when (and end-pos (<= p (+ end-pos 3)))
+            (list (buffer-substring-no-properties args-start args-end)
+                  (save-excursion
+                    (goto-char args-start)
+                    (forward-line 1)
+                    (point))
+                  (when end-pos
+                    (save-excursion
+                      (goto-char end-pos)
+                      (beginning-of-line)
+                      (point))))))))))
 
-(defun mgl-pax-transcribe (string syntax update-only echo
-                                  first-line-special-p dynenv)
-  (slime-eval `(mgl-pax::transcribe-for-emacs
-                ,string ',syntax ',update-only ',echo ',first-line-special-p
-                ,dynenv)))
+;;; For testing
+(defvar mgl-pax-transcribe-last-message nil)
+
+(defun mgl-pax-transcribe (string syntax update-only echo cl-transcript-args
+                                  first-line-indent)
+  (let ((result (mgl-pax-eval `(mgl-pax::transcribe-for-emacs
+                                ,string ',syntax ',update-only ',echo
+                                ,(or cl-transcript-args "")
+                                ,first-line-indent))))
+    (if (eq (cl-first result) :error)
+        (error "%s\nTo debug, use (setq swank/backend:*debug-swank-backend* t)."
+               (cl-second result))
+      (cl-assert (eq (cl-first result) :values))
+      (cl-second result))))
+
+
+;;;; Backend manipulation
+
+(defun mgl-pax-load-backend (backend-feature backend)
+  (require backend-feature)
+  (unless mgl-pax-backend
+    (setq mgl-pax-backend backend)))
+
+(defun mgl-pax-remove-backend (backend)
+  (when (eq mgl-pax-backend backend)
+    (setq mgl-pax-backend nil)))
+
+;;; Arrange for the backends to be loaded lazily
+(with-eval-after-load 'slime
+  (mgl-pax-load-backend 'mgl-pax-slime :slime))
+(with-eval-after-load 'sly
+  (mgl-pax-load-backend 'mgl-pax-sly :sly))
+
+
+;;;; Cleanup
+
+;;; This is called automatically by (unload-feature 'mgl-pax).
+(defun mgl-pax-unload-function ()
+  (dolist (feature '(mgl-pax-slime mgl-pax-sly))
+    (when (featurep feature)
+      (unload-feature feature :force)))
+  ;; Delete generic functions
+  (mapatoms
+   (lambda (sym)
+     (when (and (string-prefix-p "mgl-pax-" (symbol-name sym))
+                (cl-generic-p sym))
+       (cl-remprop sym 'cl--generic)
+       (cl-remprop sym 'function-documentation)
+       (cl-remprop sym 'function-history)
+       (fmakunbound sym))))
+  ;; Let the normal unload-feature handler run
+  nil)
 
 
 (provide 'mgl-pax)

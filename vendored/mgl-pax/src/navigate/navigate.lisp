@@ -3,13 +3,15 @@
 (in-readtable pythonic-string-syntax)
 
 (defsection @navigating-in-emacs (:title "Navigating Sources in Emacs")
-  """Integration into @SLIME's @M-. (`slime-edit-definition`) allows
-  one to visit the SOURCE-LOCATION of a DREF::@DEFINITION. PAX extends
-  standard Slime functionality by
+  """Integration into @SLIME's or @SLY's
+  @M-. (`slime-edit-definition`) allows one to visit the
+  SOURCE-LOCATION of a DREF::@DEFINITION. PAX extends standard SLIME /
+  SLY functionality by
 
   - adding support for all kinds of definitions (see e.g.
     [ASDF:SYSTEM][locative], [READTABLE][locative] in
-    DREF::@BASIC-LOCATIVE-TYPES), not just the ones Slime knows about,
+    DREF::@BASIC-LOCATIVE-TYPES), not just the ones the client knows
+    about,
 
   - providing a portable way to refer to even standard definitions,
 
@@ -37,14 +39,15 @@
   current buffer at point. If no name is found, then it
   [prompts][@M-.-PROMPTING].
 
-  First, `(slime-sexp-at-point)` is taken as a @WORD, from which the
-  @NAME will be [parsed][@parsing]. Then, candidate locatives are
-  looked for before and after the @WORD. Thus, if a locative is the
-  previous or the next expression, then `\\M-.` will go straight to the
-  definition which corresponds to the locative. If that fails, `\\M-.`
-  will try to find the definitions in the normal way, which may
-  involve popping up an xref buffer and letting the user interactively
-  select one of possible definitions.
+  First, the sexp at point `(slime-sexp-at-point)` or
+  `(sly-sexp-at-point)` is taken as a @WORD,from which the @NAME will
+  be [parsed][@parsing]. Then, candidate locatives are looked for
+  before and after the @WORD. Thus, if a locative is the previous or
+  the next expression, then `\\M-.` will go straight to the definition
+  which corresponds to the locative. If that fails, `\\M-.` will try
+  to find the definitions in the normal way, which may involve popping
+  up an xref buffer and letting the user interactively select one of
+  possible definitions.
 
   `\\M-.` works on parenthesized references, such as those in
   DEFSECTION:
@@ -91,7 +94,7 @@
 (deftype wall () 'list)
 
 (defun definitions-of-wall (wall &key (definitions #'definitions))
-  (delete-duplicates
+  (delete-duplicate-xrefs
    (or
     ;; First, try with the given locatives.
     (loop for (word locative-strings) in wall
@@ -99,8 +102,8 @@
                        append (ensure-list (wal-dref word locative-string))))
     ;; Then, fall back on the no-locative case.
     (loop for entry in wall
-          append (find-name definitions (first entry) :trim t :depluralize t)))
-   :test #'xref=))
+          append (find-name definitions (first entry)
+                            :trim t :depluralize t)))))
 
 (defun wal-dref (word locative-string)
   (find-name (make-def-lookup-fn locative-string) word :trim t :depluralize t))
@@ -126,20 +129,6 @@
         (when (and locative (not (eq locative 'unreadable)))
           (dref name locative nil))))))
 
-;;; Ensure that some Swank internal facilities (such as
-;;; SWANK::FIND-DEFINITIONS-FIND-SYMBOL-OR-PACKAGE,
-;;; SWANK::WITH-BUFFER-SYNTAX, SWANK::PARSE-SYMBOL) are operational
-;;; even when not running under Slime.
-(defmacro with-swank (() &body body)
-  `(let* ((swank::*buffer-package* (if (boundp 'swank::*buffer-package*)
-                                       swank::*buffer-package*
-                                       *package*))
-          (swank::*buffer-readtable*
-            (if (boundp 'swank::*buffer-readtable*)
-                swank::*buffer-readtable*
-                (swank::guess-buffer-readtable swank::*buffer-package*))))
-     ,@body))
-
 ;;; List Swank source locations (suitable for `make-slime-xref') for
 ;;; the things that the Elisp side considers possible around the point
 ;;; when M-. is invoked. The return value is a list of (DSPEC
@@ -151,7 +140,7 @@
 ;;; Each element in the list WALL consists of a @WORD and a list of
 ;;; possible DREF::@LOCATIVEs found next to it in the Emacs buffer.
 (defun locate-definitions-for-emacs (wall)
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank/backend:converting-errors-to-error-location
       (swank::with-buffer-syntax ()
         (locate-definitions-for-emacs-1 wall)))))
@@ -159,8 +148,13 @@
 (defun locate-definitions-for-emacs-1 (wall)
   (loop for definition in (definitions-of-wall wall)
         for location = (source-location definition :error :error)
-        collect `(,(prin1-to-string (dref::definition-to-dspec definition))
+        collect `(,(prin1-to-string (definition-to-dspec definition))
                   ,location)))
+
+(defun definition-to-dspec (dref)
+  (if (eq (dref-locative-type dref) 'unknown)
+      (first (dref-locative-args dref))
+      (list (dref-name dref) (dref-locative dref))))
 
 
 (defsection @m-.-prompting (:title "`\\\\M-.` Prompting")
@@ -204,39 +198,40 @@
   will be recognized as `\PRINT` and `\pax` as `"PAX"`.
 
   The package in which symbols are read is the Elisp
-  `slime-current-package`. In Lisp buffers, this is the buffer's
-  package, else it's the package of the Slime repl buffer.""")
+  `slime-current-package` or `sly-current-package`. In Lisp
+  buffers,this is the buffer's package, else it's the package of the
+  client repl buffer.""")
 
 
 ;;;; Completion of names and locatives for the Elisp function
 ;;;; `mgl-pax-name-completions-at-point'
 
 (defsection @m-.-completion (:title "`\\\\M-.` Completion")
-  "When `\\\\M-.` prompts for the definition to edit, TAB-completion is
-  available in the minibuffer for both names and locatives. To reduce
-  clutter, string names are completed only if they are typed
+  """When `\\\\M-.` prompts for the definition to edit, TAB-completion
+  is available in the minibuffer for both names and locatives. To
+  reduce clutter, string names are completed only if they are typed
   explicitly with an opening quotation mark, and they are
   case-sensitive. Examples:
 
-  - `pri<TAB>` invokes the usual Slime completion.
+  - `pri<TAB>` /LISTS whatever the usual client completion lists.
 
-  - `print <TAB>` (note the space) lists FUNCTION and (PAX:CLHS
+  - `print <TAB>` (note the space) /LISTS FUNCTION and (PAX:CLHS
     FUNCTION) as locatives.
 
-  - `class dref:<TAB>` lists DREF:XREF and DREF:DREF (all the classes
-    in the package DREF).
+  - `class dref:<TAB>` /LISTS `\DREF:XREF` and `\DREF:DREF` (plus some
+    internal classes in the package DREF).
 
-  - `pax:locative <TAB>` lists all DREF::@LOCATIVE-TYPEs (see the CL
+  - `pax:locative <TAB>` /LISTS all DREF::@LOCATIVE-TYPEs (see the CL
     function DREF:LOCATIVE-TYPES).
 
-  - `package \"MGL<TAB>` lists the names of packages that start with
-    `\"MGL\"`.
+  - `package MGL<TAB>` /LISTS the names of packages that start with
+    `"MGL"`.
 
-  - `package <TAB>` lists the names of all packages as strings and
-     also CLASS, MGL-PAX:LOCATIVE because PACKAGE denotes a class and
-     also a locative.
+  - `package <TAB>` /LISTS the names of all packages as strings and
+    also `\CLASS`, `\MGL-PAX:LOCATIVE` because PACKAGE denotes a
+    [class][package class] and also a [locative][package locative].
 
-  For more powerful search, see @APROPOS.")
+  For more powerful search, see @APROPOS.""")
 
 ;;; Called when completing a name and no locative has been typed yet.
 ;;; E.g.
@@ -245,11 +240,11 @@
 ;;;
 ;;; This only completes explicit string prefixes (i.e. starting with a
 ;;; #\") to avoid cluttering the match list. Completing other prefixes
-;;; is left to Slime. LOCATIVE-TYPES is (LOCATIVE-TYPES) for
+;;; is left to SLIME. LOCATIVE-TYPES is (LOCATIVE-TYPES) for
 ;;; documenting.
 (defun string-name-completions-for-emacs (prefix &key (locative-types
                                                        (lisp-locative-types)))
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank::with-buffer-syntax ()
       (mapcar #'prin1-to-string
               (string-name-completions-for-emacs-1
@@ -262,13 +257,22 @@
                         (starts-with-subseq prefix name))
                (push name names))))
       (dolist (locative-type locative-types)
-        (dref::map-names-for-type #'maybe-add locative-type)))
+        (map-names-for-type #'maybe-add locative-type)))
     names))
+
+(defun map-names-for-type (fn locative-type)
+  ;; This is wasteful in that a DREF is created from an XREF while we
+  ;; are only interested in the XREF-NAME. Like
+  ;; MAP-DEFINITIONS-OF-TYPE, if it returns true, then the caller must
+  ;; try all interned symbols.
+  (map-definitions-of-type (lambda (dref)
+                             (funcall fn (xref-name (dref-origin dref))))
+                           locative-type))
 
 ;;; Called when completing the second sexp at the prompt.
 (defun names-or-locatives-for-emacs (sexp-1 prefix
                                      &key (definitions #'definitions))
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank::with-buffer-syntax ()
       `(:names ,(mapcar (rcurry #'prin1-to-string/case
                                 (guess-print-case prefix))
@@ -286,13 +290,54 @@
         (when locative
           (list-string-names-for-locative (subseq prefix 1) locative))
         (append (and locative (list-names-for-locative prefix locative))
-                (list-locatives-for-name sexp-1 definitions)))))
+                (list-locatives-for-name sexp-1 prefix definitions)))))
 
-(defun list-locatives-for-name (name definitions)
-  (flet ((match (name)
-           (loop for dref in (funcall definitions name)
-                 collect (dref-locative dref))))
-    (find-name #'match name)))
+(defun list-locatives-for-name (name prefix definitions)
+  (let ((prefix-case (guess-print-case prefix)))
+    (flet ((match (name)
+             (loop for dref in (funcall definitions name)
+                   when (let ((locative (dref-locative dref)))
+                          ;; PREFIX is currently ignored when there
+                          ;; are locative args because it's too
+                          ;; complicated to match arbitrary package
+                          ;; prefixes in sexps.
+                          (if (listp locative)
+                              locative
+                              (matching-locative prefix locative prefix-case)))
+                     collect it)))
+      (find-name #'match name))))
+
+;;; Return a string (if any) with PREFIX that READs as LOCATIVE.
+(defun matching-locative (prefix locative prefix-case)
+  (declare (type symbol locative))
+  (let* ((colon-pos (position #\: prefix))
+         (double-colon-p (and colon-pos
+                              (< (1+ colon-pos) (length prefix))
+                              (char= (aref prefix (1+ colon-pos)) #\:)))
+         (name-prefix (cond (double-colon-p (subseq prefix (+ colon-pos 2)))
+                            (colon-pos (subseq prefix (1+ colon-pos)))
+                            (t prefix))))
+    (and (starts-with-subseq name-prefix (symbol-name locative)
+                             :test #'char-equal)
+         (let ((package-name (when colon-pos
+                               (subseq prefix 0 colon-pos))))
+           (when-let (package (if package-name
+                                  (or (find-package package-name)
+                                      (find-package
+                                       (string-upcase package-name)))
+                                  (symbol-package locative)))
+             (multiple-value-bind (symbol status)
+                 (find-symbol (symbol-name locative) package)
+               (when (and status (eq symbol locative)
+                          (or double-colon-p (eq status :external)))
+                 (with-output-to-string (s)
+                   (when colon-pos
+                     (format s "~A:~A" package-name
+                             (if double-colon-p ":" "")))
+                   (write-string (if (eq prefix-case :upcase)
+                                     (string-upcase (symbol-name locative))
+                                     (string-downcase (symbol-name locative)))
+                                 s)))))))))
 
 (defun list-symbols-for-locative (prefix locative)
   (let ((symbols ())
@@ -323,7 +368,7 @@
                         (or (null locative-args)
                             (dref name locative nil)))
                (push name names))))
-      (dref::map-names-for-type #'add locative-type)
+      (map-names-for-type #'add locative-type)
       names)))
 
 (defun list-names-for-locative (prefix locative)
@@ -337,8 +382,7 @@
                         (or (null locative-args)
                             (dref name locative nil)))
                (push name names))))
-      (if (eq (dref::map-names-for-type #'add locative-type)
-              'dref::try-interned-symbols)
+      (if (map-names-for-type #'add locative-type)
           (append (list-symbols-for-locative prefix locative) names)
           names))))
 
@@ -346,7 +390,7 @@
 ;;; which @DTYPES may be built. This is not exhaustive because (METHOD
 ;;; () (NUMBER)) would also need NUMBER.
 (defun dtype-symbols-for-emacs (prefix)
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank::with-buffer-syntax ()
       (swank/backend:converting-errors-to-error-location
         `(:ok ,(mapcar (rcurry #'prin1-to-string/case
@@ -355,42 +399,43 @@
                               (locative-types-maybe-with-definitions))))))))
 
 (defun locative-types-maybe-with-definitions ()
-  (dref::sort-locative-types
+  (sort-locative-types
    (loop for locative-type in (locative-types)
-         unless (or (not (external-symbol-p locative-type))
-                    (not (locative-type-may-have-definitions-p locative-type)))
+         when (and (external-symbol-p locative-type)
+                   (locative-type-may-have-definitions-p locative-type))
            collect locative-type)))
 
 (defun locative-type-may-have-definitions-p (locative-type)
-  (eq 'dref::try-interned-symbols
-      (dref::map-names-for-type
-       (lambda (name)
-         (declare (ignore name))
-         (return-from locative-type-may-have-definitions-p t))
-       locative-type)))
+  (map-names-for-type
+   (lambda (name)
+     (declare (ignore name))
+     (return-from locative-type-may-have-definitions-p t))
+   locative-type))
 
 
 ;;;; The Common Lisp side of `mgl-pax-find-parent-section'
 
 (defun find-parent-section-for-emacs (buffer filename possibilities)
-  (with-swank ()
+  (with-swank-compatibility ()
     (swank/backend:converting-errors-to-error-location
       (swank::with-buffer-syntax ()
-        (let ((dref (find-current-definition buffer filename possibilities)))
-          (if (null dref)
-              '(:error "Cannot determine current definition.")
-              (let ((sections (find-parent-sections dref)))
-                (if sections
-                    (loop for section in sections
-                          collect (dspec-and-source-location-for-emacs
-                                   (locate section)))
-                    `(:error ,(format nil "Cannot find parent section of ~S ~S."
-                                      (dref-name dref)
-                                      (dref-locative dref)))))))))))
+        (with-sections-cache ()
+          (let ((dref (find-current-definition buffer filename possibilities)))
+            (if (null dref)
+                '(:error "Cannot determine current definition.")
+                (let ((sections (find-parent-sections dref)))
+                  (if sections
+                      (loop for section in sections
+                            collect (dspec-and-source-location-for-emacs
+                                     (locate section)))
+                      `(:error ,(format nil
+                                        "Cannot find parent section of ~S ~S."
+                                        (dref-name dref)
+                                        (dref-locative dref))))))))))))
 
 (defun dspec-and-source-location-for-emacs (dref)
   (let ((location (source-location dref)))
-    `(,(prin1-to-string (dref::definition-to-dspec dref))
+    `(,(prin1-to-string (definition-to-dspec dref))
       ,(if (null location)
            '(:error "No source location.")
            location))))
@@ -422,49 +467,52 @@
         ;; To be more resistant to edits since the last definition,
         ;; only match the beginning.
         (snippet (first-lines snippet 2)))
-    (flet ((snippets-match (loc-snippet)
-             (or
-              ;; E.g. ASDF:SYSTEMs on SBCL
-              (equal loc-snippet "")
-              (let ((mismatch-pos (mismatch loc-snippet snippet)))
-                (or (null mismatch-pos)
-                    (= (length snippet) mismatch-pos))))))
-      (dolist (dref
-               ;; Only LISP-LOCATIVE-TYPES have source location.
-               (definitions name))
-        (let ((location (source-location dref)))
-          (if (source-location-p location)
-              (let ((loc-file (source-location-file location))
-                    (loc-buffer (source-location-buffer location))
-                    (loc-pos (source-location-buffer-position location))
-                    (loc-snippet (source-location-snippet location)))
-                (when (and
-                       ;; The files must always match (even if NIL).
-                       (equal file loc-file)
-                       ;; The buffers must match, but LOC-BUFFER may be
-                       ;; NIL (e.g. if the file wasn't compiled via
-                       ;; Slime).
-                       (or (null loc-buffer) (equal buffer loc-buffer))
-                       ;; A match in LOCATION-SNIPPET is most
-                       ;; trustworthy, but it's not always available.
-                       (if loc-snippet
-                           (snippets-match loc-snippet)
-                           (<= (abs (- loc-pos pos))
-                               (abs (- closest-pos pos)))))
-                  ;; Multiple definitions may have the exact source
-                  ;; location (e.g. DEFGENERIC with :METHODs in it on
-                  ;; SBCL). They may then all match the snippet.
-                  (unless (and (typep closest-definition 'generic-function-dref)
-                               (typep dref 'method-dref)
-                               (eql closest-pos pos))
-                    (setq closest-definition dref
-                          closest-pos loc-pos))))
-              ;; No source location
-              (when (and (null closest-definition)
-                         (dref-and-snippet-match-p dref snippet))
-                (setq closest-definition dref
-                      closest-pos most-positive-fixnum)))))
-      closest-definition)))
+    (dolist (dref
+             ;; Only LISP-LOCATIVE-TYPES have source location.
+             (definitions name))
+      (let ((location (source-location dref)))
+        (if (source-location-p location)
+            (let ((loc-file (source-location-file location))
+                  (loc-buffer (source-location-buffer location))
+                  (loc-pos (source-location-buffer-position location))
+                  (loc-snippet (source-location-snippet location)))
+              (when (and
+                     ;; The files must always match (even if NIL).
+                     (equal file loc-file)
+                     ;; The buffers must match, but LOC-BUFFER may be
+                     ;; NIL (e.g. if the file wasn't compiled via
+                     ;; SLIME).
+                     (or (null loc-buffer) (equal buffer loc-buffer))
+                     ;; A match in LOCATION-SNIPPET is most
+                     ;; trustworthy, but it's not always available.
+                     (if loc-snippet
+                         (snippets-match loc-snippet snippet)
+                         (<= (abs (- loc-pos pos))
+                             (abs (- closest-pos pos)))))
+                ;; Multiple definitions may have the exact source
+                ;; location (e.g. DEFGENERIC with :METHODs in it on
+                ;; SBCL). They may then all match the snippet.
+                (unless (and (typep closest-definition 'generic-function-dref)
+                             (typep dref 'method-dref)
+                             (eql closest-pos pos))
+                  (setq closest-definition dref
+                        closest-pos loc-pos))))
+            ;; No source location
+            (when (and (null closest-definition)
+                       (dref-and-snippet-match-p dref snippet))
+              (setq closest-definition dref
+                    closest-pos most-positive-fixnum)))))
+    closest-definition))
+
+(defun snippets-match (source-location-snippet buffer-snippet)
+  (or
+   ;; E.g. ASDF:SYSTEMs on SBCL
+   (equal source-location-snippet "")
+   (let ((mismatch-pos (mismatch source-location-snippet buffer-snippet)))
+     (or (null mismatch-pos)
+         (= (min (length buffer-snippet)
+                 (length source-location-snippet))
+            mismatch-pos)))))
 
 ;;; This could use the macroexpanded form instead of the snippet and a
 ;;; generic function specialized on the locative type, but since it's
@@ -477,15 +525,15 @@
                          ((variable) '("defvar" "defparameter"))
                          ((constant) '("defconstant" "define-constant"))
                          ((macro) '("defmacro"))
-                         ((symbol-macro '("define-symbol-macro")))
-                         ((compiler-macro '("define-compiler-macro")))
+                         ((symbol-macro) '("define-symbol-macro"))
+                         ((compiler-macro) '("define-compiler-macro"))
                          ((function) '("defun"))
                          ((generic-function) '("defgeneric"))
                          ;; Note that DEFMETHOD is intentially omitted
                          ;; because without matching the qualifiers
                          ;; and specializers, it's easy to guess
                          ;; wrong.
-                         ((method-combination '("define-method-combination")))
+                         ((method-combination) '("define-method-combination"))
                          ;; Can't find :READER, :WRITER, :ACCESSOR in DEFCLASS.
                          ;; Can't find STRUCTURE-ACCESSOR.
                          ((type) '("deftype"))
@@ -493,7 +541,7 @@
                          ((condition) '("define-condition"))
                          ((declaration) '("define-declaration"))
                          ((restart) '("define-restart"))
-                         ((asdf:system) '("defsystem"))
+                         ((asdf:system) '("defsystem" "asdf:defsystem"))
                          ((package) '("defpackage" "define-package"))
                          ((readtable) '("defreadtable"))
                          ((section) '("defsection"))

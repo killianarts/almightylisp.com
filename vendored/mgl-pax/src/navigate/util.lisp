@@ -1,5 +1,25 @@
 (in-package :mgl-pax)
 
+(in-readtable pythonic-string-syntax)
+
+;;; Like LET*, but for each pair (VAR VALUE) in VARS, bind VAR to
+;;; VALUE within BODY only if it isn't already BOUNDP.
+(defmacro with-binding-defaults* ((&rest vars) &body body)
+  `(let* (,@(loop for (var default) in vars
+                  collect `(,var (if (boundp ',var) ,var ,default))))
+     ,@body))
+
+;;; Compile BODY for when VAR being a type in TYPES separately. This
+;;; may allow the compiler to generate more efficient code.
+(defmacro with-type-dispatch (var-and-types-alist &body body)
+  (if (null var-and-types-alist)
+      `(progn ,@body)
+      (destructuring-bind ((var types) . rest) var-and-types-alist
+        `(etypecase ,var
+           ,@(loop for type in types
+                   collect `(,type (with-type-dispatch ,rest ,@body)))))))
+
+
 ;;;; I/O
 
 (defmacro with-standard-io-syntax* (&body body)
@@ -7,12 +27,91 @@
      ;; With *PRINT-READABLY*, CLISP insists on printing FOO as |FOO|.
      (let (#+clisp (*print-readably* nil))
        ,@body)))
+
 
-(defparameter *utf-8-external-format*
-  #+abcl :utf-8
-  #+allegro :utf-8
-  #+clisp charset:utf-8
-  #-(or abcl allegro clisp) :default)
+;;;; Strings
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *whitespace-chars*
+    (coerce '(#\Space #\Tab #\Return #\Newline #\Linefeed #\Page) 'string)))
+
+(declaim (inline whitespacep))
+(defun whitespacep (char)
+  (declare (type character char))
+  (and (<= (char-code char) 32)
+       (find char #.*whitespace-chars*)))
+
+(defun blankp (string &key (start 0) (end (length string)))
+  (declare (optimize speed)
+           (type simple-string string)
+           (type fixnum start end))
+  (with-type-dispatch ((string ((vector base-char) (vector character))))
+    (loop for i upfrom start below end
+          always (whitespacep (aref string i)))))
+
+(declaim (inline trim-whitespace))
+(defun trim-whitespace (string)
+  (string-trim #.*whitespace-chars* string))
+
+(defun mixed-case-p (string)
+  (declare (optimize speed (space 0) (debug 0))
+           (type simple-string string))
+  (and (some #'upper-case-p string)
+       (some #'lower-case-p string)))
+
+(defun prin1-to-string/case (object case)
+  (if (stringp object)
+      object
+      (let ((package *package*))
+        (with-standard-io-syntax*
+          (let ((*print-case* case)
+                ;; Avoid mentions of BASE-CHAR and such.
+                (*print-readably* nil)
+                (*package* package))
+            (prin1-to-string object))))))
+
+;;; Add PREFIX to every line in STRING.
+(defun prefix-lines (prefix string &key exclude-first-line-p exclude-blank-p)
+  (with-output-to-string (out)
+    (with-input-from-string (in string)
+      (loop for i upfrom 0 do
+        (multiple-value-bind (line missing-newline-p) (read-line in nil nil)
+          (unless line
+            (return))
+          (if (or (and exclude-first-line-p (= i 0))
+                  (and exclude-blank-p (blankp line)))
+              (format out "~a" line)
+              (format out "~a~a" prefix line))
+          (unless missing-newline-p
+            (terpri out)))))))
+
+(defun shorten-string (string &key n-lines n-chars ellipsis)
+  (let ((shortened string))
+    (when n-lines
+      (setq shortened (first-lines shortened n-lines)))
+    (when (and n-chars (< n-chars (length shortened)))
+      (setq shortened (subseq shortened 0 n-chars)))
+    (if (and ellipsis (< (length shortened) (length string)))
+        (concatenate 'string shortened ellipsis)
+        shortened)))
+
+(defun first-lines (string &optional (n-lines 1))
+  (with-output-to-string (out)
+    (with-input-from-string (in string)
+      (loop for i below n-lines do
+        (multiple-value-bind (line missing-newline-p) (read-line in nil nil)
+          (when line
+            (if missing-newline-p
+                (write-string line out)
+                (write-line line out))))))))
+
+(defun adjust-string-case (string)
+  (declare (type string string))
+  (ecase (readtable-case *readtable*)
+    ((:upcase) (string-upcase string))
+    ((:downcase) (string-downcase string))
+    ;; We don't care about convenience with :INVERT.
+    ((:preserve :invert) string)))
 
 
 ;;;; Parsing of symbols, strings, numbers and their nested lists
@@ -20,17 +119,17 @@
 
 (defvar *on-unreadable* :error)
 (defvar *truncating-on-unreadable* nil)
-(defvar *on-read-eval-error* :parse-error)
+(defvar *parse-sexp-error-p*)
 
 ;;; A non-interning parser like SWANK::PARSE-SYMBOL, but it supports
-;;; nested lists of symbols, strings and numbers, which is currently
-;;; enough for @NAMEs.
+;;; nested lists of symbols, strings and non-negative real numbers
+;;; (for (GO (1 CLHS)), which is currently enough for PARSE-LOCATIVE.
 ;;;
 ;;; May signal END-OF-FILE, READER-ERROR and PARSE-ERROR if ERRORP.
 ;;;
 ;;; *READTABLE* is ignored, and no macro dispatch character is handled
-;;; except #. (this is allowed to INTERN) and #<, which behave as in
-;;; the standard readtable.
+;;; except #. (this is allowed to INTERN), #:, and #<, which behave as
+;;; in the standard readtable.
 ;;
 ;;; If ON-UNREADABLE is :TRUNCATE, then the already read stuff is
 ;;; returned with the symbol PAX::UNREADABLE marking the location.
@@ -40,17 +139,18 @@
 ;;; the # character. It should return the parsed unreadable object
 ;;; (with FILE-POSITION of STREAM updated) or signal PARSE-SEXP-ERROR.
 (defun parse-sexp (string &key (start 0) junk-allowed (errorp t)
-                            (on-unreadable :error) )
-  (handler-bind (((or end-of-file reader-error parse-error)
-                   (lambda (c)
-                     (declare (ignore c))
-                     (unless errorp
-                       (return-from parse-sexp nil)))))
-    (let ((string (subseq string start)))
+                   (on-unreadable :error))
+  (catch 'parse-sexp-error
+    (let ((string
+            ;; Faster than (SUBSEQ STRING START)
+            (make-array (- (length string) start)
+                        :element-type (array-element-type string)
+                        :displaced-to string
+                        :displaced-index-offset start)))
       (with-input-from-string (stream string)
         (let* ((*on-unreadable* on-unreadable)
                (*truncating-on-unreadable* nil)
-               (*on-read-eval-error* (if errorp :parse-error nil))
+               (*parse-sexp-error-p* errorp)
                (sexp (parse-sexp* stream string))
                (pos (file-position stream)))
           (when (and (not junk-allowed)
@@ -59,7 +159,7 @@
             (parse-sexp-error "Junk in string ~S." string))
           (values sexp (+ start pos)))))))
 
-(define-condition parse-sexp-error (parse-error)
+(define-condition parse-sexp-error (parse-error condition-context-mixin)
   ((format-control :initarg :format-control :reader format-control)
    (format-args :initarg :format-args :reader format-args))
   (:report (lambda (condition stream)
@@ -67,8 +167,10 @@
                      (format-args condition)))))
 
 (defun parse-sexp-error (format-control &rest format-args)
-  (error 'parse-sexp-error :format-control format-control
-                           :format-args format-args))
+  (if *parse-sexp-error-p*
+      (error 'parse-sexp-error :format-control format-control
+             :format-args format-args)
+      (throw 'parse-sexp-error nil)))
 
 (defun parse-sexp* (stream string)
   (let ((next (peek-char t stream nil)))
@@ -86,16 +188,15 @@
                     (parse-sexp-error "Unexpected EOF after # character"))
                    ((eql next #\:)
                     (file-position stream (1- (file-position stream)))
-                    (read stream))
+                    (read-for-parse-sexp stream))
                    ((eql next #\.)
                     (read-char stream)
-                    (let ((object (read stream)))
+                    (let ((object (read-for-parse-sexp stream)))
                       (handler-bind
                           ((error
                              (lambda (e)
-                               (when (eq *on-read-eval-error* :parse-error)
-                                 (parse-sexp-error "#.~A failed with:~:@_  ~A"
-                                                   object e)))))
+                               (parse-sexp-error "#.~A failed with:~:@_  ~A"
+                                                 object e))))
                         (eval object))))
                    ((eql next #\<)
                     (cond ((eq *on-unreadable* :error)
@@ -132,17 +233,25 @@
     (cond ((null next)
            (parse-sexp-error "Unexpected EOF"))
           ((or (eql next #\") (digit-char-p next))
-           (read stream))
+           (read-for-parse-sexp stream))
           (t
            (multiple-value-bind (symbol foundp end-pos)
                (parse-interned-symbol string :start (file-position stream)
-                                             :junk-allowed t)
+                                      :junk-allowed t)
              (unless foundp
                (parse-sexp-error "~S does not name an interned symbol."
                                  (subseq string (file-position stream)
                                          end-pos)))
              (file-position stream end-pos)
              symbol)))))
+
+(defun read-for-parse-sexp (stream)
+  (if *parse-sexp-error-p*
+      (read stream)
+      (handler-case
+          (read stream)
+        (error ()
+          (throw 'parse-sexp-error nil)))))
 
 ;;; From START in STRING, skip over the next sexp, and return the
 ;;; index of the next character (preserving whitespace). Thus, (SUBSEQ
@@ -151,7 +260,7 @@
 (defun skip-sexp (string &key (start 0))
   (nth-value 1 (let ((*read-suppress* t))
                  (read-from-string string t nil :start start
-                                                :preserve-whitespace t))))
+                                   :preserve-whitespace t))))
 
 (defun parse-interned-symbol (string &key (start 0) junk-allowed)
   (handler-case
@@ -171,9 +280,9 @@
               (values nil nil pos))))
     ((or reader-error end-of-file) ())))
 
-(note (@unreadable-prints-to :join " ")
+(note (/unreadable-prints-to :join " ")
   "An object with an unreadable representation is said to print to
-  some string `S`"
+  a string equivalent to `S`"
   ;; A utility for :ON-UNREADABLE of PARSE-SEXP.
   (defun read-unreadable (stream unreadables)
     (loop for unreadable in unreadables
@@ -248,6 +357,7 @@
 (defmacro with-debugger-hook (fn &body body)
   (with-gensyms (prev-debugger-hook condition this-hook)
     `(let* ((,prev-debugger-hook *debugger-hook*)
+            #+sbcl (sb-ext:*invoke-debugger-hook* nil)
             (*debugger-hook* (lambda (,condition ,this-hook)
                                (declare (ignore ,this-hook))
                                (funcall ,fn ,condition)
@@ -264,6 +374,7 @@
 
 ;;;; Trees
 
+;;; Note that NIL is interpreted as (), so FN never sees it.
 (defun find-if-in-tree (fn tree)
   (labels ((recurse (tree)
              (if (listp tree)
@@ -273,39 +384,60 @@
                    (return-from find-if-in-tree tree)))))
     (recurse tree)))
 
+;;; Note NIL is interpreted as (), so it gets removed.
 (defun flatten (tree)
   (let ((r ()))
     (find-if-in-tree (lambda (leaf)
                        (push leaf r)
                        nil)
                      tree)
-    (reverse r)))
+    (nreverse r)))
 
 
 ;;;; Pathnames
 
 (defun relativize-pathname (pathname reference-pathname)
-  "Return a pathname that's equivalent to PATHNAME but relative to
-  REFERENCE-PATHNAME if possible. Like ENOUGH-NAMESTRING, but inserts
-  :UP components if necessary."
-  (let ((pathname (merge-pathnames pathname *default-pathname-defaults*))
-        (reference-pathname (merge-pathnames reference-pathname
-                                             *default-pathname-defaults*)))
-    (assert (equal (pathname-host pathname)
-                   (pathname-host reference-pathname)))
-    (assert (equal (pathname-device pathname)
-                   (pathname-device reference-pathname)))
-    (let* ((dir (remove :relative (pathname-directory pathname)))
-           (ref-dir (remove :relative (pathname-directory reference-pathname)))
-           (mismatch-index (or (mismatch dir ref-dir :test #'equal)
-                               (length dir))))
-      (normalize-pathname
-       (make-pathname :directory (nconc (list :relative)
-                                        (make-list (- (length ref-dir)
-                                                      mismatch-index)
-                                                   :initial-element :up)
-                                        (subseq dir mismatch-index))
-                      :defaults pathname)))))
+  """Return a pathname that's equivalent to PATHNAME (merged with
+  *DEFAULT-PATHNAME-DEFAULTS*) but relative to REFERENCE-PATHNAME
+  (merged similarly) if possible. If no such relative path exists (due
+  to differing PATHNAME-HOSTs or PATHNAME-DEVICEs), PATHNAME is
+  returned. This is a generalization of ENOUGH-NAMESTRING.
+
+  ```cl-transcript
+  (enough-namestring "/a/b/c" "/a/d/")
+  => "/a/b/c"
+  (relativize-pathname "/a/b/c" "/a/d/")
+  => #P"../b/c"
+
+  (enough-namestring "x/y" "x/")
+  => "x/y"
+  (relativize-pathname "x/y" "x/")
+  => #P"y"
+
+  (let ((c (make-pathname :device "C" :directory '(:absolute "c")))
+        (d (make-pathname :device "D" :directory '(:absolute "d"))))
+    (relativize-pathname c d))
+  => #P"/c/"
+  ```"""
+  (if (and (equal (pathname-host pathname)
+                  (pathname-host reference-pathname))
+           (equal (pathname-device pathname)
+                  (pathname-device reference-pathname)))
+      (let* ((pathname (merge-pathnames pathname))
+             (reference-pathname (merge-pathnames reference-pathname))
+             (dir (remove :relative (pathname-directory pathname)))
+             (ref-dir (remove :relative (pathname-directory
+                                         reference-pathname)))
+             (mismatch-index (or (mismatch dir ref-dir :test #'equal)
+                                 (length dir))))
+        (normalize-pathname
+         (make-pathname :directory (nconc (list :relative)
+                                          (make-list (- (length ref-dir)
+                                                        mismatch-index)
+                                                     :initial-element :up)
+                                          (subseq dir mismatch-index))
+                        :defaults pathname)))
+      pathname))
 
 (defun normalize-pathname (pathname)
   (if (equal '(:relative) (pathname-directory pathname))
@@ -315,67 +447,11 @@
       pathname))
 
 
-;;;; Strings
+;;;; DREF
 
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defparameter *whitespace-chars*
-    '(#\Space #\Tab #\Return #\Newline #\Linefeed #\Page)))
+(declaim (inline dref-ht-key))
+(defun dref-ht-key (dref)
+  (cons (dref-name dref) (dref-locative dref)))
 
-(defun whitespacep (char)
-  (member char *whitespace-chars*))
-
-(defun blankp (string-or-nil &key (start 0))
-  (loop for i upfrom start below (length string-or-nil)
-        always (whitespacep (aref string-or-nil i))))
-
-(defun trim-whitespace (string-or-nil)
-  (if string-or-nil
-      (string-trim #.(format nil "~{~A~}" *whitespace-chars*) string-or-nil)
-      nil))
-
-(defun mixed-case-p (string)
-  (and (some #'upper-case-p string)
-       (some #'lower-case-p string)))
-
-(defun prin1-to-string/case (object case)
-  (let ((package *package*))
-    (with-standard-io-syntax*
-      (let ((*print-case* case)
-            ;; Avoid mentions of BASE-CHAR and such.
-            (*print-readably* nil)
-            (*package* package))
-        (prin1-to-string object)))))
-
-;;; Add PREFIX to every line in STRING.
-(defun prefix-lines (prefix string &key exclude-first-line-p)
-  (with-output-to-string (out)
-    (with-input-from-string (in string)
-      (loop for i upfrom 0 do
-        (multiple-value-bind (line missing-newline-p) (read-line in nil nil)
-          (unless line
-            (return))
-          (if (and exclude-first-line-p (= i 0))
-              (format out "~a" line)
-              (format out "~a~a" prefix line))
-          (unless missing-newline-p
-            (terpri out)))))))
-
-(defun shorten-string (string &key n-lines n-chars ellipsis)
-  (let ((shortened string))
-    (when n-lines
-      (setq shortened (first-lines shortened n-lines)))
-    (when (and n-chars (< n-chars (length shortened)))
-      (setq shortened (subseq shortened 0 n-chars)))
-    (if (and ellipsis (< (length shortened) (length string)))
-        (concatenate 'string shortened ellipsis)
-        shortened)))
-
-(defun first-lines (string &optional (n-lines 1))
-  (with-output-to-string (out)
-    (with-input-from-string (in string)
-      (loop for i below n-lines do
-        (multiple-value-bind (line missing-newline-p) (read-line in nil nil)
-          (when line
-            (if missing-newline-p
-                (write-string line out)
-                (write-line line out))))))))
+(defun delete-duplicate-xrefs (xrefs &key key)
+  (delete-duplicates xrefs :key key :test #'xref=))
