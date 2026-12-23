@@ -12,6 +12,19 @@ make install
 make run
 #+end_src
 
+* ADMIN
+
+The admin is at https://almightylisp.com/engineering. Sign in at /login with a staff account. Make one on the server, in the directory that holds the database (the service's =WorkingDirectory=), with the service's settings:
+#+begin_example
+cd ~/.local/bin
+set -a; . /etc/systemd/system/almightylisp.env; . ~/.config/almightylisp/cdn.env; set +a
+./almightylisp createsuperuser
+#+end_example
+
+Sessions last 14 days after the last request. =make install= and =make update= also set up a systemd timer that runs =almightylisp clearsessions= once a day to delete the expired ones. Check it with =systemctl list-timers almightylisp-clearsessions.timer=.
+
+Starting a new Shiso for the first time replaces the sessions table, so everyone signs in again.
+
 * CLOUDFLARE & CADDY
 
 Make Cloudflare Origin Server certificates, then update the Caddyfile with their locations on the server after uploading.

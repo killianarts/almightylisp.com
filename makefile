@@ -7,15 +7,19 @@ install:
 	mv almightylisp ~/.local/bin/almightylisp
 	sudo cp almightylisp.service /etc/systemd/system/almightylisp.service
 	sudo cp almightylisp.env /etc/systemd/system/almightylisp.env
+	sudo cp almightylisp-clearsessions.service almightylisp-clearsessions.timer /etc/systemd/system/
 	sudo systemctl daemon-reload
 	sudo systemctl enable almightylisp.service
+	sudo systemctl enable --now almightylisp-clearsessions.timer
 update:
 	rm ~/.local/bin/almightylisp
 	mv almightylisp ~/.local/bin/almightylisp
 	sudo cp almightylisp.service /etc/systemd/system/almightylisp.service
 	sudo cp almightylisp.env /etc/systemd/system/almightylisp.env
+	sudo cp almightylisp-clearsessions.service almightylisp-clearsessions.timer /etc/systemd/system/
 	sudo systemctl daemon-reload
 	sudo systemctl restart almightylisp.service
+	sudo systemctl enable --now almightylisp-clearsessions.timer
 	$(MAKE) purge
 backup:
 	cp ~/.local/bin/almightylisp ~/.local/bin/almightylisp.backup

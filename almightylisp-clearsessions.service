@@ -1,0 +1,14 @@
+[Unit]
+Description=Almightylisp.com: delete expired sessions
+After=network.target
+
+[Service]
+Type=oneshot
+# The same user, directory and settings as almightylisp.service, so that the
+# command opens the site's database: db/ is relative to WorkingDirectory.
+User=micah
+WorkingDirectory=/home/micah/.local/bin/
+EnvironmentFile=/etc/systemd/system/almightylisp.env
+EnvironmentFile=/home/micah/.config/almightylisp/cdn.env
+
+ExecStart=/home/micah/.local/bin/almightylisp clearsessions

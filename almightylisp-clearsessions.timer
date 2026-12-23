@@ -1,0 +1,11 @@
+[Unit]
+Description=Almightylisp.com: delete expired sessions once a day
+
+[Timer]
+OnCalendar=daily
+# Run at the next boot if the machine was off at the time.
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
