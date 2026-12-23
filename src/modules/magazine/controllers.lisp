@@ -2,12 +2,13 @@
   (:use #:cl)
   (:local-nicknames (#:s #:shiso)
                     (#:model #:magazine/model)
+                    (#:docs #:magazine/docs)
                     (#:intel #:magazine/intel)
                     (#:irc #:magazine/irc)
                     (#:pub #:magazine/publish)
                     (#:og #:magazine/og-image)
                     (#:hhc #:magazine/hypermedia/components))
-  (:export #:index #:archive #:archive-lab #:docs-lab #:search-results #:article
+  (:export #:index #:archive #:archive-lab #:projects #:project #:docs-index #:library #:doc #:search-results #:article
            #:intel #:intel-desk #:intel-fetch #:intel-publish #:intel-unpublish
            #:intel-dismiss #:intel-restore
            #:intel-follow #:intel-unfollow #:intel-seen #:intel-hide
@@ -62,9 +63,49 @@ picks one, ?data=live lists the magazine's own articles instead of the sample."
                                          :design (query-param "design")
                                          :data (query-param "data"))))
 
-(defun docs-lab ()
-  "The Almighty Docs' test page (see hypermedia/docs-lab.lisp)."
-  (s:http-response (hhc:page-docs-lab)))
+;;; Projects and docs (see docs.lisp). They are a collection of their own,
+;;; published apart from the magazine's pages, so a mistake in one's files
+;;; can't stop the other's pages.
+
+(defun ensure-docs-published ()
+  "Publish the docs' static pages again when one of their org files has changed."
+  (when (docs:take-changes)
+    (handler-case (pub:publish-docs)
+      (error (condition)
+        (warn "Docs publish failed: ~a" condition)))))
+
+(defun projects ()
+  (ensure-docs-published)
+  (s:http-response (hhc:page-projects (docs:projects) (docs:other-libraries))))
+
+(defun project (slug)
+  "A project's page. A library that isn't ours has its page under /docs."
+  (ensure-docs-published)
+  (let ((library (docs:find-library slug)))
+    (if (and library (docs:project-p library))
+        (s:http-response (hhc:page-library library))
+        (not-found))))
+
+(defun docs-index ()
+  "/docs has no page of its own: /projects lists every library."
+  (s:redirect-response (docs:projects-path) :code 301))
+
+(defun library (name)
+  "The page of a library that isn't ours. A project's is its page under /projects."
+  (ensure-docs-published)
+  (let ((library (docs:find-library name)))
+    (cond ((null library) (not-found))
+          ((docs:project-p library)
+           (s:redirect-response (docs:library-path library) :code 301))
+          (t (s:http-response (hhc:page-library library))))))
+
+(defun doc (name kind slug)
+  (ensure-docs-published)
+  (let* ((library (docs:find-library name))
+         (page (and library (docs:find-page library kind slug))))
+    (if page
+        (s:http-response (hhc:page-doc page))
+        (not-found))))
 
 (defun search-results ()
   "The search palette's results (see hypermedia/search.lisp), for the search
@@ -232,8 +273,8 @@ are cut to one, so that //host can't send a reader to another site."
 ;;; sitemaps.lisp here and in the book module).
 
 (defparameter *robots-disallowed*
-  '("/engineering" "/login" "/intel/desk" "/og-preview" "/css-variable-test"
-    "/change-color" "/article$" "/article/create" "/author")
+  '("/engineering" "/login" "/intel/desk" "/projects" "/docs" "/og-preview"
+    "/css-variable-test" "/change-color" "/article$" "/article/create" "/author")
   "Paths no search engine needs: the admin, the desks, and pages left from
 the site's scaffolding. Pages that are only kept out of results, like the
 labs and search, say so with noindex instead, so engines can still read it.")

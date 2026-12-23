@@ -10,11 +10,14 @@
 its lines numbered. :buffer names it, with :package beside; the lines numbered
 in :highlight are marked, which are also the lines an :evolve step added, and
 those in :moved, the lines it changed, more quietly (model:mark-steps); and
-#+RESULTS: is set under a dashed rule. Each is left out when it isn't given.
+#+RESULTS: is set under a dashed rule. :needs says what the code needs that
+the docs' checks don't have, such as a window or a mail server: it wasn't run
+to write the page. Each is left out when it isn't given.
 The marked lines' colours split, over and over (the code pulse in
 static/js/magazine-fx.js)."
   (let* ((buffer (src-arg block "buffer"))
          (package (src-arg block "package"))
+         (needs (src-arg block "needs"))
          (highlight (getf (rest block) :highlight))
          (moved (getf (rest block) :moved))
          (lang (getf (rest block) :lang))
@@ -24,11 +27,13 @@ static/js/magazine-fx.js)."
          (digits (length (princ-to-string (length lines)))))
     (ah:</>
      (figure :class "src" :style (format nil "--digits: ~d" digits)
-       (when (or buffer package)
+       (when (or buffer package needs)
          (ah:</>
           (figcaption :class "src-name"
             (when buffer (ah:</> (span :class "src-buffer" buffer)))
-            (when package (ah:</> (span :class "src-package" package))))))
+            (when package (ah:</> (span :class "src-package" package)))
+            (when needs
+              (ah:</> (span :class "src-package" (format nil "Needs ~a" needs)))))))
        (div :class "src-body"
          (loop for line in lines
                for n from 1
@@ -49,11 +54,12 @@ static/js/magazine-fx.js)."
                          (ah:</> (td (render-inlines cell)))))
                    row)))
     (ah:</>
-     (table :class "rule"
-       (when header
-         (ah:</> (thead (tr (cells :th header)))))
-       (tbody
-         (mapcar (lambda (row) (ah:</> (tr (cells :td row)))) rows))))))
+     (div :class "rule-scroll"
+       (table :class "rule"
+         (when header
+           (ah:</> (thead (tr (cells :th header)))))
+         (tbody
+           (mapcar (lambda (row) (ah:</> (tr (cells :td row)))) rows)))))))
 
 (defun render-list (block)
   "A (:list kind items) block. An item's first paragraph is its text; any

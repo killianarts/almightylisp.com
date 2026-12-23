@@ -1,0 +1,181 @@
+#+TITLE: Durations and\\Calendars
+#+SUBTITLE: Durations, differences in words, loops over dates, calendars as lists, text and HTML, and clocks for tests.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: how-to/show-times-to-people explanation/moments-and-calendars
+
+* Durations
+** duration
+#+BEGIN_NOTE Syntax
+~(duration &key (years 0) (months 0) (weeks 0) (days 0) (hours 0) (minutes 0) (seconds 0) (nanoseconds 0))~
+#+END_NOTE
+Returns a duration. Each argument is an integer. A duration keeps the parts you give,
+so 90 minutes doesn't become 1 hour 30 minutes. =duration= is also the name of the
+class.
+
+** toki+
+#+BEGIN_NOTE Syntax
+~(toki+ timestamp duration)~
+#+END_NOTE
+Returns a new =toki= that much later, by the rules of =add=. Ignores nanoseconds.
+
+** toki-
+#+BEGIN_NOTE Syntax
+~(toki- timestamp other &key (absolute t))~
+#+END_NOTE
+When =other= is a timestamp, returns the duration between them in days, hours, minutes
+and seconds. The duration is positive. With =:absolute nil=, its parts are negative
+when =timestamp= is the earlier one.
+
+When =other= is a duration, returns the =toki= that much earlier.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(duration+ duration1 duration2)~ | Returns the sum, part by part. |
+| ~(duration- duration1 duration2)~ | Returns the difference, part by part. |
+| ~(duration-negate duration)~ | Returns the duration with every part negated. |
+| ~(duration-zerop duration)~ | Returns true when every part is zero. |
+| ~(duration-years duration)~ | Returns the years. |
+| ~(duration-months duration)~ | Returns the months. |
+| ~(duration-weeks duration)~ | Returns the weeks. |
+| ~(duration-days duration)~ | Returns the days. |
+| ~(duration-hours duration)~ | Returns the hours. |
+| ~(duration-minutes duration)~ | Returns the minutes. |
+| ~(duration-seconds duration)~ | Returns the seconds. |
+| ~(duration-nanoseconds duration)~ | Returns the nanoseconds. |
+
+* Converting a duration
+These functions count a year as 365.25 days and a month as a twelfth of that. Those
+beginning with =in-= round toward zero.
+
+| Name | Description |
+|------+-------------|
+| ~(total-seconds duration)~ | Returns the seconds: an integer, or a double float when the duration has years or months. |
+| ~(in-seconds duration)~ | Returns the whole seconds. |
+| ~(in-minutes duration)~ | Returns the whole minutes. |
+| ~(in-hours duration)~ | Returns the whole hours. |
+| ~(in-days duration)~ | Returns the whole days. |
+| ~(in-weeks duration)~ | Returns the whole weeks. |
+| ~(in-months duration)~ | Returns the approximate whole months. |
+| ~(in-years duration)~ | Returns the approximate whole years. |
+| ~(in-words duration)~ | Returns English text, such as ="1 hour 30 minutes"=. Leaves out the sign of a negative duration. |
+
+* Differences in words
+** diff-for-humans
+#+BEGIN_NOTE Syntax
+~(diff-for-humans timestamp &key other absolute timezone)~
+#+END_NOTE
+Returns the difference in English, in its largest unit.
+
+| Argument     | Meaning                                                              | Default |
+|--------------+----------------------------------------------------------------------+---------|
+| =:other=     | The timestamp to compare with. The text ends in "before" or "after" | Now. The text is "3 hours ago" or "in 3 hours" |
+| =:absolute=  | When true, returns the length alone, such as ="3 hours"=            | =nil=   |
+| =:timezone=  | The zone whose calendar is used to count months and years           | =*default-timezone*= |
+
+A difference of less than a minute is ="just now"=. From 28 days, the function counts
+calendar months, so two dates 28 to 30 days apart in the same month are ="0 months"=
+apart.
+
+* Looping
+** time-loop
+#+BEGIN_NOTE Syntax
+~(time-loop for var range by unit [n] loop-clause…)~
+#+END_NOTE
+Works like =loop=, with =var= bound to one =toki= after another.
+
+| Range                          | Meaning                                                          |
+|--------------------------------+------------------------------------------------------------------|
+| ~from start to end~            | From =start=, stopping before =end=                              |
+| ~from start to end :inclusive~ | From =start=, including =end=                                    |
+| ~from start~                   | Without an end. Stop it with =repeat=, =while=, =until= or =return= |
+| ~in (span timestamp unit)~     | Through a period                                                 |
+
+=unit= is =:minute=, =:hour=, =:day=, =:week=, =:month= or =:year=, or its plural. For
+seconds, write =:seconds=. =n= is a literal number of units for each step, and is 1
+when you leave it out. After =by=, use any =loop= clauses.
+
+** Other names
+Each returns two values, the first and the last moment of the period, in
+=*default-timezone*=.
+
+| Name | Description |
+|------+-------------|
+| ~(span timestamp unit)~ | The period that contains =timestamp=. =unit= is the same as for =start-of=. |
+| ~(day-span timestamp)~ | The day. |
+| ~(week-span timestamp)~ | The week, from Monday. |
+| ~(month-span timestamp)~ | The month. |
+| ~(year-span timestamp)~ | The year. |
+
+* Calendars
+** *first-weekday*
+The day that calendars start on, a keyword from =:monday= to =:sunday=. The default is
+=:monday=. It affects only the functions in this section, and not =start-of= or
+=week-span=. Each function also takes =:firstweekday=.
+
+** weekday-names
+#+BEGIN_NOTE Syntax
+~(weekday-names &key (firstweekday *first-weekday*) (style :short))~
+#+END_NOTE
+Returns a list of the seven names, starting from =:firstweekday=.
+
+| =:style=  | Names                         |
+|-----------+-------------------------------|
+| =:short=  | ="Mo"=, ="Tu"=, …             |
+| =:medium= | ="Mon"=, ="Tue"=, …           |
+| =:long=   | ="Monday"=, ="Tuesday"=, …    |
+
+** format-month-html
+#+BEGIN_NOTE Syntax
+~(format-month-html year month &key (firstweekday *first-weekday*) css-classes)~
+#+END_NOTE
+Returns an HTML table for the month. =:css-classes= is a list of seven class names,
+always starting from Monday. The default is ="mon"= to ="sun"=. Cells outside the month
+have the class =noday=.
+
+** format-year-html
+#+BEGIN_NOTE Syntax
+~(format-year-html year &key (width 3) (firstweekday *first-weekday*) css)~
+#+END_NOTE
+Returns HTML for the year, with =:width= months in a row. =:css= is the URL of a style
+sheet, a string. When you give it, the result starts with a =link= element for it.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(month-calendar year month &key (firstweekday *first-weekday*))~ | Returns a list of weeks. Each week is a list of seven day numbers, with 0 outside the month. |
+| ~(year-calendar year &key (width 3) (firstweekday *first-weekday*))~ | Returns a list of rows. Each row is a list of =:width= month calendars. |
+| ~(monthrange year month &key (firstweekday *first-weekday*))~ | Returns two values: the position of the 1st in its week, from 0, and the number of days in the month. |
+| ~(iter-month-days year month &key (firstweekday *first-weekday*))~ | Returns a list of ~(day . position)~ for every cell of the calendar. =day= is 0 outside the month. |
+| ~(iter-month-dates year month &key (firstweekday *first-weekday*))~ | Returns a list with a =toki= for every cell, at midnight UTC, or =nil= outside the month. |
+| ~(format-month year month &key (firstweekday *first-weekday*) (column-width 2) stream)~ | Returns the month as text. With =:stream=, writes it there and returns =nil=. |
+| ~(format-year year &key (months-per-row 3) stream (firstweekday *first-weekday*))~ | Returns the year as text. With =:stream=, writes it there and returns =nil=. |
+| ~(format-week-header &key (firstweekday *first-weekday*) (column-width 2))~ | Returns the row of day names as text. |
+| ~(print-month year month &key (firstweekday *first-weekday*))~ | Prints the month to =*standard-output*=. |
+| ~(print-year year &key (firstweekday *first-weekday*))~ | Prints the year to =*standard-output*=. |
+
+* Clocks for tests
+** with-frozen-time
+#+BEGIN_NOTE Syntax
+~(with-frozen-time (timestamp) &body body)~
+#+END_NOTE
+Runs =body= with the clock stopped at =timestamp=. =now=, =today= and every function
+that uses them see that time, in the current thread.
+
+** with-time-travel
+#+BEGIN_NOTE Syntax
+~(with-time-travel (&key (years 0) (months 0) (days 0) (hours 0) (minutes 0) (seconds 0) freeze) &body body)~
+#+END_NOTE
+Runs =body= with the clock moved by that much. The amounts are literal numbers, and can
+be negative. With =:freeze t=, the clock also stops there. The default is =nil=, and the
+clock keeps running.
+
+* See also
+- [[how-to/show-times-to-people][How-to: Show times to people]].
+- [[how-to/test-code-that-asks-the-time][How-to: Test code that asks the time]].

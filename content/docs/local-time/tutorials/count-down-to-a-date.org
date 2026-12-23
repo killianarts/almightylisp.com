@@ -1,9 +1,10 @@
-#+TITLE: Count Down\\To a Date
+#+TITLE: Count Down\\to a Date
 #+SUBTITLE: Build a function that says how long is left until a release date. Along the way you make timestamps, compare them, subtract them and print them.
 #+AUTHOR: Micah Killian
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Tutorial
+#+NUMBER: 1
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
@@ -175,7 +176,8 @@ compared them with =timestamp<=, measured between them with
 
 From here:
 
-- To read dates people type, see the how-to Parse a timestring.
-- To show a time in another city, see the how-to Convert between timezones.
-- =countdown= takes =from= so that it can be tested. The how-to Test with a
-  fixed clock shows how to test code that calls =now= itself.
+- To read dates people type, see [[how-to/parse-a-timestring][How-to: Parse a timestring]].
+- To show a time in another city, see [[how-to/convert-between-timezones][How-to: Convert between
+  timezones]].
+- =countdown= takes =from= so that it can be tested. [[how-to/test-with-a-fixed-clock][How-to: Test with
+  a fixed clock]] shows how to test code that calls =now= itself.

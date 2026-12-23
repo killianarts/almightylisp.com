@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Tutorial
+#+NUMBER: 1
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
@@ -182,8 +183,8 @@ you could call it at the REPL the whole way through.
 
 From here:
 
-- How-to: Write a middleware covers options, redirects and responses that
+- [[how-to/write-a-middleware][How-to: Write a middleware]] covers options, redirects and responses that
   arrive later.
-- How-to: Build an app from a class is for when one function isn't enough.
-- Explanation: Apps, middleware and the env says what the rules are and
+- [[how-to/build-an-app-from-a-class][How-to: Build an app from a class]] is for when one function isn't enough.
+- [[explanation/apps-middleware-and-the-env][Explanation: Apps, middleware and the env]] says what the rules are and
   why they are so few.

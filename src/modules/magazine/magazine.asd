@@ -10,6 +10,7 @@ content/magazine/, served live and published as static pages."
   :pathname "."
   :serial t
   :components ((:file "model")
+               (:file "docs")
                (:file "font-metrics")
                (:file "og-image")
                (:file "intel")
@@ -28,7 +29,7 @@ content/magazine/, served live and published as static pages."
                              (:file "archive")
                              (:file "intel")
                              (:file "archive-lab")
-                             (:file "docs-lab")
+                             (:file "docs")
                              (:file "og-preview")))
                (:file "publish")
                (:file "controllers")

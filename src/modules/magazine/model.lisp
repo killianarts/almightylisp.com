@@ -19,6 +19,8 @@
    #:homepage-layout #:group-by-month #:keep-reading-articles
    ;; Parsing, for tests and tools
    #:parse-article #:parse-series #:*article-types* #:*article-topics*
+   ;; Shared with the docs (docs.lisp)
+   #:prepare-sections #:safe-slug-p #:check-unique #:project-root
    ;; Places
    #:content-directory #:series-directories #:publish-directory))
 
@@ -455,6 +457,21 @@ The rules, each an error when broken:
         ((string-equal text "evolving") :evolving)
         (t (error "#+LAYOUT can only be evolving; got ~s. Leave it out for an ordinary article." text))))
 
+(defun prepare-sections (sections &optional layout)
+  "SECTIONS, as almighty-press reads them, with their blocks made the ones a
+page renders (ARTICLE-BLOCK). Returns SECTIONS."
+  (let ((steps (make-hash-table :test #'equal)))
+    (dolist (section sections sections)
+      (setf (press:section-blocks section)
+            (mapcar #'article-block (press:section-blocks section)))
+      ;; Read an evolving section now, so its mistakes stop the file
+      ;; loading and not a page rendering. An ordinary article's steps
+      ;; are marked instead.
+      (if (eq layout :evolving)
+          (section-evolution section)
+          (setf (press:section-blocks section)
+                (mark-steps (press:section-blocks section) steps))))))
+
 (defun parse-article (text &key slug pathname series)
   "The article in TEXT, an org document. SLUG is used unless #+SLUG is given.
 SERIES is the code of the series whose folder it is in, if any. A draft
@@ -500,17 +517,7 @@ needs only #+TITLE (and #+PART in a series), so a queued part can be one."
                (error "#+RECAP is only for parts of a series, to recap the part before."))
               ((and (value "RECAP") (= (parse-integer part) 1))
                (error "#+RECAP is for part 2 on: part 1 has no part before it to recap.")))
-        (let ((steps (make-hash-table :test #'equal)))
-          (dolist (section (press:document-sections document))
-            (setf (press:section-blocks section)
-                  (mapcar #'article-block (press:section-blocks section)))
-            ;; Read an evolving section now, so its mistakes stop the file
-            ;; loading and not a page rendering. An ordinary article's steps
-            ;; are marked instead.
-            (if (eq layout :evolving)
-                (section-evolution section)
-                (setf (press:section-blocks section)
-                      (mark-steps (press:section-blocks section) steps)))))
+        (prepare-sections (press:document-sections document) layout)
         (make-article
          :title-lines title-lines
          :title (press:join-lines title-lines)

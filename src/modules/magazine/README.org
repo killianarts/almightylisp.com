@@ -8,8 +8,11 @@ Landing/, which are the v30 cards and article sections on a light page,
 with black kept for the book, the featured series, section heads and the
 footer.
 
-Writers need only =content/magazine/WRITING.org=. This file is for
-changing the code.
+The module also serves the projects (=/projects=) and the docs of every
+library (=/docs=), from =content/docs/=. See [[*Projects and docs][Projects and docs]].
+
+Writers need only =content/magazine/WRITING.org=, and
+=content/docs/README.org= for the docs. This file is for changing the code.
 
 * How a page is made
 
@@ -37,6 +40,7 @@ used for another site.
 |-------------------------------+--------------------------------------------------------------------|
 | =magazine.asd=                | The system                                                         |
 | =model.lisp=                  | Articles, series, parts; parsing and checking them; homepage layout |
+| =docs.lisp=                   | Libraries and their pages: parsing =content/docs/=, and checking its links |
 | =intel.lisp=                  | Intel's updates: the watch list, fetching, the inbox, publishing    |
 | =irc.lisp=                    | The IRC listener: what is said in a channel, kept in memory        |
 | =hypermedia/package.lisp=     | Links, assets and text helpers; the list of hypermedia files       |
@@ -48,6 +52,7 @@ used for another site.
 | =hypermedia/home.lisp=        | The homepage                                                       |
 | =hypermedia/article.lisp=     | The article page                                                   |
 | =hypermedia/archive.lisp=     | The archive and the not-found page                                 |
+| =hypermedia/docs.lisp=        | =/projects=, a project's or library's page, and a page of its docs |
 | =hypermedia/search.lisp=      | Search: the palette every page carries, and its results            |
 | =hypermedia/intel.lisp=       | Intel: the homepage band, the Intel page, and the desk             |
 | =hypermedia/og-preview.lisp=  | =/og-preview=: the preview images as the social sites show them    |
@@ -128,6 +133,41 @@ outside a series.
 To add a topic or type, add it to =*article-topics*= or =*article-types*=
 with its two-letter code, then describe it in =WRITING.org= and, for a
 type, add a template in =content/magazine/templates/=.
+
+* Projects and docs
+
+=docs.lisp= reads =content/docs/=, a folder for each library, into two
+structs. A =library= is a folder's =library.org=, with its pages; a =doc= is one
+page. Parsing is the magazine's own, so a page of the docs has the same
+sections, notes, code and tables as an article.
+
+A library with a =#+PROJECT:= number is one of ours. It is listed on
+=/projects= in that order, and its page is =/projects/NAME=. One without,
+such as =local-time=, has its page at =/docs/NAME=. The pages of both are at
+=/docs/NAME/KIND/PAGE=.
+
+| Address                   | Page function      | Named after              |
+|---------------------------+--------------------+--------------------------|
+| =/projects=               | =page-projects=    |                          |
+| =/projects/:slug=         | =page-library=     | the folder               |
+| =/docs=                   | sends to =/projects= |                        |
+| =/docs/:library=          | =page-library=     | the folder               |
+| =/docs/:library/:kind/:page= | =page-doc=      | the kind's folder, the file |
+
+Links between them are checked as they are read. A link to a page or a
+heading that isn't there is an error, so the page answers 500 while you
+write, and =magazine:publish= stops. =content/docs/README.org= has the
+keywords and the forms a link takes.
+
+They use the bands an article uses, so =magazine.css= has no rows for them,
+only the cards on =/projects= and the size of an index's names.
+
+Search looks through the articles only. The projects and docs aren't in it.
+They are in the sitemap, under =docs=, and are published with the rest.
+
+The footer's colophon links to the archive and to =/projects=, and the date
+strip to =/projects= as well. The strip's cell is hidden on a phone; the
+footer's links aren't.
 
 * The pages
 

@@ -1,0 +1,200 @@
+#+TITLE: Plan a\\Course
+#+SUBTITLE: Calculate the dates of an evening class: when it starts, when it meets, and what time that is in another city.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: how-to/work-with-time-zones reference/dates-and-times explanation/moments-and-calendars
+
+* What you will do
+A class meets on Monday evenings in spring, starting on the second Monday in
+March. You will find the dates, skip a holiday, mark the classes on a calendar, and
+tell a student in New York when to join.
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-toki")
+#+END_SRC
+
+* Make a date
+=toki= takes a year, a month and a day, and then the time by name:
+
+#+BEGIN_SRC lisp
+(at:toki 2026 3 14 :hour 9 :minute 30)
+#+END_SRC
+
+#+RESULTS:
+@2026-03-14T09:30:00.000000Z
+
+It prints as a moment in UTC. The =Z= at the end says so.
+
+Other functions read its parts and format it:
+
+#+BEGIN_SRC lisp
+(let ((date (at:toki 2026 3 14 :hour 9 :minute 30)))
+  (list (at:year date) (at:day-name date)
+        (at:to-date date) (at:to-human date)))
+#+END_SRC
+
+#+RESULTS:
+(2026 "Saturday" "2026-03-14" "Sat, Mar 14, 2026 9:30 AM")
+
+* Find the first class
+=nth-weekday= finds a weekday in the month of the date you give it. This is the second
+Monday in March:
+
+#+BEGIN_SRC lisp
+(defvar *first-class* (at:nth-weekday 2 :monday (at:toki 2026 3 1)))
+
+(at:to-human *first-class*)
+#+END_SRC
+
+#+RESULTS:
+"Mon, Mar 9, 2026 12:00 AM"
+
+The class starts at 6:30 PM. =add= returns a new date and doesn't change the old one:
+
+#+BEGIN_SRC lisp
+(setf *first-class* (at:add *first-class* :hours 18 :minutes 30))
+
+(at:to-human *first-class*)
+#+END_SRC
+
+#+RESULTS:
+"Mon, Mar 9, 2026 6:30 PM"
+
+* List every class
+=time-loop= is =loop= with a date as its variable. It stops before the end date:
+
+#+BEGIN_SRC lisp
+(defvar *last-day* (at:toki 2026 5 1))
+
+(at:time-loop for class from *first-class* to *last-day* by :week
+              collect (at:to-date class))
+#+END_SRC
+
+#+RESULTS:
+("2026-03-09" "2026-03-16" "2026-03-23" "2026-03-30" "2026-04-06"
+ "2026-04-13" "2026-04-20" "2026-04-27")
+
+There is no class on April 6. The usual =loop= clauses work, so skip that date:
+
+#+BEGIN_SRC lisp
+(defvar *classes*
+  (at:time-loop for class from *first-class* to *last-day* by :week
+                unless (at:same-day? class (at:toki 2026 4 6))
+                  collect class))
+
+(length *classes*)
+#+END_SRC
+
+#+RESULTS:
+7
+
+* Measure the course
+How long is the course, and how far is the first class from March 1?
+
+#+BEGIN_SRC lisp
+(let ((course (at:toki- (first (last *classes*)) (first *classes*))))
+  (list (at:in-words course)
+        (at:in-weeks course)
+        (at:diff-for-humans *first-class* :other (at:toki 2026 3 1))))
+#+END_SRC
+
+#+RESULTS:
+("49 days" 7 "1 week after")
+
+* Mark the classes on a calendar
+=print-month= prints a month:
+
+#+BEGIN_SRC lisp :results output
+(at:print-month 2026 3)
+#+END_SRC
+
+#+RESULTS:
+     March 2026
+Mo Tu We Th Fr Sa Su
+                   1
+ 2  3  4  5  6  7  8
+ 9 10 11 12 13 14 15
+16 17 18 19 20 21 22
+23 24 25 26 27 28 29
+30 31
+
+To mark the classes, build the calendar from data. =month-calendar= returns the weeks
+as lists of day numbers, with 0 outside the month. Print a star after each day in
+=*classes*=:
+
+#+BEGIN_SRC lisp :results output
+(let ((class-days (loop for class in *classes*
+                        when (= (at:month class) 3)
+                          collect (at:day class))))
+  (dolist (week (at:month-calendar 2026 3))
+    (dolist (day week)
+      (format t "~3@a~a"
+              (if (zerop day) "" day)
+              (if (member day class-days) "*" " ")))
+    (terpri)))
+#+END_SRC
+
+#+RESULTS:
+                          1
+  2   3   4   5   6   7   8
+  9* 10  11  12  13  14  15
+ 16* 17  18  19  20  21  22
+ 23* 24  25  26  27  28  29
+ 30* 31
+
+* Set the time zone
+So far the class has been in UTC. In fact it meets in Tokyo, and one student joins from
+New York. Run the same steps inside =with-timezone=, so that every date is in Tokyo's
+time:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("Asia/Tokyo")
+  (setf *first-class* (at:add (at:nth-weekday 2 :monday (at:toki 2026 3 1))
+                              :hours 18 :minutes 30))
+  (setf *classes*
+        (at:time-loop for class from *first-class* to (at:toki 2026 5 1) by :week
+                      unless (at:same-day? class (at:toki 2026 4 6))
+                        collect class)))
+
+(list *first-class*
+      (at:to-human *first-class* :timezone "Asia/Tokyo")
+      (at:to-human *first-class* :timezone "America/New_York"))
+#+END_SRC
+
+#+RESULTS:
+(@2026-03-09T09:30:00.000000Z "Mon, Mar 9, 2026 6:30 PM"
+ "Mon, Mar 9, 2026 5:30 AM")
+
+It is one moment, shown in two zones. The class is at 6:30 PM in Tokyo, and the student
+in New York joins at 5:30 AM. Send that student the whole list:
+
+#+BEGIN_SRC lisp :results output
+(dolist (class *classes*)
+  (write-line (at:to-human class :timezone "America/New_York")))
+#+END_SRC
+
+#+RESULTS:
+Mon, Mar 9, 2026 5:30 AM
+Mon, Mar 16, 2026 5:30 AM
+Mon, Mar 23, 2026 5:30 AM
+Mon, Mar 30, 2026 5:30 AM
+Mon, Apr 13, 2026 5:30 AM
+Mon, Apr 20, 2026 5:30 AM
+Mon, Apr 27, 2026 5:30 AM
+
+
+* What you have learned
+You made dates, moved them, looped over them, measured the time between them, marked
+them on a calendar, and printed them in two time zones.
+
+From here:
+
+- [[how-to/work-with-time-zones][How-to: Work with time zones]] keeps a weekly class at the same hour when the
+  clocks change.
+- [[how-to/test-code-that-asks-the-time][How-to: Test code that asks the time]] stops the clock.
+- [[explanation/moments-and-calendars][Explanation: Moments and calendars]] explains what a =toki= is.

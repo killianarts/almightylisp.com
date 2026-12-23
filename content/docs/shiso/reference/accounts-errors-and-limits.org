@@ -1,0 +1,334 @@
+#+TITLE: Accounts, Errors\\and Limits
+#+SUBTITLE: Users, sessions and guards, HTTP errors and their pages, and rate limits.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 4
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: how-to/let-people-sign-in how-to/look-after-a-busy-page
+
+* Users
+The names in the sections about users, sessions and guards are in the package =shiso/auth=. The package =shiso= exports them too, except =create-superuser=, =login-changeset=, =make-store=, =signup-changeset=, =superuser-error=, =user-last-login-at= and =user-password-hash=.
+
+Mount the module
+=shiso-auth= to get the pages =/login=, =/logout= and =/signup=.
+
+These came after 1.0.0 was tagged and are in the repository: rate limits, limits on failed
+sign-ins, sessions that expire, =*logout-url*=, =*session-keys-kept-at-login*=,
+=clear-expired-sessions=, =make-unusable-password=, =normalize-email=,
+=password-needs-rehash-p=, =update-session-auth-hash= and =usable-password-p=.
+
+** make-user
+#+BEGIN_NOTE Syntax
+~(make-user email plaintext-password &key (is-active t) is-staff password-hash)~
+#+END_NOTE
+Saves a new user with a hash of the password, and returns the user. To hash the password earlier,
+for example before a transaction, pass the result of =hash-password= as =:password-hash=.
+
+** create-superuser
+#+BEGIN_NOTE Syntax
+~(create-superuser &key email password (min-password-length 8))~
+#+END_NOTE
+Creates a staff user and returns it. Asks for the email address and the password when they aren't
+given. If a user has that address already, makes the user active staff and replaces the password.
+Signals =superuser-error= when the address or the password isn't acceptable.
+
+** authenticate
+#+BEGIN_NOTE Syntax
+~(authenticate email plaintext-password &key (rate-limit t) client-address)~
+#+END_NOTE
+Returns the active user with that address and password, or =nil=. It doesn't sign the user in. To
+do that, call =login-user=.
+
+Failed attempts are counted for the email address and for the client's address. Past a limit,
+=authenticate= signals =too-many-requests= without checking the password. The limits are the
+settings whose names begin with =:auth/login-=. With =:rate-limit nil=, nothing is counted.
+=:client-address= is the address of the current request unless you give another.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~user~ | The model of an account. |
+| ~(user-email user)~ | Returns the email address, which is also the name to sign in with. |
+| ~(user-is-active user)~ | Returns true when the user may sign in. |
+| ~(user-is-staff user)~ | Returns true when the user may open the admin. |
+| ~(user-last-login-at user)~ | Returns the time of the last sign-in, or =nil=. |
+| ~(user-password-hash user)~ | Returns the hash of the password. |
+| ~(find-user-by-email email)~ | Returns the user with that address in any letter case, or =nil=. |
+| ~(find-user-by-id id)~ | Returns the user with that id, or =nil=. |
+| ~(normalize-email email)~ | Returns the address as Shiso stores it: in lowercase, without surrounding spaces. |
+| ~(check-password user plaintext-password)~ | Returns true when the password is the user's. |
+| ~(set-password user plaintext-password)~ | Changes the password and saves the user. This signs the user out everywhere. See =update-session-auth-hash=. |
+| ~(hash-password plaintext)~ | Returns an Argon2id hash. A password can have at most 1024 characters. |
+| ~(verify-password plaintext hash)~ | Returns true when the hash was made from the password. |
+| ~(password-needs-rehash-p hash)~ | Returns true when =hash-password= would now use another algorithm or other parameters. |
+| ~(make-unusable-password)~ | Returns a string to store in place of a hash, for a user who can't sign in with a password. |
+| ~(usable-password-p hash)~ | Returns true when a password could match =hash=. |
+| ~(reset-login-attempts &key email ip)~ | Clears the failed sign-ins counted for an email address, a client's address or both. |
+| ~login-changeset~ | The changeset of the sign-in form. |
+| ~signup-changeset~ | The changeset of the sign-up form. |
+| ~superuser-error~ | The condition that =create-superuser= signals. |
+
+* Sessions
+A session ends 14 days after its last request, and at most 30 days after it began. The settings
+=:session/idle-timeout= and =:session/absolute-timeout= change these limits.
+
+** login-user
+#+BEGIN_NOTE Syntax
+~(login-user user)~
+#+END_NOTE
+Signs the user in to the current session and returns the user. The session gets a new id and a new
+CSRF token. Its values are removed, except those whose keys are in =*session-keys-kept-at-login*=.
+
+** session-value
+#+BEGIN_NOTE Syntax
+~(session-value key &optional default)~
+
+~(setf (session-value key) value)~
+#+END_NOTE
+Reads or stores a value in the current session. Returns a second value that is true when the key is
+present. Use keywords or strings as keys, and store numbers, strings, symbols and lists of them. To
+keep a record, store its id. Storing a value signals an error in a request without a session.
+
+** update-session-auth-hash
+#+BEGIN_NOTE Syntax
+~(update-session-auth-hash user)~
+#+END_NOTE
+Keeps the user signed in to the current session after =set-password=. Call it in a page where users
+change their own password. Their sessions on other devices end.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(current-user)~ | Returns the user who is signed in, or =nil=. |
+| ~(authenticatedp)~ | Returns true when a user is signed in. |
+| ~(logout-user)~ | Signs the user out and deletes the session. |
+| ~(delete-session)~ | Deletes the session: its values, its row in the database and the browser's cookie. |
+| ~(clear-expired-sessions)~ | Deletes the expired sessions from the database and returns how many there were. The command =clearsessions= calls it. |
+| ~*session-keys-kept-at-login*~ | The keys of the values that signing in keeps, such as =(:cart)=. The default is =nil=. |
+| ~(ensure-tables)~ | Creates the user and session tables when they are missing. |
+| ~(ensure-session-table &key connection)~ | Creates the session table when it is missing. Replaces the table of Shiso 1.0.0, so all users have to sign in again. |
+| ~(make-store)~ | Returns the Lack session store that keeps sessions in the database. |
+
+* Guards
+A guard decides who can call a controller. Give one to a route or a module as =:guard=.
+
+| Guard | Lets in |
+|---+---|
+| =(:require :login)= | Signed-in users. Others are redirected to =*login-url*= |
+| =(:require :staff)= | Signed-in staff. Other users get a 403 |
+| =(:require :anonymous)= | Visitors who aren't signed in. Others are redirected to =*post-login-redirect*= |
+| =(:require (:predicate function))= | Requests for which =function= returns true. It receives the user, or =nil=. Others get a 403 |
+
+** with-guard
+#+BEGIN_NOTE Syntax
+~(with-guard guard &body body)~
+#+END_NOTE
+Runs =body= if the guard allows the request. Otherwise returns the guard's response. Because it
+returns a response, make it the last form of the controller:
+
+#+BEGIN_SRC lisp
+(defun account-page ()
+  (shiso:with-guard (:require :login)
+    (shiso:http-response "Your account")))
+#+END_SRC
+
+=guard= isn't evaluated.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(login-required &body body)~ | Short for =with-guard= with =(:require :login)=. |
+| ~(staff-required &body body)~ | Short for =with-guard= with =(:require :staff)=. |
+| ~(guard-controller guard controller)~ | Returns a function that calls =controller= if the guard allows the request. |
+| ~(require-login controller)~ | Short for =guard-controller= with =(:require :login)=. |
+| ~(require-staff controller)~ | Short for =guard-controller= with =(:require :staff)=. |
+| ~(check-guard guard)~ | Returns =:allow= when the guard allows the current request, or the response to send. |
+| ~*login-url*~ | The path of the sign-in page, ="/login"=. |
+| ~*logout-url*~ | The path that the admin's sign-out button posts to, ="/logout"=. |
+| ~*post-login-redirect*~ | The path to go to after signing in, ="/"=. |
+
+* HTTP errors
+The names in this section are in the package =shiso/errors=. The package =shiso= exports them too, except =*allowed-methods*=, =*debug*=, =*render-around*=, =*route-describer*=, =debug-mode=, =editor-connected-p=, =local-request-p=, =log-error=, =not-found-mounts=, =render-error-response=, =signal-or-render= and =wrap-http-errors=.
+
+Signal one of these
+conditions anywhere in a request, and Shiso sends the page for its status.
+
+** Conditions
+
+| Condition               | Status | Parent              |
+|-------------------------+--------+---------------------|
+| =http-error=            | any    | =error=             |
+| =http-client-error=     | 4xx    | =http-error=        |
+| =bad-request=           | 400    | =http-client-error= |
+| =unauthorized=          | 401    | =http-client-error= |
+| =forbidden=             | 403    | =http-client-error= |
+| =not-found=             | 404    | =http-client-error= |
+| =method-not-allowed=    | 405    | =http-client-error= |
+| =too-many-requests=     | 429    | =http-client-error= |
+| =http-server-error=     | 5xx    | =http-error=        |
+| =internal-server-error= | 500    | =http-server-error= |
+
+| Name | Description |
+|------+-------------|
+| ~(http-error-status condition)~ | Returns the status. |
+| ~(http-error-message condition)~ | Returns the text for the visitor, or =nil=. |
+| ~(http-error-headers condition)~ | Returns the headers to send, a property list. |
+| ~(http-error-cause condition)~ | Returns the condition that caused it, or =nil=. |
+| ~(http-error-type condition)~ | Returns the problem type of a JSON response, or =nil=. |
+| ~(allowed-methods condition)~ | Returns the methods that the path accepts, for a 405. |
+| ~(retry-after condition)~ | Returns the seconds to wait, or =nil=, for a 429. |
+| ~(not-found-mounts condition)~ | Returns the mounted modules that had no route for the path, for a 404. |
+
+** abort-with
+#+BEGIN_NOTE Syntax
+~(abort-with status &key message headers allowed retry-after type)~
+#+END_NOTE
+Signals the HTTP error for =status=, from 400 to 599.
+
+| Option | Meaning |
+|---+---|
+| =:message= | Text for the default page and for JSON responses. It is shown only for a 4xx status |
+| =:headers= | More headers, a property list |
+| =:allowed= | For a 405, the methods to list in the =Allow= header |
+| =:retry-after= | For a 429, the seconds to send in the =Retry-After= header |
+| =:type= | A URI that identifies the problem in a JSON response, as RFC 9457 defines it |
+
+** define-error-page
+#+BEGIN_NOTE Syntax
+~(define-error-page status (condition) &body body)~
+#+END_NOTE
+Defines the page for a status such as =404=, for a class of them with =:4xx= or =:5xx=, or for every
+error with =t=. The most specific page is used. =body= returns a string of HTML, an almighty-html node
+or a Lack response.
+
+#+BEGIN_SRC lisp
+(shiso:define-error-page 404 (condition)
+  (or (shiso:http-error-message condition) "No such page."))
+#+END_SRC
+
+** condition-http-status
+#+BEGIN_NOTE Syntax
+~(condition-http-status condition)~
+#+END_NOTE
+Returns the status for a condition, or =nil= when it is unexpected. An unexpected condition is logged
+and becomes a 500. Define a method on it to give a condition of your own a status.
+
+** Restarts
+With the setting =:server/repl-debugger=, an unexpected error opens the debugger in SLY or SLIME with
+these restarts:
+
+| Name | Description |
+|------+-------------|
+| ~retry-request~ | Runs the request again. |
+| ~show-debug-page~ | Sends the debug page. |
+| ~show-error-page~ | Sends the page that visitors get. |
+
+** Variables
+| Name | Description |
+|------+-------------|
+| ~*debug*~ | =nil=, =t= or =:repl=. The default, =:settings=, uses the settings =:server/debugp= and =:server/repl-debugger=. |
+| ~*debug-404*~ | Whether debug mode lists the routes on a 404 page. Set it to =nil= to see your own page. |
+| ~*log-client-errors*~ | The 4xx responses to log: =nil= for none, =:internal-referer= for broken links on your own site, or =t= for all. A 5xx is always logged. |
+| ~*static-error-root*~ | The directory with =404.html=, =4xx.html= and =5xx.html=, sent when an error page fails. =nil= means =errors/= in the project's static directory. |
+| ~*prefer-static-5xx*~ | True to send those files for every 5xx. |
+| ~*fragment-p*~ | True while a page is made for an HTMX request, which needs only a part of a page. |
+| ~*error-pages*~ | The table of pages, by status. |
+| ~*allowed-methods*~ | The methods that routes accept for the current path. |
+| ~*render-around*~ | The function that error pages are rendered inside. |
+| ~*route-describer*~ | The function that lists the routes for the debug page. |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(remove-error-page status)~ | Removes the page for a status, a class or =t=. |
+| ~(find-error-page status)~ | Returns the function that makes the page for a status. |
+| ~(default-error-page condition)~ | Returns the built-in page. |
+| ~(render-error-response condition env)~ | Returns the response for an HTTP error. =env= can be =nil=. |
+| ~(signal-or-render condition env)~ | Signals the condition in a request. Outside of one, such as in a test, returns the response. |
+| ~(reason-phrase status)~ | Returns the standard text for a status, such as ="Not Found"=. |
+| ~(debug-mode)~ | Returns =nil=, =t= or =:repl= for the current request. |
+| ~(editor-connected-p)~ | Returns true when SLY or SLIME is connected. |
+| ~(local-request-p env)~ | Returns true when the request came directly from the same machine. |
+| ~(log-error condition env &optional backtrace note)~ | Writes an unexpected error to the log. |
+| ~(wrap-http-errors app)~ | The middleware that turns errors into responses. =start= adds it. |
+
+* Rate limits
+The names in this section are in the package =shiso/rate-limit=. The package =shiso= exports them too, except =*clock*=, =*env-function*=, =*rate-limits*=, =address-bucket=, =check-route-rate-limit=, =from-trusted-proxy-p=, =normalize-address=, =rate-limit-enabled-p=, =resolve-rate-limit= and =validate-rate-limit-spec=.
+
+** define-rate-limit
+#+BEGIN_NOTE Syntax
+~(define-rate-limit name rules)~
+#+END_NOTE
+Names a rate limit for the =:rate-limit= option of routes and modules. =rules= is one rule or a list of
+rules that all have to allow the request. It isn't evaluated.
+
+| Key | Meaning | Default |
+|---+---+---|
+| =:limit= | The largest number of requests | Required |
+| =:per= | The period: a number of seconds, =:second=, =:minute=, =:hour= or =:day= | Required |
+| =:by= | What to count by: =:ip=, =:user=, =:session= or a function of the Lack environment. A request for which the function returns =nil= isn't counted | =:ip= |
+| =:methods= | The methods to count: one such as =:post=, a list, or =:unsafe= for =POST=, =PUT=, =PATCH= and =DELETE= | All |
+| =:scope= | A string. Routes with the same scope share one count | The route |
+| =:message= | The text of the 429 page | =nil= |
+
+A route can also have a rule without a name, or a name with keys that replace the rule's, such as
+=(:signing :limit 5)=.
+
+** enforce-rate-limit
+#+BEGIN_NOTE Syntax
+~(enforce-rate-limit key &key limit per message (store *rate-limit-store*))~
+#+END_NOTE
+Counts one use of =key=, any string, and returns how many are left. Past the limit, signals
+=too-many-requests=. =:limit=, =:per= and =:message= are those of a rule.
+
+** check-rate-limit
+#+BEGIN_NOTE Syntax
+~(check-rate-limit key &key limit per (consume t) (store *rate-limit-store*))~
+#+END_NOTE
+Counts one use of =key= and returns three values: whether it is allowed, how many are left, and the
+seconds to wait when it isn't allowed. With =:consume nil=, it doesn't count the use.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(reset-rate-limit key &key (store *rate-limit-store*))~ | Clears the count of =key=. |
+| ~(clear-rate-limits &optional store)~ | Clears every count in =store=. Without it, clears those of routes and of failed sign-ins. |
+| ~(rate-limit-enabled-p)~ | Returns the setting =:rate-limit/enabled=. |
+| ~(find-rate-limit name)~ | Returns the rules of a named limit, or =nil=. |
+| ~(remove-rate-limit name)~ | Removes a named limit. |
+| ~*rate-limits*~ | The table of named limits. |
+| ~(client-address &optional env)~ | Returns the client's address, or =nil=. Uses a proxy's header only when =:server/trusted-proxies= lists the proxy. |
+| ~(normalize-address string)~ | Returns an IP address in its standard form, or =nil= when =string= isn't one. |
+| ~(address-bucket address)~ | Returns what an address is counted as. For IPv6, that is its /64 network. |
+| ~(resolve-rate-limit spec)~ | Returns the rules that a =:rate-limit= option stands for. |
+| ~(validate-rate-limit-spec spec)~ | Signals an error when =spec= can't be a =:rate-limit= option. |
+| ~(check-route-rate-limit spec scope &optional env)~ | Counts a request against a route's limit. |
+| ~*env-function*~ | The function that returns the current request's environment. |
+| ~*clock*~ | The function that returns the time in seconds. Bind it in tests. |
+
+** Stores
+Counts are kept in memory. To keep them elsewhere, for example in a database that several servers
+share, define a subclass of =rate-limit-store= with methods for these functions:
+
+| Name | Description |
+|------+-------------|
+| ~(store-hit store key limit window)~ | Counts a use if the limit allows it. Returns whether it did, how many are left, and a number of seconds. |
+| ~(store-peek store key limit window)~ | Returns the same values without counting. |
+| ~(store-record store key limit window)~ | Counts a use even past the limit. |
+| ~(store-release store key)~ | Removes the newest use. |
+| ~(store-reset store key)~ | Clears the count of =key=. |
+| ~(store-reset-prefix store prefix)~ | Clears the counts of the keys that start with =prefix=. |
+| ~(store-clear store)~ | Clears every count. |
+| ~(store-hit-all store entries)~ | Counts a use of each =(key limit window)=, or of none when one of them is past its limit. It has a default method. |
+| ~rate-limit-store~ | The base class of stores. |
+| ~memory-rate-limit-store~ | The store that keeps counts in memory. |
+| ~*rate-limit-store*~ | The store for routes and for your own keys. |
+| ~*login-rate-limit-store*~ | The store for failed sign-ins. |
+| ~(from-trusted-proxy-p env)~ | Returns true when a request came through a proxy that =:server/trusted-proxies= lists. |
+
+* See also
+- [[how-to/let-people-sign-in][How-to: Let people sign in]].
+- [[how-to/look-after-a-busy-page][How-to: Look after a busy page]].

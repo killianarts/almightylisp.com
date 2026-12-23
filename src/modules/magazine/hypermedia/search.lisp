@@ -14,6 +14,10 @@
 ;;;   Shift+Space      more of the text around that match, or less
 ;;;   Esc              close
 ;;;
+;;; It searches the articles and nothing else. The projects and the docs have
+;;; pages that list everything they hold (/projects, and each library's own),
+;;; and an article's sections are what the preview is made to show.
+;;;
 ;;; The search runs here, and so does the drawing. The palette is part of
 ;;; every page (render-search-palette) and htmx drives it. What is being
 ;;; searched for is in the address a control asks: /magazine/search with q,

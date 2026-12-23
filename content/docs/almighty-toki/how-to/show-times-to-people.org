@@ -1,0 +1,125 @@
+#+TITLE: Show Times\\to People
+#+SUBTITLE: Display "3 hours ago", format dates for forms and feeds, and print a month as an HTML calendar.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: reference/durations-and-calendars explanation/moments-and-calendars
+
+* Show how long ago something happened
+=diff-for-humans= compares a time with now, or with =:other=:
+
+#+BEGIN_SRC lisp
+(at:with-frozen-time ((at:toki 2026 3 14 :hour 12))
+  (mapcar #'at:diff-for-humans
+          (list (at:toki 2026 3 14 :hour 11 :minute 59 :second 30)
+                (at:toki 2026 3 14 :hour 9)
+                (at:toki 2026 3 16 :hour 12)
+                (at:toki 2025 3 1))))
+#+END_SRC
+
+#+RESULTS:
+("just now" "3 hours ago" "in 2 days" "1 year ago")
+
+=with-frozen-time= keeps the results on this page the same on any day. Leave it out in
+your program.
+
+For the length without a direction, add =:absolute t=:
+
+#+BEGIN_SRC lisp
+(at:diff-for-humans (at:toki 2026 3 14) :other (at:toki 2026 3 20) :absolute t)
+#+END_SRC
+
+#+RESULTS:
+"6 days"
+
+* Choose a format
+
+| Function     | For                                              |
+|--------------+--------------------------------------------------|
+| =to-human=   | Users who read English                           |
+| =to-date=    | A date column, or ~<input type="date">~          |
+| =to-iso=     | ~<input type="datetime-local">~                  |
+| =to-rfc3339= | JSON, Atom feeds, and other programs             |
+| =to-rfc1123= | HTTP headers and RSS                             |
+
+#+BEGIN_SRC lisp
+(let ((moment (at:toki 2026 3 14 :hour 9)))
+  (list (at:to-human moment) (at:to-date moment) (at:to-iso moment)
+        (at:to-rfc3339 moment) (at:to-rfc1123 moment)))
+#+END_SRC
+
+#+RESULTS:
+("Sat, Mar 14, 2026 9:00 AM" "2026-03-14" "2026-03-14T09:00:00"
+ "2026-03-14T09:00:00.000000Z" "Sat, 14 Mar 2026 09:00:00 +0000")
+
+For any other format, describe it as a list and use =format-timestring=, from
+=local-time=:
+
+#+BEGIN_SRC lisp
+(at:format-timestring nil (at:toki 2026 3 14)
+                      :format '(:day #\Space :long-month #\Space :year))
+#+END_SRC
+
+#+RESULTS:
+"14 March 2026"
+
+* Show how long something takes
+=in-words= formats a duration:
+
+#+BEGIN_SRC lisp
+(list (at:in-words (at:duration :hours 1 :minutes 30))
+      (at:in-words (at:toki- (at:toki 2026 3 14 :hour 5) (at:toki 2026 3 1))))
+#+END_SRC
+
+#+RESULTS:
+("1 hour 30 minutes" "13 days 5 hours")
+
+* Print a month in HTML
+=format-month-html= returns a table. These are its first four lines:
+
+#+BEGIN_SRC lisp :results output
+(with-input-from-string (html (at:format-month-html 2026 3))
+  (loop repeat 4 do (write-line (read-line html))))
+#+END_SRC
+
+#+RESULTS:
+<table class="month">
+<thead>
+<tr class="month-name"><th colspan="7">March 2026</th></tr>
+<tr><th class="mon">Mo</th><th class="tue">Tu</th><th class="wed">We</th><th class="thu">Th</th><th class="fri">Fr</th><th class="sat">Sa</th><th class="sun">Su</th></tr>
+
+To write your own markup, get the weeks as lists. A zero is a cell outside the month:
+
+#+BEGIN_SRC lisp
+(at:month-calendar 2026 3)
+#+END_SRC
+
+#+RESULTS:
+((0 0 0 0 0 0 1) (2 3 4 5 6 7 8) (9 10 11 12 13 14 15)
+ (16 17 18 19 20 21 22) (23 24 25 26 27 28 29) (30 31 0 0 0 0 0))
+
+* What goes wrong
+** The week starts on the wrong day
+Calendars start on Monday. To start on another day, pass =:firstweekday= or set
+=*first-weekday*=:
+
+#+BEGIN_SRC lisp
+(first (at:month-calendar 2026 3 :firstweekday :sunday))
+#+END_SRC
+
+#+RESULTS:
+(1 2 3 4 5 6 7)
+
+That affects only calendars. =start-of= always starts a week on Monday.
+
+** "3 hours ago" is out of date
+The text is correct when the page is generated. If the page is cached or stays open,
+send the date instead, and let a script in the browser generate the text.
+
+* See also
+- [[reference/durations-and-calendars][Reference: Durations and calendars]].
+- [[how-to/work-with-time-zones][How-to: Work with time zones]].

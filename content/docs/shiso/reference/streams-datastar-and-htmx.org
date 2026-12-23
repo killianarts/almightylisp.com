@@ -1,0 +1,219 @@
+#+TITLE: Streams, Datastar\\and HTMX
+#+SUBTITLE: Server-sent events, topics, and what Shiso knows about the two libraries that listen to them.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 5
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: how-to/update-open-pages explanation/what-happens-to-a-request
+
+* Server-sent events
+The names on this page aren't in the package =shiso=. Give their packages local nicknames. The names in this
+section are in the package =shiso/sse=. It has a class named =stream=, so don't =:use= it.
+
+A payload is a string in the format of server-sent events. =format-event= returns one, and so do the =format-=
+functions for Datastar and HTMX.
+
+** subscribe
+#+BEGIN_NOTE Syntax
+~(subscribe topic &key headers (compression :auto) on-connect on-disconnect initial-events broker env)~
+#+END_NOTE
+Returns a response that opens a stream and sends it everything published to =topic=. A topic is any value that
+=equal= can compare.
+
+| Option | Meaning |
+|---+---|
+| =:initial-events= | A list of payloads to send first |
+| =:on-connect= | A function of the stream to call when it opens |
+| =:on-disconnect= | A function of the stream to call when it closes |
+| =:headers= | More headers, a property list |
+| =:compression= | =:auto= to use the setting =:sse/compression=, or =:off=, =:zstd= or =:brotli= |
+
+** publish
+#+BEGIN_NOTE Syntax
+~(publish topic payload &key broker)~
+#+END_NOTE
+Sends a payload to every stream subscribed to =topic=. Returns the number of streams that received it.
+
+** publish-event
+#+BEGIN_NOTE Syntax
+~(publish-event topic &key data event id retry broker)~
+#+END_NOTE
+Does the same with the arguments of =format-event=.
+
+** with-stream
+#+BEGIN_NOTE Syntax
+~(with-stream (var &key headers (compression :auto) on-close env broker) &body body)~
+#+END_NOTE
+Returns a response that opens a stream, and runs =body= with =var= bound to it. =body= runs after the controller
+returns and after the request's transaction ends. The stream stays open until you call =close-stream=, the
+browser disconnects or the server stops. =body= can use the request and its language, but threads that it starts
+can't.
+
+** format-event
+#+BEGIN_NOTE Syntax
+~(format-event &key data event id retry)~
+#+END_NOTE
+Returns one event as a payload. =:event= is its name, =:id= sets the client's last event id, and =:retry= is
+how many milliseconds the client waits before it reconnects. =:data= is text, which can have several lines.
+
+** sse-response
+#+BEGIN_NOTE Syntax
+~(sse-response events &key (code 200) headers (compression :auto))~
+#+END_NOTE
+Returns a complete response with =events=, a payload or a list of them. The connection doesn't stay open.
+
+** Writing to a stream
+| Name | Description |
+|------+-------------|
+| ~(send-event stream &key data event id retry)~ | Sends an event. The arguments are those of =format-event=. |
+| ~(send-raw stream payload)~ | Sends a payload. |
+| ~(send-comment stream text)~ | Sends a comment, which clients ignore. |
+| ~(format-comment text)~ | Returns a comment as a payload. |
+| ~(close-stream stream)~ | Sends what is queued and ends the response. |
+| ~(stream-open-p stream)~ | Returns true while the stream accepts events. |
+| ~(subscribe-stream stream topic)~ | Subscribes an open stream to another topic. |
+| ~(unsubscribe stream &optional topic)~ | Unsubscribes it from a topic, or from all of them. |
+| ~(wait-until-closed stream &optional timeout)~ | Waits until the stream closes, or for =timeout= seconds. |
+| ~(stream-encoding stream)~ | Returns its compression, or =nil=. |
+| ~stream~ | The class of streams. |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(subscriber-count topic &key broker)~ | Returns the number of streams subscribed to a topic. |
+| ~(stream-count &key broker)~ | Returns the number of open streams. |
+| ~(close-all-streams &key broker)~ | Closes every open stream. |
+| ~(ping-all-streams)~ | Sends a comment to every stream, which finds the ones whose browser has disconnected. |
+| ~(open-stream function &key headers (compression :auto) on-close env broker)~ | Does what =with-stream= does, with a function of the stream. |
+| ~(attach-writer writer &key topics broker)~ | Makes a stream that writes with a function, for tests. |
+| ~broker~ | The class that connects topics and streams. |
+| ~(make-broker &optional name)~ | Returns a separate broker, for tests. |
+| ~*broker*~ | The broker used unless you pass another. |
+| ~(capture-special symbol)~ | Makes the value of a special variable in the request visible to the body of its stream. |
+| ~*env-function*~ | The function that returns the current request's environment. |
+| ~(negotiate-encoding env requested)~ | Returns the compression to use for a request, or =nil=. |
+| ~*encoding-preference*~ | The order in which =:auto= tries the compressions. |
+| ~(register-encoder encoding token maker)~ | Adds a compression. |
+
+* Datastar
+The names in this section are in the package =shiso/datastar=. =elements= is an almighty-html node, a string of
+HTML or a list of them.
+
+** publish-elements
+#+BEGIN_NOTE Syntax
+~(publish-elements topic elements &key broker mode selector use-view-transition namespace id retry)~
+#+END_NOTE
+Changes the elements of every page that is subscribed to =topic=. Returns the number of streams that received
+the event.
+
+| Option | Meaning |
+|---+---|
+| =:mode= | Where the elements go, from the next table. The default is =:outer= |
+| =:selector= | A CSS selector for the target. =:outer= and =:replace= can find it by the id of the element |
+| =:use-view-transition= | True to animate the change with the browser's view transitions |
+| =:namespace= | =:svg= or =:mathml= for elements that aren't HTML |
+| =:id=, =:retry= | As for =format-event= |
+
+| Mode | Meaning |
+|---+---|
+| =:outer= | Changes the target into the new element, and keeps what is the same |
+| =:inner= | Changes the content of the target in the same way |
+| =:replace= | Replaces the target |
+| =:prepend= | Adds the elements at the start of the target |
+| =:append= | Adds the elements at the end of the target |
+| =:before= | Adds the elements before the target |
+| =:after= | Adds the elements after the target |
+| =:remove= | Removes the target |
+
+** datastar-response
+#+BEGIN_NOTE Syntax
+~(datastar-response &rest payloads)~
+#+END_NOTE
+Returns a complete response with the payloads. Each is the result of one of the =format-= functions below.
+
+** with-signals
+#+BEGIN_NOTE Syntax
+~(with-signals ((var name &optional default)…) &body body)~
+#+END_NOTE
+Binds each variable to a signal that the request sent. =name= is a string, and can be a path such as
+="user.email"=. For example, =(with-signals ((title "title") (page "page" 1)) …)= binds =title= and =page=.
+
+** Other names
+In this table, /options/ are the keyword arguments of the =format-= function for the same kind of change.
+
+| Name | Description |
+|------+-------------|
+| ~(format-patch-elements elements &key mode selector use-view-transition namespace id retry)~ | Returns the payload that =publish-elements= sends. |
+| ~(format-patch-signals signals &key only-if-missing id retry)~ | Returns a payload that changes the page's signals. =signals= is a property list or a hash table. |
+| ~(format-execute-script script &key (auto-remove t) attributes id retry)~ | Returns a payload that runs JavaScript in the page. |
+| ~(publish-signals topic signals &rest options)~ | Changes the signals of every page subscribed to =topic=. |
+| ~(publish-script topic script &rest options)~ | Runs JavaScript in those pages. |
+| ~(patch-elements stream elements &rest options)~ | Changes the elements of one page. |
+| ~(patch-signals stream signals &rest options)~ | Changes the signals of one page. |
+| ~(execute-script stream script &rest options)~ | Runs JavaScript in one page. |
+| ~(read-signal name &optional default request)~ | Returns the value of a signal that the request sent. |
+| ~(read-signals &optional request)~ | Returns all of them as a hash table. |
+| ~(datastar-request-p &optional request)~ | Returns true when Datastar sent the request. |
+| ~(to-json value)~ | Returns =value= as JSON. The keyword =:user-name= becomes ="userName"=. |
+| ~+patch-modes+~ | The list of modes. |
+
+* HTMX
+The names in this section are in the package =shiso/htmx=.
+
+** htmx-response
+#+BEGIN_NOTE Syntax
+~(htmx-response body &key (code 200) headers redirect refresh location push-url replace-url retarget reswap reselect trigger trigger-after-settle trigger-after-swap (vary t))~
+#+END_NOTE
+Returns an HTML response with HTMX's headers. =body= is a string of HTML, an almighty-html node, or =nil= to
+send only headers.
+
+| Option | Meaning |
+|---+---|
+| =:redirect= | A URL to open with a full page load |
+| =:refresh= | True to reload the page |
+| =:location= | A URL to load without a full page load: a string, or =(:path "/items" :target "#main")= |
+| =:push-url=, =:replace-url= | The URL to show in the address bar, or =:false= |
+| =:retarget=, =:reswap=, =:reselect= | Values to use in place of the element's =hx-target=, =hx-swap= and =hx-select= |
+| =:trigger=, =:trigger-after-settle=, =:trigger-after-swap= | Events to trigger in the page: a name, a list of names, or a property list of names and details |
+| =:vary= | Whether caches store the fragment separately from the full page |
+
+** publish-event
+#+BEGIN_NOTE Syntax
+~(publish-event topic event-name html &key id retry broker)~
+#+END_NOTE
+Sends HTML to every page subscribed to =topic=. An element whose =sse-swap= is =event-name= receives it.
+Returns the number of streams that received it.
+
+** Other names
+In each function, =request= is the current request unless you give another.
+
+| Name | Description |
+|------+-------------|
+| ~(format-sse-event event-name html &key id retry)~ | Returns the payload that =publish-event= sends. |
+| ~(send-event stream event-name html &key id retry)~ | Sends it to one page. |
+| ~(close-sse stream close-event-name &optional html)~ | Tells HTMX to stop listening, and closes the stream. =close-event-name= is the element's =sse-close=. |
+| ~(htmx-redirect url)~ | Returns a response that opens a URL with a full page load. |
+| ~(htmx-refresh)~ | Returns a response that reloads the page. |
+| ~(htmx-stop-polling &optional body)~ | Returns a response that stops an element's polling. |
+| ~+stop-polling+~ | The status that does this, 286. |
+| ~(htmx-request-p &optional request)~ | Returns true when HTMX sent the request. |
+| ~(htmx-boosted-p &optional request)~ | Returns true when it came from a link or form with =hx-boost=. |
+| ~(htmx-history-restore-p &optional request)~ | Returns true when HTMX needs the full page to restore its history. |
+| ~(htmx-current-url &optional request)~ | Returns the URL of the page that sent the request, or =nil=. |
+| ~(htmx-prompt &optional request)~ | Returns what the user typed in an =hx-prompt= dialog, or =nil=. |
+| ~(htmx-target &optional request)~ | Returns the id of the target, or =nil=. |
+| ~(htmx-trigger &optional request)~ | Returns the id of the element that sent the request, or =nil=. |
+| ~(htmx-trigger-name &optional request)~ | Returns the =name= of that element, or =nil=. |
+
+* Compression
+The package =shiso/compression= compresses streams when the setting =:sse/compression= isn't =:off=.
+
+| Name | Description |
+|------+-------------|
+| ~(compress-octets octets encoding)~ | Returns the octets compressed with =:zstd= or =:brotli=. |
+
+* See also
+- [[how-to/update-open-pages][How-to: Update open pages]].

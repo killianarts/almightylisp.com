@@ -1,0 +1,145 @@
+#+TITLE: Where a\\Value Comes\\From
+#+SUBTITLE: A setting can get its value from seven sources, checked in one fixed order. The order follows from a simple rule: the closer a source is to the person running the program, the more it counts.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: tutorials/settings-for-a-small-program reference/settings-and-loading
+
+* The order
+A setting's value is the first one found, going down this table.
+=setting-source= returns the name in the first column:
+
+| Source                 | Who put it there                                              |
+|------------------------+---------------------------------------------------------------|
+| =:session=             | You, in this run: =(setf setting)=, or =:overrides=           |
+| =:environment=         | Whoever started the program, in its environment               |
+| =:dotenv=              | A developer, in the =.env= file on their own machine          |
+| =:project=             | The project, in a =configure= form                            |
+| =:environment-default= | The setting's author, with =per-environment=                  |
+| =:computed=            | The setting's author, as a function                           |
+| =:default=             | The setting's author, as a plain value                        |
+
+The last three are one place, the =:default= option, named by how it was
+written. Read from the bottom, each source knows more about the running program
+than the one below it. A module's author writes a default that suits most
+projects. The project overrides it for its own needs. A developer overrides that
+for one machine. The operator sets the environment of the machine the program
+runs on. And you, at the REPL, can see the program as it runs.
+
+#+BEGIN_SRC lisp
+(settei:define-setting :server/port settei:integer-setting
+  "The port to listen on."
+  :default 5000)
+
+(defun port-and-source ()
+  (list (settei:setting :server/port) (settei:setting-source :server/port)))
+
+(flet ((fake-environment (name)
+         (when (string= name "SERVER_PORT") "7000")))
+  (list
+   (progn (settei:load-settings :environment :development :dotenv nil)
+          (port-and-source))
+   (progn (settei:configure :server/port 6000)
+          (port-and-source))
+   (progn (settei:load-settings :environment :development
+                                :dotenv '(("SERVER_PORT" . "6500")))
+          (port-and-source))
+   (progn (settei:load-settings :environment :development
+                                :dotenv '(("SERVER_PORT" . "6500"))
+                                :getenv #'fake-environment)
+          (port-and-source))
+   (progn (setf (settei:setting :server/port) 8000)
+          (port-and-source))))
+#+END_SRC
+
+#+RESULTS:
+((5000 :DEFAULT) (6000 :PROJECT) (6500 :DOTENV) (7000 :ENVIRONMENT)
+ (8000 :SESSION))
+
+An empty variable counts as one that isn't set. A line that
+reads ~SERVER_PORT=~ falls through to the next source.
+
+* Setting and unsetting
+Setting a value in a session doesn't erase the others. It takes precedence over
+them, and =setting-unset= removes it:
+
+#+BEGIN_SRC lisp
+(list (settei:setting-unset :server/port)
+      (settei:setting-source :server/port))
+#+END_SRC
+
+#+RESULTS:
+(7000 :ENVIRONMENT)
+
+This is why =reload-settings= can read the environment and the =.env= file
+again without losing what you typed: session values are carried over.
+
+* Why everything is read at once
+A setting could be checked when it is first used. Many programs do that by
+calling =getenv= in the middle of a function. The problem is when that
+function runs. It may be a week after the program started, when a user asks for a
+password reset and the mail key turns out to be missing.
+
+=load-settings= reads every definition there is, before the program does
+anything else. A program that has started is then a program whose settings
+have been checked.
+
+The new values also replace the old ones only when all of them have been
+checked. A failed reload leaves the running program as it was.
+
+* Defaults that depend on other settings
+A default can be a function of the configuration:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :site/origin settei:string-setting
+  "The site's URL."
+  :default (lambda (configuration)
+             (format nil "http://localhost:~d"
+                     (settei:setting :server/port configuration))))
+
+(list (settei:setting :site/origin)
+      (progn (setf (settei:setting :server/port) 9000)
+             (settei:setting :site/origin)))
+#+END_SRC
+
+#+RESULTS:
+("http://localhost:7000" "http://localhost:9000")
+
+The second value followed the port. Values are cached once they are computed. A
+change clears the computed ones, so the next read computes them again.
+
+* One value for the program, another for a thread
+The loaded settings are in one global object, the value of =*configuration*=.
+Every thread sees it, so a change at the REPL reaches a server's request
+threads.
+
+=with-settings= binds a changed copy for the length of its body, in one
+thread:
+
+#+BEGIN_SRC lisp
+(list (settei:with-settings (:server/port 1234)
+        (settei:setting :server/port))
+      (settei:setting :server/port))
+#+END_SRC
+
+#+RESULTS:
+(1234 9000)
+
+That is what a test wants, when it calls the code itself. A test that sends a
+request to a running server is talking to another thread, which still has the
+program's settings.
+
+* A built program loads its own settings
+An SBCL image can be saved with settings already loaded, and they would be the
+build machine's. So when a saved image starts, the library forgets what was
+loaded and takes the environment to be =:production=, unless the variable says
+otherwise. In a program like that, reading a setting before =load-settings= is
+an error. In development, it loads them for you.
+
+* See also
+- [[reference/settings-and-loading][Reference: Settings and loading]].
+- [[how-to/change-settings-by-environment][How-to: Change settings by environment]].

@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 1
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
@@ -112,6 +113,8 @@ loads itself the first time it is used.
 =builder= drops any middleware form whose value is =nil=. That turns a
 middleware on or off with an ordinary condition:
 
+# RUN: (defvar *debug* nil)
+
 #+BEGIN_SRC lisp
 (lack:builder
  (when *debug* :accesslog)
@@ -141,5 +144,5 @@ middleware on or off with an ordinary condition:
   old value and puts it back when the mounted module doesn't answer.
 
 * See also
-- Reference: Builder and components lists every form =builder= accepts.
-- Explanation: Apps, middleware and the env.
+- [[reference/builder-and-components][Reference: Builder and components]] lists every form =builder= accepts.
+- [[explanation/apps-middleware-and-the-env][Explanation: Apps, middleware and the env]].

@@ -1,11 +1,11 @@
 #+TITLE: Almighty Docs
 
-Documentation for Common Lisp libraries, written in the four kinds Diataxis
-names. Each library has a folder, and each kind has a folder inside it:
+Documentation for Common Lisp libraries, in the four kinds of Diataxis. Each library
+has a folder, and each kind has a folder inside it:
 
 #+BEGIN_EXAMPLE
-local-time/
-  library.org        the library: code, title, summary, version
+shiso/
+  library.org        the library: its details, and the text of its page
   tutorials/         learn, by building something
   how-to/            get one task done
   reference/         look something up
@@ -14,53 +14,138 @@ lack/
   ...
 #+END_EXAMPLE
 
-Nothing reads this folder yet. The site's test page for the docs
-(=/docs/lab=) has its own copy of one guide written out in Lisp.
-These files are the content for the docs module when it exists.
+The magazine module serves them. =/projects= lists our own libraries, each with
+a page at =/projects/NAME=. Other libraries have their page at
+=/docs/NAME=. The pages of both are at =/docs/NAME/KIND/PAGE=. Save a file, and
+the next request shows it.
 
 * The files
 
 A page is an org file written as =content/magazine/WRITING.org= describes:
-the same header, sections, inline markup, notes, code blocks and tables.
-Two header lines are new:
+the same header, sections, inline markup, notes, code blocks and tables. These
+header lines are the docs' own:
 
-| Line           | What it does                                                    |
+| Line           | Meaning                                                         |
 |----------------+-----------------------------------------------------------------|
-| =#+LIBRARY:=   | The library the page belongs to: the name of its folder.        |
-| =#+VERIFIED:=  | The versions the page's code was run against.                   |
+| =#+LIBRARY:=   | The name of the library's folder. Required.                     |
+| =#+TYPE:=      | Tutorial, How-to, Reference or Explanation, to match its folder. Required. |
+| =#+NUMBER:=    | Its position among the pages of its kind: 1, 2, 3, with no gaps. Required. |
+| =#+VERIFIED:=  | The versions that the page's code was run with. Required.       |
+| =#+RELATED:=   | Related pages, as =kind/page= with spaces between. Optional.    |
 
-=library.org= in each folder describes the library, as =series.org= does a
-series: its code, title, summary, version and where its source is.
+=#+TITLE:=, =#+SUBTITLE:=, =#+AUTHOR:= and =#+DATE:= are required too.
 
-=#+TYPE:= is one of Tutorial, How-to, Reference or Explanation, and matches
-the folder the file is in.
+** library.org
+
+It describes the library. For a project, it also has sections, which are the text of the
+project's page. For another library, it has only these lines.
+
+| Line           | Meaning                                                            |
+|----------------+--------------------------------------------------------------------|
+| =#+CODE:=      | Two letters for the serial numbers of its pages. No other library can have the same. |
+| =#+TITLE:=     | The library's name.                                                |
+| =#+SUMMARY:=   | A sentence for its card and for search engines.                    |
+| =#+PROJECT:=   | For our own libraries, the position on =/projects=.                |
+| =#+HEADLINE:=, =#+SUBTITLE:= | The page's headline, and the text beside it.         |
+| =#+VERSION:=, =#+STATUS:= | The version, and how stable it is in a few words.       |
+| =#+PLATFORMS:=, =#+NEEDS:= | What it runs on, and what it requires.                 |
+| =#+LICENSE:=, =#+SOURCE:= | Its license, and the URL of its source.                 |
+| =#+ROADMAP:=   | The URL of its roadmap. Leave it out when there isn't one.         |
+| =#+VERIFIED:=  | The versions that the code on the page was run with.               |
+
+Every library requires =CODE=, =TITLE=, =SUMMARY=, =VERSION= and =SOURCE=. A project also
+requires =HEADLINE=, =SUBTITLE=, =LICENSE=, =PLATFORMS=, =NEEDS= and =VERIFIED=. =STATUS= and
+=ROADMAP= are always optional.
+
+* Links
+
+| Link                                 | Goes to                                 |
+|--------------------------------------+-----------------------------------------|
+| =[[how-to/send-a-message][...]]=     | A page of the same library              |
+| =[[lack/how-to/write-a-middleware][...]]= | A page of another                  |
+| =[[*What goes wrong][...]]=          | A heading on this page                  |
+| =[[/projects/shiso][...]]=, =[[/docs/lack][...]]= | A library's page           |
+
+Reading a page signals an error when one of the first three kinds of link has no target, or
+when =/projects/NAME= or =/docs/NAME= names a library that isn't here.
+
+* Voice and titles
+- Write American English, and use exact technical words: user, widget, item, text, padding.
+- Welcome readers who are new to Lisp, and never criticize another project.
+- In a title, capitalize every word except /a/, /an/, /the/, /and/, /or/, /but/, /to/, /in/, /of/, /for/,
+  /by/, /at/ and /on/. Always capitalize the first and last word. A =\\= starts a new line and
+  doesn't change this rule. Write a library's name as the library does.
+- Capitalize only the first word of a heading inside a page.
+- Write a key feature as =*Label.*= and then a full sentence.
+- Write reference entries by hand. Give the syntax with lowercase names, then sentences that
+  start with a verb, such as "Returns" or "Signals". Put options in a table. Don't paste
+  docstrings.
+- Wrap text that has ="=, =/= or an equals sign in it as code, or Org may read it as markup.
+  Use =~= around code that has an equals sign.
 
 * Which kind a page is
 
-| The reader wants to...       | Kind        | The page                                              |
+| The reader wants to          | Kind        | The page                                              |
 |------------------------------+-------------+-------------------------------------------------------|
 | learn, by building something | Tutorial    | Chooses the example, shows every step and its result. |
 | get one task done            | How-to      | Assumes the basics, gives the steps, then what goes wrong. |
-| look something up            | Reference   | Complete and terse, in the order the code has it.     |
-| understand how or why        | Explanation | Builds a model and tests it. Tells no one what to do. |
+| look something up            | Reference   | Lists everything the library exports, in short entries. |
+| understand how or why        | Explanation | Explains how it works and why. Gives no instructions. |
 
-Keep them apart. A how-to that stops to explain sends the reader to the
-explanation with a link. A reference entry has no story.
+Keep the kinds separate. When a how-to needs a long explanation, link to an explanation page.
 
 * Every block is run
 
-A source block with a =#+RESULTS:= under it shows what that code printed.
-Every one in this folder was run on SBCL 2.6.3 against the libraries vendored
-in this project: local-time 1.0.6 and Lack 0.3.0. A block with no result
-under it was run too, unless it starts a server, is quoted from another
-project, or is a pattern with a name of your own to fill in.
+The =#+RESULTS:= under a source block shows what the code returned or printed. A block
+without results was run too, unless it is a shell block or its caption says what it needs. Run a page with
+=dev/run-docs.lisp= after you edit it. The comment at the top of that file has the command.
+It runs the blocks in order in a new Lisp, replaces the text under each =#+RESULTS:=, and
+exits with status 1 when a block fails or causes a warning. To get a result for a block, write
+an empty =#+RESULTS:= under it. These mark a block:
+
+| On the page                  | Meaning                                               |
+|------------------------------+-------------------------------------------------------|
+| =:results output=             | The result is what the block printed                 |
+| =:results error=              | The result is the condition it signals               |
+| =:needs "a window"=          | The block is compiled but not run. The page shows "Needs a window" above it |
+| ~# RUN: (form)~              | The form is run there and not shown                   |
+
+Use a =# RUN:= line to set up what the reader already has, such as a package, or to check a
+statement in the text. If it changes a result that readers see, tell them about it in the text.
+
+Some folders have a Lisp file for those lines to load. =practice-server.lisp= in
+=almighty-smtp= is a local mail server, =visitor.lisp= in =shiso= submits forms like a
+browser, and =windowless.lisp= in =almighty-bolt= runs an app without a window. They aren't
+part of the site.
+
+A shell block runs only if it has =:results output=.
+
+You can run pages at the same time, except those that open the same port.
+
+The pages about our own libraries were run on SBCL 2.6.10 with the versions that they
+name. The pages about local-time and Lack were run on SBCL 2.6.3 with the copies in
+this project's =vendored= folder: local-time 1.0.6 and Lack 0.3.0. They give the same
+results on SBCL 2.6.10. The system =lack-test= also needs =cl-cookie=, which isn't in
+that folder.
+
+Some results on those pages were shortened by hand, for example to leave out extra return
+values. Run a copy of the page and compare the results, because =dev/run-docs.lisp= would
+replace them with the full output. It also reports the unused variables in the Lack examples,
+and the block that starts Clack.
 
 local-time prints a timestamp in =*default-timezone*=. The local-time pages
-set it to UTC first, so their results read the same on any machine.
+set it to UTC first, so that their results are the same on any machine.
 
 * What is here
 
-| Library    | Tutorials | How-to | Reference | Explanation |
-|------------+-----------+--------+-----------+-------------|
-| local-time |         1 |      3 |         1 |           1 |
-| Lack       |         1 |      3 |         1 |           1 |
+| Library | Tutorials | How-to | Reference | Explanation |
+|---------+-----------+--------+-----------+-------------|
+| shiso           | 1 | 3 | 6 | 1 |
+| almighty-bolt   | 1 | 3 | 3 | 1 |
+| almighty-html   | 1 | 3 | 2 | 1 |
+| almighty-smtp   | 1 | 3 | 2 | 1 |
+| almighty-email  | 1 | 3 | 2 | 1 |
+| almighty-toki   | 1 | 3 | 2 | 1 |
+| almighty-settei | 1 | 3 | 2 | 1 |
+| local-time      | 1 | 3 | 1 | 1 |
+| lack            | 1 | 3 | 1 | 1 |

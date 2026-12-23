@@ -1,0 +1,137 @@
+#+TITLE: Work With\\Time Zones
+#+SUBTITLE: Read a time in the user's own zone, show it in another, and keep a meeting at 9:00 AM when the clocks change.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: reference/dates-and-times explanation/moments-and-calendars
+
+* Read a local time
+A form sends "March 14, 9:30 AM", and you know that the user is in Tokyo. Name the zone
+when you make the =toki=:
+
+#+BEGIN_SRC lisp
+(at:toki 2026 3 14 :hour 9 :minute 30 :timezone "Asia/Tokyo")
+#+END_SRC
+
+#+RESULTS:
+@2026-03-14T00:30:00.000000Z
+
+A string with an offset doesn't need a zone:
+
+#+BEGIN_SRC lisp
+(at:ensure-toki (at:parse-timestring "2026-03-14T09:30:00+09:00"))
+#+END_SRC
+
+#+RESULTS:
+@2026-03-14T00:30:00.000000Z
+
+Store the result. It is a moment, and it is the same moment in every zone.
+
+* Show it in another zone
+The functions that format a date or read its year, month, day or hour take
+=:timezone=:
+
+#+BEGIN_SRC lisp
+(let ((moment (at:toki 2026 3 14 :hour 9 :timezone "Asia/Tokyo")))
+  (list (at:to-human moment :timezone "Europe/London")
+        (at:day moment :timezone "America/New_York")))
+#+END_SRC
+
+#+RESULTS:
+("Sat, Mar 14, 2026 12:00 AM" 13)
+
+* Set the zone for a whole block
+In a request handler, set the user's zone once:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("America/New_York")
+  (let ((opening (at:toki 2026 7 1 :hour 9)))
+    (list (at:to-human opening)
+          (at:to-rfc3339 opening)
+          (at:to-human (at:end-of opening :week)))))
+#+END_SRC
+
+#+RESULTS:
+("Wed, Jul 1, 2026 9:00 AM" "2026-07-01T09:00:00.000000-04:00"
+ "Sun, Jul 5, 2026 11:59 PM")
+
+This is also how to set the zone for functions that don't take =:timezone=, such as
+=add=, =same-day?=, =today?= and =span=.
+
+Outside the block, the zone is UTC, whatever the machine's own setting is. A program
+therefore behaves the same on your laptop and on the server.
+
+* Keep a meeting at the same hour
+New York changes its clocks on March 8, 2026. On that date, one day later and 24 hours
+later are different times:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("America/New_York")
+  (let ((meeting (at:toki 2026 3 7 :hour 9)))
+    (list (at:to-human (at:add meeting :days 1))
+          (at:to-human (at:add meeting :hours 24)))))
+#+END_SRC
+
+#+RESULTS:
+("Sun, Mar 8, 2026 9:00 AM" "Sun, Mar 8, 2026 10:00 AM")
+
+Use days, weeks and months for appointments, and hours for elapsed time. Set the zone
+first, because UTC never changes its clocks.
+
+* What goes wrong
+** A time that doesn't exist
+When clocks go forward, an hour is skipped. A time in that hour becomes one hour later:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("America/New_York")
+  (at:to-human (at:toki 2026 3 8 :hour 2 :minute 30)))
+#+END_SRC
+
+#+RESULTS:
+"Sun, Mar 8, 2026 3:30 AM"
+
+** A time that happens twice
+When clocks go back, an hour repeats. You get the second one:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("America/New_York")
+  (at:to-rfc3339 (at:toki 2026 11 1 :hour 1 :minute 30)))
+#+END_SRC
+
+#+RESULTS:
+"2026-11-01T01:30:00.000000-05:00"
+
+To choose the first one, parse a string that includes its offset, =-04:00=.
+
+** A date is off by one day
+Midnight in Tokyo is still the previous day in UTC. Print a date in the zone you made it
+in:
+
+#+BEGIN_SRC lisp
+(let ((birthday (at:toki 2026 3 14 :timezone "Asia/Tokyo")))
+  (list (at:to-date birthday)
+        (at:to-date birthday :timezone "Asia/Tokyo")))
+#+END_SRC
+
+#+RESULTS:
+("2026-03-13" "2026-03-14")
+
+** The zone name is unknown
+Zone names come from the IANA database, such as =Europe/Paris=. Any other name signals
+an error:
+
+#+BEGIN_SRC lisp :results error
+(at:toki 2026 3 14 :timezone "Paris")
+#+END_SRC
+
+#+RESULTS:
+SIMPLE-ERROR:
+Unknown timezone: Paris
+
+* See also
+- [[reference/dates-and-times][Reference: Dates and times]].
+- [[explanation/moments-and-calendars][Explanation: Moments and calendars]].

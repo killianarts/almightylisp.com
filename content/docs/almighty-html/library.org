@@ -1,0 +1,124 @@
+#+CODE: HM
+#+TITLE: almighty-html
+#+PROJECT: 3
+#+HEADLINE: HTML You\\Can Take\\Apart
+#+SUBTITLE: Write HTML and SVG as Lisp, and define your own tags. Text is escaped, components take children, and a page is an object until you render it.
+#+SUMMARY: HTML and SVG as s-expressions, with components that take props and children, safe escaping, streaming, and a parser that turns HTML files into Lisp.
+#+VERSION: 2.0.0
+#+STATUS: Stable
+#+PLATFORMS: Developed on SBCL
+#+NEEDS: UIOP only
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+
+* What it is
+almighty-html has two main macros. =</>= turns a form into HTML, and
+=define-component= defines your own tag. If you know React's JSX, you know the
+idea. The difference is that Lisp needs no new syntax: a tag is a list, like
+everything else.
+
+This site is written with it. It began as Akira Tempaku's =hsx=, which began
+as Bo Yao's [[https://github.com/ailisp/flute][flute]].
+
+* Install
+Clone the repository where ASDF looks for systems, and load it. It has no other
+dependencies:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-html ~/common-lisp/almighty-html
+#+END_SRC
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-html")
+#+END_SRC
+
+* At a glance
+#+BEGIN_SRC lisp :results output
+(defpackage :shop
+  (:use :cl)
+  (:import-from :almighty-html #:</> #:define-component #:clsx))
+
+(in-package :shop)
+
+(define-component card (&key title sale children)
+  (</>
+    (section :class (clsx "card" (when sale "on-sale"))
+      (h2 title)
+      children)))
+
+(almighty-html:render-to-stream
+ (</>
+   (card :title "Tea & coffee" :sale t
+     (ul
+       (loop for item in '("Sencha" "Mocha")
+             collect (</> (li item))))))
+ *standard-output* :pretty t)
+#+END_SRC
+
+#+RESULTS:
+<section class="card on-sale">
+  <h2>Tea &amp; coffee</h2>
+  <ul>
+    <li>Sencha</li>
+    <li>Mocha</li>
+  </ul>
+</section>
+
+* Key features
+- *HTML and SVG tags.* Every tag works inside =</>=, with attributes as keywords.
+- *Components.* They take props and children, and you use them like any tag. There
+  is no required name or prefix.
+- *Ordinary Lisp.* Use =if=, =loop= or your own functions anywhere. =nil= renders
+  nothing.
+- *Escaping by default.* Text and attributes are escaped. =raw!= is for HTML you
+  trust.
+- *Elements as objects.* You can store them, pass them to functions and test them
+  before you render them.
+- *Strings or streams.* The output can be compact or indented.
+- *Custom objects.* A method on =render-almighty-object= defines how your own class
+  renders.
+- *HTML conversion.* =convert-html-to-almighty= turns a well-formed HTML file into
+  almighty-html forms.
+
+Some limits: it doesn't validate your HTML, so a misspelled attribute is written as
+you spelled it. There are no separate template files for designers who don't write
+Lisp. And the parser behind =convert-html-to-almighty= expects well-formed HTML. It
+doesn't add missing end tags, it needs quotes around attribute values that contain
+a slash, and it drops comments and doctypes from the Lisp it writes. The
+[[reference/html-parser][parser reference]] has the details.
+
+* Beside other Common Lisp libraries
+
+| Library       | You write              | Your own tags                              | Known for                                    |
+|---------------+------------------------+--------------------------------------------+----------------------------------------------|
+| almighty-html | S-expressions          | =define-component=, with props and children | Pages as objects                            |
+| Spinneret     | S-expressions          | =deftag=, a macro                          | Readable output and warnings about bad HTML  |
+| cl-who        | S-expressions          | Lisp functions and macros                  | Its small size and wide use                  |
+| Djula         | Template files         | Custom tags and filters                    | Django's templates, inherited blocks         |
+
+- Choose *Spinneret* for warnings about unknown tags and attributes at compile
+  time. It can also generate HTML from Parenscript in the browser.
+- Choose *cl-who* for a small, stable library that many others already use. Its
+  forms write to a stream as they run.
+- Choose *Djula* when your template authors write HTML and not Lisp.
+- Choose *almighty-html* when you build pages from reusable, nested components.
+
+* Beside other languages
+
+| Library             | Syntax                         | Components                 | Runs               |
+|---------------------+--------------------------------+----------------------------+--------------------|
+| almighty-html       | Lisp lists                     | Functions with =&key= args | On the server      |
+| JSX (React)         | Tags in JavaScript, compiled   | Functions of a props object | In the browser and on the server |
+| Hiccup (Clojure)    | Vectors and maps               | Functions                  | On the server      |
+| HEEx (Phoenix)      | HTML in a checked template     | Functions with declared attributes and slots | On the server |
+
+JSX is the closest, without the browser side. There is no state and there are no
+hooks, because a component runs once and produces HTML. For an interactive page,
+pair it with htmx or Datastar and send HTML fragments from the server, as
+[[/projects/shiso][Shiso]] does.
+
+Hiccup's elements are plain vectors, which any function can inspect and change.
+almighty-html's are structures behind a macro. You give up some of that openness, and
+in return the macro finds tags at compile time, so components and built-in tags share
+one syntax.

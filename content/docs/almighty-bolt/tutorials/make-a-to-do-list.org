@@ -1,0 +1,191 @@
+#+TITLE: Make a\\To-Do List
+#+SUBTITLE: Open a window from the REPL, add a list to it, and keep changing the program while the window is open.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: how-to/lay-out-a-window reference/apps-and-windows explanation/describing-every-frame
+
+* What you will build
+A window with a text field, a button and a list of tasks. You will build it in five
+steps, and the window stays open the whole time.
+
+You need almighty-bolt loaded, as its [[/projects/almighty-bolt][project page]] shows, on a Mac or on Windows 11.
+Make a package for the program:
+
+#+BEGIN_SRC lisp
+(defpackage :to-do
+  (:use :cl)
+  (:local-nicknames (:bolt :almighty-bolt)
+                    (:machine :almighty-bolt/machine)))
+
+(in-package :to-do)
+#+END_SRC
+
+* Open a window
+An app is a function that returns a function. The outer one runs once. The inner
+one runs for every frame, and describes the screen:
+
+#+BEGIN_SRC lisp
+(defun make-to-do ()
+  (lambda ()
+    (bolt:padding (:all 20)
+      (bolt:label "Tasks" :id :title :size 24))))
+#+END_SRC
+
+Give its name to =open-app=:
+
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:open-app 'make-to-do :title "To do" :width 360 :height 320)
+#+END_SRC
+
+A window opens, and the REPL is yours again. Leave the window open from here on.
+
+* Add some state
+=session-let= is =let= for variables that last as long as the app. Compile this
+version, and the open window updates:
+
+#+BEGIN_SRC lisp
+(defun make-to-do ()
+  (bolt:session-let ((tasks (list "Read the tutorial"))
+                     (draft ""))
+    (lambda ()
+      (bolt:padding (:all 20)
+        (bolt:column (:gap 12)
+          (bolt:text-field draft :id :draft :width 240)
+          (loop for task in tasks
+                for n from 1
+                do (bolt:label task :id n)))))))
+#+END_SRC
+
+Click on the field and type. Nothing appears! The field shows =draft=, and your code
+hasn't changed =draft= yet, so it is still empty.
+
+* Read what the user types
+A widget reports what happened through its return values. =text-field= returns the
+text as it is now, whether it changed, and whether Return was pressed:
+
+#+BEGIN_SRC lisp
+(defun make-to-do ()
+  (bolt:session-let ((tasks (list "Read the tutorial"))
+                     (draft ""))
+    (flet ((add ()
+             (when (plusp (length draft))
+               (setf tasks (append tasks (list draft))
+                     draft ""))))
+      (lambda ()
+        (bolt:padding (:all 20)
+          (bolt:column (:gap 12)
+            (bolt:row (:gap 10 :cross-align :center)
+              (multiple-value-bind (text changed submitted)
+                  (bolt:text-field draft :id :draft :width 240)
+                (when changed (setf draft text))
+                (when submitted (add)))
+              (when (bolt:button "Add" :id :add)
+                (add)))
+            (loop for task in tasks
+                  for n from 1
+                  do (bolt:label task :id n))))))))
+#+END_SRC
+
+Compile it, type a task, and press Return. Then type another and click the button.
+Every widget works like this: you pass it the current value, and it returns the new
+one.
+
+* Inspect the app from the REPL
+The window runs in the same Lisp as your REPL, so you can inspect it. =state= returns
+the value of a =session-let= variable:
+
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:state 'tasks)
+#+END_SRC
+
+You can also operate the window from Lisp, the way a user would. First open a session on
+it. =open-session= is in its own package, =almighty-bolt/machine/host-session=, because
+it needs a real window. The functions in =almighty-bolt/machine= also work in tests
+that have no window:
+
+#+BEGIN_SRC lisp :needs "a window"
+(defvar *session* (almighty-bolt/machine/host-session:open-session))
+#+END_SRC
+
+Then type into the field and click the button, and look for the new task by its text:
+
+# RUN: (load "windowless.lisp") (defvar *session* (cl-user::windowless-session 'make-to-do))
+#+BEGIN_SRC lisp
+(machine:set-value *session* "Feed the cat" :id :draft)
+(machine:click *session* :id :add)
+
+(list (bolt:node-name (machine:find-node *session* :name "Feed the cat"))
+      (bolt:node-value (machine:find-node *session* :id :draft)))
+#+END_SRC
+
+#+RESULTS:
+("Feed the cat" "")
+
+The new task is in the list, and the field is empty again. The window shows the same
+change. The ids are positions in the list, so the id of this task depends on how many
+you added before.
+
+* Mark tasks as done
+Each task needs to store whether it is done, so a string isn't enough. Store a list of
+an id, a title and a flag, and show each task with a =checkbox=:
+
+#+BEGIN_SRC lisp
+(defun make-to-do ()
+  (bolt:session-let ((items (list (list 1 "Read the tutorial" nil)))
+                     (draft ""))
+    (flet ((add ()
+             (when (plusp (length draft))
+               (setf items (append items
+                                   (list (list (1+ (length items)) draft nil)))
+                     draft ""))))
+      (lambda ()
+        (bolt:padding (:all 20)
+          (bolt:column (:gap 12)
+            (bolt:row (:gap 10 :cross-align :center)
+              (multiple-value-bind (text changed submitted)
+                  (bolt:text-field draft :id :draft :width 240)
+                (when changed (setf draft text))
+                (when submitted (add)))
+              (when (bolt:button "Add" :id :add)
+                (add)))
+            (dolist (item items)
+              (multiple-value-bind (done changed)
+                  (bolt:checkbox (second item) (third item) :id (first item))
+                (when changed (setf (third item) done))))
+            (bolt:label (format nil "~d left" (count nil items :key #'third))
+                        :id :left)))))))
+#+END_SRC
+
+The variable has a new name, =items=, because it holds a different kind of data. It
+starts from its initial value, so the tasks you added earlier are gone and the list has
+one item again. =draft= keeps the text in the field.
+
+Add a task and mark the first one as done. This time each item has its own id, but you
+can also find a checkbox by its text:
+
+# RUN: (setf *session* (cl-user::windowless-session 'make-to-do))
+#+BEGIN_SRC lisp
+(machine:set-value *session* "Feed the cat" :id :draft)
+(machine:click *session* :id :add)
+(machine:click *session* :role :checkbox :name "Read the tutorial")
+
+(bolt:node-name (machine:find-node *session* :id :left))
+#+END_SRC
+
+#+RESULTS:
+"1 left"
+
+* What you have learned
+You opened a window, gave it state, used the return values of widgets, and operated the
+app from the REPL. You never had to restart it.
+
+From here:
+
+- [[how-to/lay-out-a-window][How-to: Lay out a window]] covers rows, columns, panes and scrolling.
+- [[how-to/test-an-app][How-to: Test an app]] turns what you just did into a test.
+- [[explanation/describing-every-frame][Explanation: Describing every frame]] explains why it works like this.

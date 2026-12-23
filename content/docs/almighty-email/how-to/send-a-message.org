@@ -1,0 +1,142 @@
+#+TITLE: Send a\\Message
+#+SUBTITLE: Give the message to almighty-smtp with the right envelope, use UTF-8 headers when the server supports them, and preview a message before you send it.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: reference/messages explanation/how-text-becomes-mail
+
+* Send it with almighty-smtp
+A mail server needs three values: the sender, the recipients and the message.
+almighty-email has a function for each:
+
+# RUN: (load "../almighty-smtp/practice-server.lisp") (start-practice-server 2525 :extensions '("8BITMIME" "SMTPUTF8"))
+#+BEGIN_SRC lisp
+(defun send (connection message)
+  (almighty-smtp:send-message connection
+                              (almighty-email:envelope-sender message)
+                              (almighty-email:envelope-recipients message)
+                              (almighty-email:message-octets message)))
+
+(defvar *order*
+  (almighty-email:make-message
+   :from "Shiso <noreply@example.jp>"
+   :to "taro@example.jp, hanako@example.jp"
+   :bcc "archive@example.jp"
+   :subject "ご注文"
+   :text "Your order is on its way."))
+
+(almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                       :security :none)
+  (send connection *order*))
+#+END_SRC
+
+#+RESULTS:
+NIL
+#<ALMIGHTY-SMTP/WIRE:REPLY 250 2.0.0 queued>
+
+The results on this page come from a local test server on port 2525, which accepts
+every message. To use a real server, see
+[[almighty-smtp/how-to/connect-to-a-mail-service][almighty-smtp: Connect to a mail service]].
+
+* Preview the message
+=message-string= returns the message as text. =*display-policy*= uses LF line
+endings, so it prints cleanly at the REPL:
+
+#+BEGIN_SRC lisp :results output
+(write-string (almighty-email:message-string
+               *order* :policy almighty-email:*display-policy*))
+#+END_SRC
+
+#+RESULTS:
+Date: Wed, 23 Dec 2026 02:32:59 +0900
+From: Shiso <noreply@example.jp>
+To: taro@example.jp, hanako@example.jp
+Subject: =?utf-8?b?44GU5rOo5paH?=
+Message-ID: <b17778cdcf71a17f5c90c103443b1e5e@example.jp>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+ 
+Your order is on its way.
+
+In development, you can write messages to a file or the REPL instead of sending
+them. Only the policy changes.
+
+* Send headers in UTF-8
+A server that offers =SMTPUTF8= accepts subjects and names in UTF-8. Use
+=*smtputf8-policy*= for the envelope and the message, and tell almighty-smtp:
+
+#+BEGIN_SRC lisp
+(defun send-utf-8 (connection message)
+  (let ((almighty-email:*policy* almighty-email:*smtputf8-policy*))
+    (almighty-smtp:send-message connection
+                                (almighty-email:envelope-sender message)
+                                (almighty-email:envelope-recipients message)
+                                (almighty-email:message-octets message)
+                                :smtputf8 t)))
+
+(almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                       :security :none)
+  (if (nth-value 1 (almighty-smtp:connection-extension connection "SMTPUTF8"))
+      (send-utf-8 connection *order*)
+      (send connection *order*)))
+#+END_SRC
+
+#+RESULTS:
+NIL
+#<ALMIGHTY-SMTP/WIRE:REPLY 250 2.0.0 queued>
+
+You need this only when the part of an address before the @ isn't ASCII. Everything
+else has an ASCII form that every server accepts.
+
+* What goes wrong
+** An address has no ASCII form
+#+BEGIN_SRC lisp :results error
+(almighty-email:envelope-recipients
+ (almighty-email:make-message :from "ada@example.com"
+                              :to "太郎@example.jp"
+                              :text "Hello."))
+#+END_SRC
+
+#+RESULTS:
+ADDRESS-INVALID:
+Invalid email address "太郎@example.jp": the part before @ isn't ASCII; send it with the SMTPUTF8 policy
+
+Send it under =*smtputf8-policy*=, to a server that offers the extension.
+A non-ASCII domain works with any server, because it has an ASCII form:
+
+#+BEGIN_SRC lisp
+(almighty-email:envelope-recipients
+ (almighty-email:make-message :from "ada@example.com"
+                              :to "taro@例え.jp"
+                              :text "Hello."))
+#+END_SRC
+
+#+RESULTS:
+("taro@xn--r8jz45g.jp")
+
+** The message has no sender
+You can make a message without =:from= and set it later, but you can't write it
+until you do:
+
+#+BEGIN_SRC lisp :results error
+(almighty-email:message-string
+ (almighty-email:make-message :to "grace@example.org" :text "Hello."))
+#+END_SRC
+
+#+RESULTS:
+MESSAGE-INVALID:
+The message can't be written: it has no From address
+
+** A retry looks like a new message
+A message gets its =Message-ID= when it is first written, and keeps it. Retry with
+the same =message= object, so the ID stays the same and mail programs can detect a
+duplicate. For new content, make a new message.
+
+* See also
+- [[reference/messages][Reference: Messages]].
+- [[almighty-smtp/how-to/find-out-who-was-refused][almighty-smtp: Find out who was refused]].

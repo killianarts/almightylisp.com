@@ -1,0 +1,137 @@
+#+TITLE: Lay Out a\\Window
+#+SUBTITLE: Align a form, move buttons to the right edge, divide the window into panes, and scroll content that doesn't fit.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: reference/widgets-and-containers explanation/describing-every-frame
+
+* Arrange and space widgets
+In the code on this page, =bolt= is a nickname for =almighty-bolt=, and =machine= for
+=almighty-bolt/machine=.
+
+A container takes a list of options, followed by its children. =column= places its
+children one below another, and =row= places them side by side:
+
+# RUN: (load "windowless.lisp") (setf *package* (eval '(defpackage :app (:use :cl) (:local-nicknames (:bolt :almighty-bolt) (:machine :almighty-bolt/machine)))))
+#+BEGIN_SRC lisp
+(defun make-profile ()
+  (bolt:session-let ((name "Ada") (city "London"))
+    (flet ((field (label id value)
+             (bolt:row (:gap 10 :cross-align :center)
+               (bolt:sized (:width 60)
+                 (bolt:label label :id (list :label id)))
+               (bolt:text-field value :id id :flex 1))))
+      (lambda ()
+        (bolt:padding (:all 20)
+          (bolt:column (:gap 12 :cross-align :stretch)
+            (bolt:sync name (field "Name" :name name))
+            (bolt:sync city (field "City" :city city))
+            (bolt:row (:fill t :gap 8)
+              (bolt:spacer)
+              (bolt:button "Cancel" :id :cancel :style :secondary)
+              (bolt:button "Save" :id :save))))))))
+#+END_SRC
+
+| To                                       | Use                                     |
+|------------------------------------------+-----------------------------------------|
+| Add space between widgets                | =:gap= on the row or column             |
+| Add space around them                    | =padding=                               |
+| Move what follows to the right edge      | =spacer=, in a row with =:fill t=       |
+| Give one widget the remaining width      | =:flex 1= on it                         |
+| Make every child as wide as the column   | =:cross-align :stretch=                 |
+| Fix a width, or limit it                 | =sized=, with =:width= or =:max-width=  |
+
+=sync= sets the variable when the widget reports a change.
+
+To check the result, read a widget's position. =node-bounds= returns its x, y, width and
+height:
+
+#+BEGIN_SRC lisp :needs "a window"
+(let ((session (almighty-bolt/machine/host-session:open-session)))
+  (bolt:node-bounds (machine:find-node session :id :save)))
+#+END_SRC
+
+* Divide the window into panes
+=split= has two panes and a divider that the user can drag:
+
+#+BEGIN_SRC lisp
+(defun make-mail ()
+  (bolt:session-let ((selected 0))
+    (lambda ()
+      (bolt:split (:id :sides :size 160 :flex 1)
+        (bolt:sync selected
+                   (bolt:list-box '("Inbox" "Sent" "Drafts") selected
+                                  :id :folders :width 160))
+        (bolt:padding (:all 16)
+          (bolt:label (nth selected '("Inbox" "Sent" "Drafts"))
+                      :id :heading :size 20))))))
+#+END_SRC
+
+# RUN: (defvar *session* (cl-user::windowless-session 'make-mail))
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:open-app 'make-mail :title "Mail" :width 640 :height 400)
+
+(defvar *session* (almighty-bolt/machine/host-session:open-session))
+#+END_SRC
+
+#+BEGIN_SRC lisp
+(machine:select-item *session* 1 :id :folders)
+
+(bolt:node-name (machine:find-node *session* :id :heading))
+#+END_SRC
+
+#+RESULTS:
+"Sent"
+
+For panes with tabs that the user can rearrange, use =dock=.
+
+* Scroll content that doesn't fit
+Put the content in =scroll=, with a =:height= or a =:flex=:
+
+# RUN: (defvar log-lines (list "one" "two"))
+# RUN: (defvar tasks (list))
+# RUN: (defstruct task id name)
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:scroll (:id :log :height 200 :gap 4)
+  (loop for line in log-lines
+        for n from 0
+        do (bolt:label line :id n)))
+#+END_SRC
+
+For thousands of rows, use =lazy-list=, which draws only the visible ones:
+
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:lazy-list (task tasks :id :tasks :key #'task-id :height 300)
+  (bolt:label (task-name task) :id :name))
+#+END_SRC
+
+* What goes wrong
+** Two widgets have the same id
+Ids must be unique in a container. This loop uses the same id twice, so opening the
+window signals =duplicate-id=:
+
+#+BEGIN_SRC lisp
+(defun make-twins ()
+  (lambda ()
+    (bolt:column (:gap 4)
+      (dolist (name '("Ada" "Grace"))
+        (bolt:label name :id :name)))))
+#+END_SRC
+
+# RUN: (handler-case (cl-user::windowless-session 'make-twins) (bolt:duplicate-id (c) (princ-to-string c)))
+Use a value from each item instead, such as ~:id name~ or the item's database id.
+
+** The spacer does nothing
+A row is only as wide as its children, so it has no free space. Give the row =:fill t= or
+a =:flex=.
+
+** The function signals an error
+The window keeps showing the last good frame, with the error at the bottom. Fix the
+function and compile it, and the window continues. You don't have to open it again.
+
+* See also
+- [[reference/widgets-and-containers][Reference: Widgets and containers]].

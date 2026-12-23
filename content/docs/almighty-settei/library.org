@@ -1,0 +1,151 @@
+#+CODE: SE
+#+TITLE: almighty-settei
+#+PROJECT: 7
+#+HEADLINE: Settings\\That Check\\Themselves
+#+SUBTITLE: Define a setting once, with a type, a default and a description. almighty-settei reads it from the environment, a =.env= file or your code, checks it when the program starts, and tells you where every value came from.
+#+SUMMARY: Typed settings for Common Lisp programs: defined in code, read from the environment, checked together at startup, and changed live from the REPL.
+#+VERSION: 0.1.0
+#+STATUS: First release
+#+PLATFORMS: SBCL
+#+NEEDS: UIOP only
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+
+* What it is
+A program has a few values that change from one machine to the next: a port,
+an API key, whether to show a debug page. almighty-settei gives each one a
+definition. The definition says what the value may be, so a wrong one is
+found when the program starts and not when it is first used.
+
+/Settei/ (設定) is Japanese for settings. [[/projects/shiso][Shiso]] uses this library for its own
+settings, and it works as well in a program with no web server in it.
+
+* Install
+Clone the repository where ASDF looks for systems:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-settei ~/common-lisp/almighty-settei
+#+END_SRC
+
+Then load it. There is nothing else to fetch:
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-settei")
+#+END_SRC
+
+Its symbols are in the package =almighty-settei=, which has the nickname
+=settei=.
+
+* At a glance
+Three definitions, then the settings as a program would load them. The
+=:dotenv= list stands in for a =.env= file:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :server/port settei:integer-setting
+  "The port the server listens on."
+  :default 5000 :minimum 1 :maximum 65535)
+
+(settei:define-setting :mail/api-key settei:string-setting
+  "The mail provider's key."
+  :secret t :required-in :production)
+
+(settei:define-setting :site/debug settei:boolean-setting
+  "Show errors in the browser."
+  :default (settei:per-environment :development t :otherwise nil))
+
+(settei:load-settings :environment :development
+                      :dotenv '(("SERVER_PORT" . "8080")
+                                ("MAIL_API_KEY" . "k-12345678")))
+
+(list (settei:setting :server/port)
+      (settei:setting-source :server/port)
+      (settei:setting :site/debug))
+#+END_SRC
+
+#+RESULTS:
+(8080 :DOTENV T)
+
+=print-settings= shows them all, with the secret masked:
+
+#+BEGIN_SRC lisp :results output
+(settei:print-settings)
+#+END_SRC
+
+#+RESULTS:
+Environment: development
+ 
+settei
+  :settei/environment  :development  default  SETTEI_ENV
+                       What kind of machine this is. Other settings' defaults may depend on it (see PER-ENVIRONMENT).
+ 
+server
+  :server/port         8080          .env     SERVER_PORT
+                       The port the server listens on.
+ 
+mail
+  :mail/api-key        ••••          .env     MAIL_API_KEY
+                       The mail provider's key.
+ 
+site
+  :site/debug          true          default  SITE_DEBUG
+                       Show errors in the browser.
+
+* Key features
+- *Kinds.* Booleans, integers, strings, pathnames, choices and lists of
+  strings, or any Lisp type. Each kind parses the text of an environment
+  variable. To add a kind, define a class and a method.
+- *Checked together.* =load-settings= reads every setting and signals one
+  condition that lists every problem, so you can fix them all at once.
+- *One order of precedence.* A value set at the REPL wins, then the environment,
+  the =.env= file, the project's =configure= form, and the default.
+  =setting-source= names the one that won.
+- *Computed defaults.* A default can depend on the environment, with
+  =per-environment=, or on other settings, with a function.
+- *Secrets.* A secret is read only from the environment, is an error in a
+  =configure= form, and is masked when shown. =redact= takes secrets out of
+  text before you log it.
+- *Live.* =(setf setting)= checks the new value and calls the listeners you
+  added with =on-setting-change=.
+- *Compile-time warnings.* A misspelled setting name causes a warning when the
+  code is compiled.
+
+Two limits: the =.env= file is read only in development unless you change
+=*dotenv-environments*=, and there is no configuration file format. A project's
+own values are a Lisp form.
+
+* Beside other Common Lisp libraries
+Each of these does a different part of the job, and does it well.
+
+| Library         | What it is for                              | Where values come from                         | Checks values            |
+|-----------------+---------------------------------------------+------------------------------------------------+--------------------------|
+| almighty-settei | Declared, typed settings                    | REPL, environment, =.env=, code, defaults      | Yes, all at startup      |
+| envy            | A named set of values for each environment  | Property lists in code, one chosen by a variable | No                     |
+| ubiquitous      | Values the program saves as it runs         | A file it keeps in the user's config folder    | No                       |
+| cl-dotenv       | Loading a =.env= file                       | The file, into the environment                 | No                       |
+
+- Choose *envy* when you want the whole configuration for development and for
+  production side by side in one file. Caveman2 projects are set up this way.
+- Choose *ubiquitous* when the program itself changes its configuration and
+  should find it again next time, as a desktop application does with its
+  preferences. almighty-settei never writes to disk.
+- Choose *cl-dotenv* when all you need is the variables in the file.
+- Choose *almighty-settei* when several people or machines run the program,
+  and you want a wrong value reported by name at startup.
+
+* Beside other languages
+
+| Library                    | Declared as             | Order, strongest first                                      | Change while running        |
+|----------------------------+-------------------------+-------------------------------------------------------------+-----------------------------|
+| almighty-settei            | =define-setting= forms  | REPL, environment, =.env=, project, default                 | =(setf setting)=, listeners |
+| Pydantic Settings (Python) | A class with typed fields | Arguments, environment, =.env=, secrets folder, default   | Make a new object           |
+| Viper (Go)                 | Keys looked up by name  | Set in code, flags, environment, config file, remote store, default | Watches the config file |
+
+If you know Pydantic Settings, this will feel familiar: types on the
+definition, text turned into values, one error that lists what is wrong. The
+difference is where a definition lives. Here each module defines its own
+settings beside the code that reads them, and =load-settings= gathers them.
+
+Viper reads JSON, TOML, YAML and command line flags, which almighty-settei
+doesn't. If users will edit a configuration file by hand, choose the file
+format first, and then a library that reads it.

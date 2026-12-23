@@ -1,0 +1,134 @@
+#+TITLE: The HTML\\Parser
+#+SUBTITLE: The package almighty-html/parser: parsing HTML into a tree, searching and changing it, and writing it as HTML or Lisp.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: how-to/convert-html-to-lisp explanation/elements-before-strings
+
+* Parsing
+Every name on this page is exported from =almighty-html/parser=.
+
+** parse-html
+#+BEGIN_NOTE Syntax
+~(parse-html input)~
+#+END_NOTE
+Parses a string of HTML and returns a =document-node=.
+
+The parser expects well-formed HTML, and doesn't apply the error recovery that
+browsers do:
+
+| Input                         | Result                                                       |
+|-------------------------------+--------------------------------------------------------------|
+| A missing end tag             | The element stays open, and what follows is nested inside it. ~<li>a<li>b~ puts the second item inside the first |
+| An end tag that doesn't match | Ignored                                                      |
+| An unquoted attribute value that contains =/= | The value ends at the slash, and the rest of the tag becomes text. Quote it: ~<a href="/tea">~ |
+| A named character reference   | Decoded for 29 common names, such as =&amp;= and =&copy;=. Others stay as text |
+| A numeric character reference | Decoded                                                      |
+| =script=, =style= and other raw text elements | Their contents are one text node, not decoded |
+
+* Writing
+** serialize-node
+#+BEGIN_NOTE Syntax
+~(serialize-node node &key indent (level 0))~
+#+END_NOTE
+Returns =node= as a string of HTML. =:indent= is the number of spaces for each
+level, or =nil= to add no whitespace. =:level= is the level to start from.
+
+** lispify-node
+#+BEGIN_NOTE Syntax
+~(lispify-node node &key (indent 2) (level 0))~
+#+END_NOTE
+Returns =node= as a string of almighty-html forms. Omits comments and doctypes.
+The contents of =script= and =style= become plain strings, so wrap them in =raw!=
+before you use the forms.
+
+** write-lispified-node
+#+BEGIN_NOTE Syntax
+~(write-lispified-node node-or-string path &key (indent 2) (if-exists :supersede))~
+#+END_NOTE
+Writes a node, or a string from =lispify-node=, to the file at =path=. Returns
+=path=. =:if-exists= is passed to =open=.
+
+* Searching
+| Name | Description |
+|------+-------------|
+| ~(get-element-by-id root id)~ | Returns the first element with the ID, or =nil=. |
+| ~(get-elements-by-tag-name root tag-name)~ | Returns a list of the elements with the tag name, at any depth. Includes =root=. |
+| ~(child-elements node)~ | Returns a list of the children that are elements. |
+| ~(child-elements-by-tag node tag-name)~ | Returns a list of the child elements with the tag name. |
+| ~(first-child-element node &optional tag-name)~ | Returns the first child element, or the first with the tag name. |
+| ~(last-child node)~ | Returns the last child of any kind, or =nil=. |
+| ~(inner-text node)~ | Returns the text of the node and its descendants as one string. |
+
+Tag names match in any case. IDs match exactly.
+
+* Nodes
+| Class           | Represents                         | =node-type=  |
+|-----------------+------------------------------------+--------------|
+| =node=          | The parent of the other classes    |              |
+| =document-node= | A document                         | =:document=  |
+| =element-node=  | An element                         | =:element=   |
+| =text-node=     | Text                               | =:text=      |
+| =comment-node=  | A comment                          | =:comment=   |
+| =doctype-node=  | A doctype                          | =:doctype=   |
+
+** element-attribute
+#+BEGIN_NOTE Syntax
+~(element-attribute element name)~
+#+END_NOTE
+Returns the value of the attribute, or =nil=. =name= is a lowercase string.
+~(setf (element-attribute element name) value)~ changes the attribute, or adds it.
+
+** Other accessors
+| Name | Description |
+|------+-------------|
+| ~(node-type node)~ | Returns the keyword in the table above. |
+| ~(node-parent node)~ | Returns the parent node, or =nil=. |
+| ~(node-children node)~ | Returns the children, a vector. |
+| ~(document-children document)~ | Returns the children of a document. |
+| ~(element-tag-name element)~ | Returns the tag name, a lowercase string. |
+| ~(element-attributes element)~ | Returns the attributes, an alist of ~(name . value)~ strings. |
+| ~(text-data node)~ | Returns the text. |
+| ~(comment-data node)~ | Returns the text of a comment. |
+| ~(doctype-name node)~ | Returns the name, such as ~"html"~. |
+
+** Accessors the parser doesn't fill in
+=parse-html= leaves these at their defaults. They hold values only in nodes that you
+make or change yourself. To find a parsed doctype, look for a =doctype-node= among
+the document's children.
+
+| Name | Default |
+|------+---------|
+| ~(document-doctype document)~ | =nil= |
+| ~(document-quirks-mode document)~ | =:no-quirks= |
+| ~(element-namespace element)~ | =:html=, also for SVG and MathML elements |
+| ~(doctype-public-id node)~ | =""= |
+| ~(doctype-system-id node)~ | =""= |
+
+* Changing the tree
+** insert-child-before
+#+BEGIN_NOTE Syntax
+~(insert-child-before parent child reference)~
+#+END_NOTE
+Inserts =child= before =reference= among the children of =parent=. When
+=reference= is =nil=, appends =child=. When =reference= isn't a child of =parent=,
+does nothing. Returns =child=.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(append-child parent child)~ | Adds =child= at the end. Returns =child=. |
+| ~(remove-child parent child)~ | Removes =child=. Returns =child=. |
+| ~(make-document)~ | Returns an empty document. |
+| ~(make-element tag-name &key (namespace :html) attributes)~ | Returns an element without children. =:attributes= is an alist of strings. |
+| ~(make-text-node data)~ | Returns a text node. |
+| ~(make-comment-node data)~ | Returns a comment node. |
+| ~(make-doctype-node &key name public-id system-id)~ | Returns a doctype node. |
+
+* See also
+- [[how-to/convert-html-to-lisp][How-to: Convert HTML to Lisp]].
+- [[reference/elements-and-components][Reference: Elements and components]].

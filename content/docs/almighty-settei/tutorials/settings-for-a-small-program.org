@@ -1,0 +1,178 @@
+#+TITLE: Settings\\for a Small\\Program
+#+SUBTITLE: Give a program three settings, break one on purpose to see what happens, and change another while the program runs.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/change-settings-by-environment reference/settings-and-loading explanation/where-a-value-comes-from
+
+* What you will build
+A greeting program with three settings: the greeting, the number of times to
+print it, and its style. You will set them from outside the program, read the
+report for two invalid values, and change a setting while the program runs.
+
+You need a REPL with almighty-settei loaded:
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-settei")
+#+END_SRC
+
+* Define the settings
+A setting has a name, a kind, a description and some options. The name is a
+keyword written =module/name=:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :greeter/greeting settei:string-setting
+  "What the greeter says before the name."
+  :default "Hello")
+
+(settei:define-setting :greeter/times settei:integer-setting
+  "How many times to say it."
+  :default 1 :minimum 1 :maximum 5)
+
+(settei:define-setting :greeter/style settei:choice-setting
+  "How the greeting is written."
+  :options '(:plain :loud)
+  :default :plain)
+#+END_SRC
+
+* Use them
+Read a setting with =setting=. Here is the whole program:
+
+#+BEGIN_SRC lisp
+(defun greeting-for (name)
+  (let ((text (format nil "~a, ~a!" (settei:setting :greeter/greeting) name)))
+    (if (eq (settei:setting :greeter/style) :loud)
+        (string-upcase text)
+        text)))
+
+(defun greet (name)
+  (loop repeat (settei:setting :greeter/times)
+        do (write-line (greeting-for name))))
+#+END_SRC
+
+* Load the settings
+A program calls =load-settings= once, when it starts. For now, tell it to
+look at no =.env= file, so every setting takes its default:
+
+#+BEGIN_SRC lisp :results output
+(settei:load-settings :environment :development :dotenv nil)
+
+(greet "Ada")
+#+END_SRC
+
+#+RESULTS:
+Hello, Ada!
+
+* Give them values from outside
+Each setting has an environment variable, made from its name:
+=:greeter/times= is =GREETER_TIMES=. During development, those variables can
+go in a file called =.env=. =load-settings= also takes the file's contents as
+a list, so you can try it without creating a file:
+
+#+BEGIN_SRC lisp :results output
+(settei:load-settings :environment :development
+                      :dotenv '(("GREETER_TIMES" . "2")
+                                ("GREETER_STYLE" . "loud")))
+
+(greet "Ada")
+#+END_SRC
+
+#+RESULTS:
+HELLO, ADA!
+HELLO, ADA!
+
+The variables hold text. The program got the number =2= and the keyword
+=:loud=, because each kind of setting parses its own text.
+
+* Read an error report
+Ask for nine greetings, which is over the maximum, in a style that isn't an
+option:
+
+#+BEGIN_SRC lisp :results error
+(settei:load-settings :environment :development
+                      :dotenv '(("GREETER_TIMES" . "9")
+                                ("GREETER_STYLE" . "shouty")))
+#+END_SRC
+
+#+RESULTS:
+SETTINGS-INVALID:
+2 settings are wrong for development:
+ 
+  :greeter/times  "9" from GREETER_TIMES in .env is more than 5
+  :greeter/style  "shouty" from GREETER_STYLE in .env is not one of plain, loud
+
+The report lists both problems, each with the variable to fix. In SLY the
+debugger opens, and its =CONTINUE= restart loads the settings, using the
+defaults for the two invalid ones.
+
+The settings you loaded before are still in place:
+
+#+BEGIN_SRC lisp
+(settei:setting :greeter/times)
+#+END_SRC
+
+#+RESULTS:
+2
+
+* Change a setting while the program runs
+=setting= is a place, so =setf= works on it:
+
+#+BEGIN_SRC lisp :results output
+(setf (settei:setting :greeter/greeting) "Good morning"
+      (settei:setting :greeter/times) 1)
+
+(greet "Grace")
+#+END_SRC
+
+#+RESULTS:
+GOOD MORNING, GRACE!
+
+=setf= runs the same checks, so it refuses an invalid value:
+
+#+BEGIN_SRC lisp :results error
+(setf (settei:setting :greeter/times) 100)
+#+END_SRC
+
+#+RESULTS:
+SETTING-INVALID:
+:GREETER/TIMES: 100 is more than 5
+
+* List every setting
+=print-settings= lists each setting with its value, where the value came
+from, and its variable:
+
+#+BEGIN_SRC lisp :results output
+(settei:print-settings)
+#+END_SRC
+
+#+RESULTS:
+Environment: development
+ 
+settei
+  :settei/environment  :development  default  SETTEI_ENV
+                       What kind of machine this is. Other settings' defaults may depend on it (see PER-ENVIRONMENT).
+ 
+greeter
+  :greeter/greeting    Good morning  session  GREETER_GREETING
+                       What the greeter says before the name.
+  :greeter/times       1             session  GREETER_TIMES
+                       How many times to say it.
+  :greeter/style       :loud         .env     GREETER_STYLE
+                       How the greeting is written.
+
+Two values were set in this session. The style still comes from the =.env=
+variables.
+
+* What you have learned
+You defined settings with =define-setting=, loaded and checked them with
+=load-settings=, read them with =setting=, and changed them with =setf=.
+
+From here:
+
+- [[how-to/change-settings-by-environment][How-to: Change settings by environment]] gives production its own values.
+- [[how-to/keep-secrets-out-of-your-code][How-to: Keep secrets out of your code]] is for passwords and keys.
+- [[explanation/where-a-value-comes-from][Explanation: Where a value comes from]] says which source wins, and why.

@@ -1,0 +1,123 @@
+#+TITLE: How Text\\Becomes Mail
+#+SUBTITLE: Mail was designed for short lines of ASCII. Here is how it carries a Japanese subject, a photograph and two versions of one message, and why a line break is the most dangerous character in it.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: tutorials/write-your-first-message reference/messages
+
+* Two parts and an empty line
+A message is a list of headers, an empty line, and a body. Each header is a
+line with a name, a colon and a value. That was the whole format in
+1982. Everything added since fits inside it, so old programs can still relay new
+messages.
+
+The format has two constraints: every octet is ASCII, and lines are short. The rest
+of this page is about meeting them.
+
+* Text that isn't ASCII
+A subject in Japanese is written as /encoded-words/. Each says which
+character set it uses and which of two encodings:
+
+#+BEGIN_SRC lisp :results output
+(defun show (policy)
+  (almighty-email:write-message
+   (almighty-email:make-message :from "山田太郎 <taro@example.jp>"
+                                :subject "パスワードの再設定"
+                                :text "こんにちは"
+                                :date 3975000000
+                                :message-id "1@example.jp")
+   *standard-output* :policy policy))
+
+(show almighty-email:*display-policy*)
+#+END_SRC
+
+#+RESULTS:
+Date: Thu, 18 Dec 2025 07:40:00 +0900
+From: =?utf-8?b?5bGx55Sw5aSq6YOO?= <taro@example.jp>
+Subject: =?utf-8?b?44OR44K544Ov44O844OJ44Gu5YaN6Kit5a6a?=
+Message-ID: <1@example.jp>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+ 
+44GT44KT44Gr44Gh44Gv
+
+An encoded-word may be 75 characters long, so a long subject needs several.
+A character must not be split between two of them, because a program that decodes
+each one separately would show garbage. almighty-email breaks only between
+characters.
+
+A body declares its encoding once, in a header. There are two safe encodings.
+/Quoted-printable/ leaves ASCII unchanged and escapes the rest, which suits English
+with a few accents. /Base64/ turns every three octets into four letters, which suits
+Japanese. almighty-email uses whichever is shorter for each body.
+
+* Sending UTF-8 directly
+A newer extension, =SMTPUTF8=, allows UTF-8 in headers. Here is the same message for
+a server that offers it:
+
+#+BEGIN_SRC lisp :results output
+(show (almighty-email:make-policy :line-ending :lf :utf-8-p t))
+#+END_SRC
+
+#+RESULTS:
+Date: Thu, 18 Dec 2025 07:40:00 +0900
+From: 山田太郎 <taro@example.jp>
+Subject: パスワードの再設定
+Message-ID: <1@example.jp>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+ 
+こんにちは
+
+It is easier to read, but every server on the route must support it. The ASCII form
+works everywhere, so it is the default. A /policy/ is an object that holds this
+choice: line endings, line length, and whether headers may contain UTF-8. The same
+message can be written under any policy.
+
+* Messages with several parts
+One body can't hold a text version, an HTML version, an image and a file. MIME, from
+1992, divides a body into parts, and a part can contain other parts. almighty-email
+nests them like this, and omits any level it doesn't need:
+
+| Part                    | Contents                                | Tells the recipient's program to  |
+|-------------------------+-----------------------------------------+-----------------------------------|
+| =multipart/mixed=       | The body, then each attachment          | Show the first, list the others   |
+| =multipart/alternative= | The text, then the HTML                 | Show the last one it supports     |
+| =multipart/related=     | The HTML, then the images it uses       | Use the images inside the HTML    |
+
+The order matters. In =alternative= the last is the richest, which is why the
+text comes first. The parts are separated by a boundary, a line that must not
+appear in any of them, so almighty-email makes one at random.
+
+* The most dangerous character
+Since a header ends where its line ends, a line break is the one character
+that changes what a message /is/. Suppose a program copies a
+subject from a web form. If the subject contains a line break followed by =Bcc:= and
+a list of addresses, an attacker can use the form to send mail to anyone from your
+server.
+
+almighty-email could remove the line break silently. Instead it signals an error,
+because a line break in a subject is either a bug or an attack, and you should know
+about both. It checks when you make the message, and again when you write it, because
+the slots can change in between.
+
+* Why building and sending are separate
+Building a message needs no network, so you can test it by comparing text. Sending one
+needs a server and a password, and can fail in many ways. They share only the message
+itself, so they are two libraries that pass octets between them. You can use either
+without the other.
+
+Sending does need one more fact from the message: its recipients. Blind copies don't
+appear in any header, so the text alone isn't enough. =envelope-recipients= returns
+them with the others.
+
+* See also
+- [[reference/messages][Reference: Messages]].
+- [[how-to/accept-addresses-from-a-form][How-to: Accept addresses from a form]].
+- [[almighty-smtp/explanation/what-happens-when-you-send][almighty-smtp: What happens when you send]] explains the envelope.

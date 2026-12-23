@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 3
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
@@ -176,5 +177,5 @@ takes the same =:method=, =:content=, =:headers= and =:cookie-jar=:
   =:url-scheme=.
 
 * See also
-- Tutorial: Your first Lack application.
-- Explanation: Apps, middleware and the env describes delayed responses.
+- [[tutorials/your-first-lack-application][Tutorial: Your first Lack application]].
+- [[explanation/apps-middleware-and-the-env][Explanation: Apps, middleware and the env]] describes delayed responses.

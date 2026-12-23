@@ -268,22 +268,28 @@ render-jp) set upright below the text. A gutter whose label is NIL is bare."
        (render-jp "tatakawanakereba-katenai")))))
 
 (defun render-site-footer ()
-  "The black band that closes every page: the colophon, the book and the theme
-packs. On a narrow article page, which has no book panel beside the lede,
-this is where the book is. htmx leaves the shop links alone: they leave the
-magazine."
+  "The black band that closes every page: the colophon with the site's other
+parts under it, the book and the theme packs. On a narrow article page, which
+has no book panel beside the lede, this is where the book is. htmx leaves the
+shop links alone: they leave the magazine."
   (ah:</>
    (<>
      (div :class "band gap-band footer-gap" :aria-hidden t)
      (ac-band :class "footer-band" :side (list (joined "Book" "Themes") nil) :marks t
        (div :class "site-footer"
-         (a :class "footer-colophon" :href (magazine-href)
-           (img :class "footer-mark" :src (image-src "almighty-logo-outline.png") :alt ""
-             :width "40" :height "42")
-           (img :class "footer-typemark" :src (image-src "almighty-lisp-typemark.svg")
-             :alt "Almighty Lisp" :width "377" :height "17")
+         (div :class "footer-colophon"
+           (a :class "footer-home" :href (magazine-href)
+             (img :class "footer-mark" :src (image-src "almighty-logo-outline.png") :alt ""
+               :width "40" :height "42")
+             (img :class "footer-typemark" :src (image-src "almighty-lisp-typemark.svg")
+               :alt "Almighty Lisp" :width "377" :height "17")
+             (render-jp "oorumaithiininare" :class "footer-motto"))
            (render-dot-pairs :class "panel-corner")
-           (render-jp "oorumaithiininare" :class "footer-motto"))
+           (nav :class "footer-links" :aria-label "The site"
+             (a :href (s:url "magazine:archive") "Archive")
+             ;; Linked once the docs are public (DOCS:*PUBLIC*).
+             (when docs:*public*
+               (ah:</> (a :href (s:url "magazine:projects") "Projects & docs")))))
          (section :class "footer-block footer-book" :aria-label "Lisp & Emacs Essentials"
            :|hx-boost:inherited| "false"
            (render-book-panel))
@@ -323,7 +329,11 @@ magazine."
        (div :class "strip-cell mid"
          (span :class "date-long" (press:format-date (press:today) :weekday))
          (span :class "date-short" (press:format-date (press:today) :short-weekday)))
-       (div :class "strip-cell end" (a :href *book-href* "Become Almighty"))))))
+       (div :class "strip-cell end"
+         (when docs:*public*
+           (ah:</> (<> (a :href (s:url "magazine:projects") "Projects")
+                       (span :aria-hidden t "  ■  "))))
+         (a :href *book-href* "Become Almighty"))))))
 
 (defun render-section-head (key title meta &key jp action action-href (gap t))
   "A grey gap band, then the section name set large on a black band. KEY names

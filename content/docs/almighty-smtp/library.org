@@ -1,0 +1,136 @@
+#+CODE: SM
+#+TITLE: almighty-smtp
+#+PROJECT: 4
+#+HEADLINE: Mail That\\Gets There\\or Says Why
+#+SUBTITLE: An SMTP client. It sends a finished message to a mail server over verified TLS, times out when the server stops responding, and reports exactly what was refused and why.
+#+SUMMARY: An SMTP client for Common Lisp: verified TLS, timeouts on every step, many messages on one connection, and a condition for each kind of failure.
+#+VERSION: 0.1.0
+#+STATUS: First release
+#+PLATFORMS: SBCL
+#+NEEDS: usocket, cl+ssl, OpenSSL
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+
+* What it is
+SMTP is the protocol a program uses to give a message to a mail server.
+almighty-smtp is the client side of it. You give it the server's name, a user
+name and password, and a message that is already written.
+
+It sends messages but doesn't build them. Build them with
+[[/projects/almighty-email][almighty-email]], or write your own string. [[/projects/shiso][Shiso]] uses the two together to send an
+application's mail.
+
+* Install
+Clone the repository where ASDF looks for systems:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-smtp ~/common-lisp/almighty-smtp
+#+END_SRC
+
+Its dependencies, =usocket=, =cl+ssl=, =babel=, =cl-base64= and
+=bordeaux-threads=, are all in Quicklisp, so let Quicklisp load it:
+
+#+BEGIN_SRC lisp :needs "Quicklisp"
+(ql:quickload "almighty-smtp")
+#+END_SRC
+
+=cl+ssl= uses the OpenSSL library installed on your machine.
+
+* At a glance
+#+BEGIN_SRC lisp :needs "a mail account"
+(almighty-smtp:with-connection (connection "smtp.example.com"
+                                 :credentials '("ada@example.com" "app-password"))
+  (almighty-smtp:send-message connection
+                              "ada@example.com"
+                              '("grace@example.org")
+                              (format nil "From: ada@example.com~%~
+                                           To: grace@example.org~%~
+                                           Subject: Hello~%~%~
+                                           Hi there.~%")))
+#+END_SRC
+
+That connects on port 587, starts TLS, checks the certificate, logs in,
+sends the message, and disconnects. Here is the same conversation with a local
+test server that needs no password:
+
+# RUN: (load "practice-server.lisp") (start-practice-server 2525)
+#+BEGIN_SRC lisp :results output
+(let ((almighty-smtp:*transcript* *standard-output*))
+  (almighty-smtp:with-connection (connection "localhost" :port 2525 :security :none
+                                                         :local-hostname "laptop.test")
+    (almighty-smtp:send-message connection
+                                "ada@example.com"
+                                '("grace@example.org")
+                                (format nil "Subject: Hello~%~%Hi there.~%"))))
+#+END_SRC
+
+#+RESULTS:
+S: 220 practice.test ready
+C: EHLO laptop.test
+S: 250-practice.test
+S: 250-SIZE 20000
+S: 250-8BITMIME
+S: 250 AUTH PLAIN LOGIN
+C: MAIL FROM:<ada@example.com> SIZE=32
+S: 250 ok
+C: RCPT TO:<grace@example.org>
+S: 250 ok
+C: DATA
+S: 354 go on
+C: <32 octets>
+S: 250 2.0.0 queued
+C: QUIT
+S: 221 bye
+
+* Key features
+- *Verified TLS.* It uses STARTTLS on port 587, or TLS from the start on 465. The
+  certificate must be valid and name the host you asked for. If the server
+  doesn't offer TLS, almighty-smtp signals an error and sends nothing.
+- *Private passwords.* They are never sent without TLS unless you allow it, and
+  never written to a transcript.
+- *Timeouts.* Connecting, each reply, and sending a message have their own limits.
+- *One connection, many messages.* A refused message leaves the connection
+  ready for the next.
+- *Refused recipients.* =send-message= returns the recipients the server refused,
+  each with its reply.
+- *Login.* It supports =PLAIN=, =LOGIN= and =XOAUTH2=, which takes OAuth 2.0 access
+  tokens.
+- *Extensions.* =SMTPUTF8= for addresses in any script, =8BITMIME=, and
+  =SIZE=, so a message that is too large fails before it is sent.
+
+Some limits: every timeout works on SBCL, and only the connection timeout works on
+other implementations. There is no connection pool, no queue and no DKIM
+signing.
+
+* Beside other Common Lisp libraries
+
+| Library       | What it is                   | What you give it                                | Also does                    |
+|---------------+------------------------------+-------------------------------------------------+------------------------------|
+| almighty-smtp | An SMTP client               | A finished message and its envelope             |                              |
+| cl-smtp       | An SMTP client that builds the message | A subject, a body, HTML and attachments | Attachments, encoding        |
+| mel-base      | A library for whole mailboxes | A message                                      | POP3, IMAP, maildir, parsing |
+
+- Choose *cl-smtp* to build and send an email with one function call. It is long
+  established, in Quicklisp, and runs on many implementations.
+- Choose *mel-base* when your program also reads mail. It handles POP3, IMAP
+  and maildir folders as well as SMTP.
+- Choose *almighty-smtp* when you send several messages at a time, need to
+  know which addresses were refused, or want the certificate checks and
+  timeouts without setting them up.
+
+* Beside other languages
+
+| Library              | Writes the message | Reuses a connection            | DKIM     |
+|----------------------+--------------------+--------------------------------+----------|
+| almighty-smtp        | No: almighty-email | Yes, one you hold              | No       |
+| Nodemailer (Node.js) | Yes                | Yes, with an optional pool     | Yes      |
+| lettre (Rust)        | Yes                | Yes, with an optional pool     | Optional |
+| smtplib (Python)     | No: =email=        | Yes, one you hold              | No       |
+
+Python splits the job into the same two modules, for the same reason: building a
+message is a text problem, and sending it is a network problem. You can test the
+first without a server, and replace either one.
+
+Nodemailer and lettre do more in one package. If your server must sign its
+own mail with DKIM, note that most mail services and relays sign it for you.

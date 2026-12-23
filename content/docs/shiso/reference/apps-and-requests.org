@@ -1,0 +1,348 @@
+#+TITLE: Apps and\\Requests
+#+SUBTITLE: Modules, routes, applications, responses, the server, static files, commands and timing.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: tutorials/make-a-guestbook explanation/what-happens-to-a-request
+
+* Modules and routes
+The names in this section are in the package =shiso/routing=. The package =shiso= exports them too, except =*path-converters*=, =*route-guard-checker*=, =allowed-methods-for=, =application-mounts=, =application-sessionless-prefixes=, =atomic-request-p=, =describe-mount-routes=, =find-path-converter=, =full-path-from-env=, =join-url-path=, =make-module-mount-middleware=, =not-handled=, =route-parameter-names=, =route-url-params=, =set-mount-prefixes=, =strip-trailing-slash-middleware=, =to-symbol= and =to-symbol-form=.
+
+** define-module
+#+BEGIN_NOTE Syntax
+~(define-module name (option value)…)~
+#+END_NOTE
+Defines a module: a set of routes that an application mounts under a prefix. A request that no route
+matches goes on to the next module.
+
+| Option | Meaning |
+|---+---|
+| =:urls= | The routes, described below |
+| =:guard= | A guard for all the routes |
+| =:cache= | A cache policy for all the routes |
+| =:rate-limit= | A rate limit for all the routes |
+
+A route is a list:
+
+#+BEGIN_SRC text
+(method path controller name &key guard cache rate-limit atomic)
+#+END_SRC
+
+| Part | Meaning |
+|---+---|
+| =method= | =:GET=, =:POST= or another method, or a list of them |
+| =path= | A path without the application's prefix, such as ="/entries/:id"= |
+| =controller= | A function, written ~#'name~. It receives the parameters in the path, in order |
+| =name= | A string for =url=, such as ="index"= |
+| =:guard=, =:cache=, =:rate-limit= | Values that replace the module's. =nil= removes the module's |
+| =:atomic= | =nil= to run the route without a database transaction. It came after 1.0.0 was tagged |
+
+A parameter can have a type, as in ="/entries/<int:id>"=. The controller receives the converted value, and
+the route doesn't match when the text has another form. The types are =int=, =slug=, =uuid= and =str=.
+
+** define-application
+#+BEGIN_NOTE Syntax
+~(define-application name () (option value…)…)~
+#+END_NOTE
+Defines an application from modules. Load the modules first.
+
+| Option | Meaning |
+|---+---|
+| =:modules= | Lists of a prefix, a module and options, such as =("/blog" blog)=. The prefix =""= is the root of the site |
+| =:middleware= | Your own Lack middleware, outermost first |
+| =:after-database= | A function to call after the tables are created |
+
+A module can have the option =:sessions nil=. Requests under its prefix then have no session, no signed-in
+user and no check of CSRF tokens.
+
+** define-path-converter
+#+BEGIN_NOTE Syntax
+~(define-path-converter name (string &key (to-url #'princ-to-string)) &body body)~
+#+END_NOTE
+Defines a type for path parameters. =body= receives the text as =string=. It returns the value and =t=, or
+two =nil= values to reject the text. =:to-url= is a function that turns a value back into text.
+
+** define-route
+#+BEGIN_NOTE Syntax
+~(define-route method path &key controller name regexp (routes *routes*) module guard cache rate-limit atomic)~
+#+END_NOTE
+Adds one route to a table of routes. =define-module= calls it for each of its routes.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~*auto-options*~ | Whether Shiso answers =OPTIONS= requests with a 204 and an =Allow= header. |
+| ~*routes*~ | The table of routes that belong to no module. |
+| ~(define-routes module &rest routes)~ | Adds routes to =*routes*=. |
+| ~routes~ | The class of a table of routes. |
+| ~(routes-mapper routes)~ | Returns the MyWay mapper of a table. |
+| ~(coerce-route-name name)~ | Returns a route's name as a keyword. |
+| ~(route-parameter-names route)~ | Returns the names of the parameters in a route's path, as keywords. |
+| ~(canonicalize-path path)~ | Returns the path without a slash at the end. |
+| ~(canonicalize-redirect-url url)~ | Does the same for the address of a redirect, and keeps its query. |
+
+** Internal functions
+Shiso uses these to dispatch requests. An application rarely needs them.
+
+| Name | Description |
+|------+-------------|
+| ~(join-url-path prefix path)~ | Returns a module's prefix and a route's path as one path. |
+| ~(full-path-from-env env)~ | Returns the path that the browser requested, including the prefix. |
+| ~(find-path-converter name &optional (errorp t))~ | Returns a converter by its name. |
+| ~*path-converters*~ | The table of converters. |
+| ~(route-url-params route params)~ | Returns the parameters with their values as text. |
+| ~(allowed-methods-for mapper path)~ | Returns the methods that routes accept for a path. |
+| ~(describe-mount-routes mounts)~ | Returns the rows of the debug page for a 404. |
+| ~(not-handled env mounts)~ | Answers a request that no module matched. |
+| ~(make-module-mount-middleware prefix module)~ | Returns the middleware that mounts a module. |
+| ~(strip-trailing-slash-middleware app)~ | Redirects =/path/= to =/path=. |
+| ~(set-mount-prefixes mounts)~ | Stores each module's prefix. |
+| ~(application-mounts app)~ | Returns an application's mounts. |
+| ~(application-sessionless-prefixes app)~ | Returns the prefixes mounted with =:sessions nil=. |
+| ~(atomic-request-p app env)~ | Returns =nil= for a route with =:atomic nil=. |
+| ~*route-guard-checker*~ | The function that checks the guards of routes. |
+| ~(to-symbol function-form)~ | Returns the symbol in a form such as ~#'index~, at compile time. |
+| ~(to-symbol-form function-form)~ | The same as a function, for use in macros. |
+
+* Module objects
+The names in this section are in the package =shiso/modules=. The package =shiso= exports them too, except =*request-module-prefixes*=, =effective-module-locale-root=, =effective-module-prefix=, =effective-module-static-root=, =module-cache=, =module-guard=, =module-locale-root=, =module-rate-limit= and =registered-prefix=.
+
+| Name | Description |
+|------+-------------|
+| ~module~ | The class of a module. |
+| ~(get-module name)~ | Returns the module with that name. Signals an error when there is none. |
+| ~(register-module name module)~ | Adds a module to the registry. |
+| ~*module-registry*~ | The registry of modules, by name. |
+| ~(module-prefix module)~ | Returns the prefix where the module is mounted, such as ="/blog"=. |
+| ~(module-routes module)~ | Returns its table of routes. |
+| ~(module-guard module)~ | Returns its guard. |
+| ~(module-cache module)~ | Returns its cache policy. |
+| ~(module-rate-limit module)~ | Returns its rate limit. |
+| ~(module-static-root module)~ | Returns its =static= directory at compile time, or =nil=. |
+| ~(module-locale-root module)~ | Returns its =locale= directory at compile time, or =nil=. |
+| ~(effective-module-static-root module)~ | Returns the =static= directory on the current machine, or =nil=. |
+| ~(effective-module-locale-root module)~ | Returns the =locale= directory on the current machine, or =nil=. |
+| ~(effective-module-prefix name module)~ | Returns the prefix for the current request. A module can be mounted twice. |
+| ~(registered-prefix name)~ | Returns the prefix of the module with that name, or =""=. |
+| ~*request-module-prefixes*~ | The prefixes for the current request. |
+
+* Responses
+The names in this section and the next are in the package =shiso/utils=. The package =shiso= exports them too, except =*csrf-key*=, =find-named-route= and =route-parameter-names=.
+
+A controller returns one of these responses, or any Lack response.
+
+** http-response
+#+BEGIN_NOTE Syntax
+~(http-response body &key (code 200) headers cache)~
+#+END_NOTE
+Returns an HTML response. =body= is a string.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:code= | The status | =200= |
+| =:headers= | More headers, a property list | =nil= |
+| =:cache= | A cache policy that replaces the route's: a name, a name with keys that replace the policy's, =:no-store=, =:private=, =:none=, or a property list | The route's |
+
+** redirect-response
+#+BEGIN_NOTE Syntax
+~(redirect-response url &key (code 302))~
+#+END_NOTE
+Returns a redirect. Removes the slash at the end of a local path, except when the path is ="/"=.
+
+** url
+#+BEGIN_NOTE Syntax
+~(url name &rest params)~
+#+END_NOTE
+Returns the path of a route, including the prefix of its module, or =nil= when no route has that name.
+=name= is ="module:route"=, and =params= are the values for its path, as in =(url "blog:entry" :id 7)=.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(text-response body &key (code 200) headers)~ | Returns a plain text response. |
+| ~(json-response body &key (code 200) headers)~ | Returns a JSON response. =body= is a string of JSON. |
+| ~(xml-response body &key (code 200) headers)~ | Returns an XML response. |
+| ~(html-fragment-response body &key (code 200) headers)~ | Returns a response with part of an HTML page. |
+| ~(static path)~ | Returns the path of a static file: ="/static/"= and =path=. |
+| ~(absolute-url path)~ | Returns the full URL for a path on the site. |
+| ~(site-origin)~ | Returns the start of absolute URLs. It is =:shiso/site-origin=, or the request's host when =:shiso/allowed-hosts= lists it. |
+| ~(find-named-route name)~ | Returns the MyWay route with that name, and its module's prefix. |
+
+* Requests
+| Name | Description |
+|------+-------------|
+| ~*request*~ | The current Lack request. Also in the package =shiso/requests=. |
+| ~(post-request-p)~ | Returns true for a =POST= request. |
+| ~(parse-body-params)~ | Returns the fields of a form as =(name . value)= pairs. A name is a keyword if your program already uses that keyword, and otherwise a string. For a changeset, use =request-params=. |
+| ~(current-path)~ | Returns the path of the request, including the module's prefix. |
+| ~(safe-next-url string)~ | Returns =string= when it is a path on your site, or =nil=. Use it before you redirect to an address from a request. |
+| ~(csrf-token-value)~ | Returns the session's CSRF token. |
+| ~*csrf-key*~ | The name of the form field and the session key that hold the token. |
+| ~(current-session-hash)~ | Returns the session's hash table, or =nil=. To read and store values, use =session-value=. |
+
+* Components
+The names in this section are in the package =shiso/components=. The package =shiso= exports them too.
+
+These are components for [[/projects/almighty-html][almighty-html]].
+
+| Name | Description |
+|------+-------------|
+| ~(ac-csrf-input)~ | A hidden input with the session's CSRF token. Put it in every form that posts. |
+| ~(ac-csrf-meta)~ | A =meta= tag with the token, for scripts that send requests. Put it in the =head=. |
+| ~(ac-live-reload)~ | In debug mode, reloads the page when you compile. The page must load Datastar. |
+
+* The server
+The names in this section are in the package =shiso/server=. The package =shiso= exports them too, except =*csrf-header*=, =*server-connection*=, =wrap-app= and =wrap-csrf=.
+
+** start
+#+BEGIN_NOTE Syntax
+~(start app &key host port debugp)~
+#+END_NOTE
+Starts the server. Loads the settings unless they are loaded already, connects to the database, creates
+missing tables and listens for requests.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:host= | The address to listen on | =:server/host= |
+| =:port= | The port to listen on | =:server/port= |
+| =:debugp= | =t= for debug mode. =:repl= also opens unexpected errors in the debugger of SLY or SLIME | =:server/debugp= |
+
+** stop
+#+BEGIN_NOTE Syntax
+~(stop)~
+#+END_NOTE
+Stops the server, its event streams, the mail queue and the thread that purges the CDN.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~*atomic-requests*~ | Whether =POST=, =PUT=, =PATCH= and =DELETE= requests run in a database transaction. An error rolls it back. |
+| ~*server-connection*~ | The running server, or =nil=. |
+| ~*csrf-header*~ | The request header that can carry the CSRF token, ="x-csrf-token"=. |
+| ~(wrap-app app &key sessionless-prefixes)~ | Wraps an application in Shiso's middleware. =start= does this. |
+| ~(wrap-csrf app &key block-app)~ | The middleware that checks CSRF tokens. =:block-app= answers a request with a wrong token. |
+
+* Live reload
+The names in this section are in the package =shiso/live-reload=. The package =shiso= exports them too, except =*path*=, =client-count=, =close-all-clients=, =datastar-payload=, =install-editor-hooks=, =plain-payload=, =register-client=, =successful-compilation-p= and =wrap-live-reload=.
+
+| Name | Description |
+|------+-------------|
+| ~(notify-reload)~ | Reloads the page in every open browser tab. |
+| ~(install-editor-hooks)~ | Makes SLY and SLIME call =notify-reload= after you compile. =start= calls it in debug mode. |
+| ~*path*~ | The path of the stream that browsers listen to. |
+| ~(client-count)~ | Returns the number of open streams. |
+| ~(close-all-clients)~ | Closes every stream. |
+| ~(register-client writer &optional (mode :plain))~ | Adds a stream. =mode= is =:plain= or =:datastar=. |
+| ~(plain-payload)~ | Returns the event for a plain =EventSource=. |
+| ~(datastar-payload)~ | Returns the event for Datastar. |
+| ~(successful-compilation-p values)~ | Returns true when an editor's result shows a successful compilation. |
+| ~(wrap-live-reload app)~ | The middleware that serves the stream in debug mode. |
+
+* Static files
+The names in this section are in the package =shiso/static=. The package =shiso= exports them too, except =*project-static-root*=, =make-static-middleware=, =module-static-roots=, =project-static-root= and =reload-manifest=.
+
+Files in the project's =static= directory are served under =/static/=, and so are those of each module.
+
+| Name | Description |
+|------+-------------|
+| ~(cached-static path)~ | Returns the path of a static file with a hash of its content, so that browsers can keep it until it changes. |
+| ~(collect-static &key target hash)~ | Copies the static files of every module into one directory. =:target= is =static/= unless you give another. =:hash t= also writes copies with hashes in their names. |
+| ~(reload-manifest &optional path)~ | Reads the list of hashed files again. |
+| ~*project-static-root*~ | The project's =static= directory at compile time. |
+| ~(project-static-root)~ | Returns the project's =static= directory on the current machine. |
+| ~(module-static-roots)~ | Returns the =static= directory of each module. |
+| ~(make-static-middleware app &key (path "/static/") project-root module-roots)~ | The middleware that serves the files. |
+
+* Commands
+The names in this section are in the package =shiso/management=. The package =shiso= exports them too, except =*commands*=.
+
+** define-command
+#+BEGIN_NOTE Syntax
+~(define-command name (&key description usage (needs-db t) args options (error-type 'error)) &body body)~
+#+END_NOTE
+Defines a command for the built program. =name= is a string or a symbol.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:description= | The text that =--help= shows | =nil= |
+| =:usage= | The arguments, as =--help= shows them | =nil= |
+| =:needs-db= | Whether to connect to the database first | =t= |
+| =:args= | A symbol to bind to the list of arguments in =body= | =nil= |
+| =:options= | A list of options, described below | =nil= |
+| =:error-type= | The type of condition to print before exiting with status 1. =nil= for none | =error= |
+
+An option is =(var type description &key long-name short-name initial-value key)=. =type= is one of
+clingon's types, such as =:flag= or =:string=, and =var= is bound to the value in =body=.
+
+#+BEGIN_SRC lisp
+(shiso:define-command "greet"
+    (:description "Greet someone." :needs-db nil
+     :options ((name :string "whom to greet" :initial-value "world")))
+  (format t "Hello, ~a!~%" name))
+#+END_SRC
+
+** run-cli
+#+BEGIN_NOTE Syntax
+~(run-cli args &key setup-db serve (program "app") (version "0.1") description)~
+#+END_NOTE
+Runs the command that =args= names, then exits. =args= is a list of strings. Without a known command, calls
+=:serve=, a function that starts the server and doesn't return. =:setup-db= is the function that connects
+to the database. By default, it is =setup-database=. Loads the settings first.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(register-command name handler &key description usage options (needs-db t))~ | Adds a command whose handler receives the clingon command object. |
+| ~*commands*~ | The table of commands. |
+
+** Commands of a built program
+
+| Command                                          | Description                                              |
+|--------------------------------------------------+----------------------------------------------------------|
+| =createsuperuser [EMAIL]=                        | Creates a staff user, or makes a user staff              |
+| =clearsessions=                                  | Deletes expired sessions. It came after 1.0.0 was tagged |
+| =settings [--changed]=                           | Lists the settings and their values                      |
+| =migrate [--dry-run] [MODEL]...=                 | Changes the tables to match the models                   |
+| =collect-static [--hash] [--target DIR]=         | Copies static files into one directory                   |
+| =email-queue [--retry-failed] [--send]=          | Shows the mail queue                                     |
+| =purge-cache [--everything] [--tag T] [--url U]= | Purges the CDN's cache                                   |
+
+** Commands of the shiso program
+
+| Command                        | Description                               |
+|--------------------------------+-------------------------------------------|
+| =shiso new-application NAME=   | Creates a project in =./NAME/=            |
+| =shiso new-module NAME=        | Creates a module in =./src/modules/NAME/= |
+
+* Timing
+The names in this section are in the package =shiso/timing=. The package =shiso= exports them too, except =*access-log-stream*=, =*repeated-query-threshold*=, =*timing*=, =note-route=, =timing=, =timing-db-count=, =timing-db-usec=, =timing-phases=, =timing-queries=, =timing-route= and =wrap-request-timing=.
+
+** with-timing
+#+BEGIN_NOTE Syntax
+~(with-timing (name) &body body)~
+#+END_NOTE
+Runs =body= and records how long it took as =name=, a keyword or a string. The time is in the request's
+=Server-Timing= header and in the access log.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~*access-log-stream*~ | The stream for the access log. =nil= means =*standard-output*=. |
+| ~*repeated-query-threshold*~ | In debug mode, Shiso logs a warning when a request runs the same SQL more than this many times. |
+| ~*timing*~ | The times of the current request, or =nil=. |
+| ~timing~ | The class of those times. |
+| ~(timing-db-count timing)~ | Returns the number of SQL statements. |
+| ~(timing-db-usec timing)~ | Returns the time in the database, in microseconds. |
+| ~(timing-phases timing)~ | Returns the =with-timing= phases as =(name . milliseconds)=, newest first. |
+| ~(timing-queries timing)~ | Returns the statements as =(sql . microseconds)=, newest first. |
+| ~(timing-route timing)~ | Returns the name of the route, or =nil=. |
+| ~(note-route name)~ | Records the name of the route. |
+| ~(wrap-request-timing app)~ | The middleware that measures requests. =start= adds it. |
+
+* See also
+- [[tutorials/make-a-guestbook][Tutorial: Make a guestbook]].
+- [[explanation/what-happens-to-a-request][Explanation: What happens to a request]].

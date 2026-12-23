@@ -1,0 +1,410 @@
+#+TITLE: Models and\\Changesets
+#+SUBTITLE: Tables, field types, validators, checked forms, migrations and the admin.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 3
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: tutorials/make-a-guestbook how-to/let-people-sign-in
+
+* Models
+The names in this section are in the package =shiso/models=. The package =shiso= exports them too, except =column-length=, =column-value-type=, =field-foreign-key=, =get-model-name=, =model-purges=, =nullable-col-type-p=, =slot-metadata-foreign-key= and =unwrap-col-type=.
+
+** define-model
+#+BEGIN_NOTE Syntax
+~(define-model name ((field option value…)…) (option value…)…)~
+#+END_NOTE
+Defines a class, its database table and what forms need to know about each field. Creates a reader for each
+field, such as =entry-name= for the field =name= of the model =entry=.
+
+| Field option | Meaning |
+|---+---|
+| =:field-type= | A field type from the next table, or =(or type :null)= for a column that can be null |
+| =:foreign-key= | The name of the model that the field refers to, a string |
+| =:max-length= | The maximum number of characters, for =:char= and =:file= |
+| =:choices= | The choices, as =((:key "Label") …)=, for =:choice= |
+| =:validators= | A list of validators, described below |
+| =:blankp= | True when a form may leave the field empty |
+| =:editablep= | =nil= to leave the field out of forms |
+| =:default= | The initial value |
+| =:verbose-name= | The label. The default is made from the field's name |
+| =:help-text= | Text to show beside the field |
+| =:widget= | The kind of control in a form |
+
+| Field type  | Column             | Form and checks                                       |
+|-------------+--------------------+-------------------------------------------------------|
+| =:char=     | =(:varchar n)=     | Checks the length. Needs =:max-length=                |
+| =:text=     | =:text=            | A text area                                           |
+| =:integer=  | =:integer=         | A number input                                        |
+| =:decimal=  | =(:numeric (p s))= | Needs =:precision= and =:scale=                       |
+| =:boolean=  | =:boolean=         | A checkbox                                            |
+| =:choice=   | =(:varchar 50)=    | A menu. Checks that the value is one of the choices   |
+| =:email=    | =(:varchar 254)=   | Checks that it is an email address                    |
+| =:slug=     | =(:varchar 200)=   | Allows lowercase letters, digits and hyphens          |
+| =:url=      | =(:varchar 2000)=  | Checks that it starts with =http://= or =https://=    |
+| =:date=     | =:date=            | A date input                                          |
+| =:datetime= | =:timestamptz=     | A date and time input                                 |
+| =:file=     | =(:varchar 500)=   | A file input. The column stores the file's key, which starts with =:upload-to= |
+
+| Model option | Meaning |
+|---+---|
+| =:purges= | Tags to clear from the CDN when a record is saved by a changeset or deleted in the admin |
+| =:module= | The module that the model belongs to |
+| =:table-name= | The name of the table |
+| =:unique-keys= | Fields whose values must be unique |
+| =:keys= | Fields to index |
+| =:primary-key= | A key to use in place of =id= |
+| =:auto-pk= | =nil= for no =id= column |
+| =:record-timestamps= | =nil= for no =created_at= and =updated_at= columns |
+| =:conc-name= | The start of the readers' names, in place of the model's name |
+
+Mito defines the options after =:module=. Fields can also have Mito's options, such as =:col-type=.
+
+** get-or-404
+#+BEGIN_NOTE Syntax
+~(get-or-404 model &rest conditions)~
+#+END_NOTE
+Returns the record that matches, as in =(get-or-404 'entry :id 7)=. Signals =not-found= when there is
+none, which sends the 404 page.
+
+** record-label
+#+BEGIN_NOTE Syntax
+~(record-label record)~
+#+END_NOTE
+Returns a short name for a record, for menus and the admin. By default, it is the first text field that
+isn't empty. Define a method on it to choose another.
+
+** define-field-type
+#+BEGIN_NOTE Syntax
+~(define-field-type name (field-name &key parameter…) &body body)~
+#+END_NOTE
+Defines a field type. =body= returns a property list of field options, such as =:col-type= and =:validators=.
+The parameters are extra options that the type accepts.
+
+** Reading models
+| Name | Description |
+|------+-------------|
+| ~(found-or-404 value)~ | Returns =value=, or signals =not-found= when it is =nil=. |
+| ~(all-models)~ | Returns the names of all models. |
+| ~(model-class model-name)~ | Returns the class. |
+| ~(model-fields model-name)~ | Returns the fields, in the order of the definition. |
+| ~(model-field model-name field-name)~ | Returns one field, or =nil=. |
+| ~(model-purges model-name)~ | Returns the value of =:purges=. |
+| ~(get-model-name name)~ | Returns the symbol that names the model, from a string or another symbol. |
+| ~(register-model name class fields &key purges)~ | Registers a model. =define-model= calls it. |
+| ~*model-registry*~ | The table of models. |
+| ~*field-types*~ | The table of field types. |
+| ~(expand-field-type field-definition)~ | Returns a field definition with =:field-type= replaced by the options it stands for. |
+| ~(column-length column-type)~ | Returns the length of a =:varchar= column, or =nil=. |
+| ~(column-value-type column-type)~ | Returns the Lisp type of a column's values, or =nil= when it isn't known. |
+| ~(nullable-col-type-p column-type)~ | Returns true when the column can be null. |
+| ~(unwrap-col-type column-type)~ | Returns the type inside =(or type :null)=, and any other type unchanged. |
+
+** Reading a field
+Each =field-= function reads a field that =model-fields= returned. =field-verbose-name= makes a label from the
+name when the definition has none.
+
+| Name | Description |
+|------+-------------|
+| ~(field-blankp field)~ | Returns whether forms may leave it empty. |
+| ~(field-choices field)~ | Returns its choices. |
+| ~(field-col-type field)~ | Returns its column type. |
+| ~(field-editablep field)~ | Returns whether forms include it. |
+| ~(field-foreign-key field)~ | Returns the name of the model it refers to, or =nil=. |
+| ~(field-help-text field)~ | Returns its help text. |
+| ~(field-name field)~ | Returns its name, a symbol. |
+| ~(field-upload-to field)~ | Returns the start of the key of an uploaded file, or =nil=. |
+| ~(field-validators field)~ | Returns its validators. |
+| ~(field-verbose-name field)~ | Returns its label. |
+| ~(field-widget field)~ | Returns its widget. |
+
+A field is a structure of the class =slot-metadata=. These are its constructor and its slots, with the same
+meanings:
+
+| Name | Description |
+|------+-------------|
+| ~(make-slot-metadata &key …)~ | Returns a field. |
+| ~(slot-metadata-blankp field)~ | The slot that =field-blankp= reads. |
+| ~(slot-metadata-choices field)~ | The slot that =field-choices= reads. |
+| ~(slot-metadata-col-type field)~ | The slot that =field-col-type= reads. |
+| ~(slot-metadata-editablep field)~ | The slot that =field-editablep= reads. |
+| ~(slot-metadata-foreign-key field)~ | The slot that =field-foreign-key= reads. |
+| ~(slot-metadata-help-text field)~ | The slot that =field-help-text= reads. |
+| ~(slot-metadata-name field)~ | The slot that =field-name= reads. |
+| ~(slot-metadata-upload-to field)~ | The slot that =field-upload-to= reads. |
+| ~(slot-metadata-validators field)~ | The slot that =field-validators= reads. |
+| ~(slot-metadata-verbose-name field)~ | The slot that =field-verbose-name= reads. |
+| ~(slot-metadata-widget field)~ | The slot that =field-widget= reads. |
+| ~model-metadata~ | The class of a registered model. |
+| ~(make-model-metadata &key class fields purges)~ | Returns a registered model. |
+| ~(model-metadata-class metadata)~ | Returns its class. |
+| ~(model-metadata-fields metadata)~ | Returns its fields. |
+
+* Validators
+The names in this section are in the package =shiso/validators=. The package =shiso= exports them too, except =check-bounds=, =check-column-length=, =check-value-type=, =register-bounds=, =resolve-validator= and =validator-value-type=.
+
+In =:validators=, write a validator as a name, such as =not-blank=, or as a list with its arguments, such as
+=(max-length 80)=. Every validator accepts a =:message= that replaces its own.
+
+** Built-in validators
+| Name | Description |
+|------+-------------|
+| ~not-blank~ | Rejects =nil=, empty text and text with only spaces. |
+| ~(max-length n)~ | Allows up to =n= characters. |
+| ~(min-length n)~ | Requires at least =n= characters. |
+| ~(max-value n)~ | Allows numbers up to =n=. |
+| ~(min-value n)~ | Allows numbers from =n=. |
+| ~(matches-pattern regex)~ | Requires a match of a CL-PPCRE regular expression. |
+| ~(one-of choices)~ | Allows only the values in a list. |
+| ~valid-email~ | Checks that text looks like an email address. |
+
+The validators for files are in [[reference/mail-files-caching-and-languages][Mail, files, caching and languages]].
+
+** define-validator
+#+BEGIN_NOTE Syntax
+~(define-validator name (value parameter…) option… &body body)~
+#+END_NOTE
+Defines a validator. =body= returns true when =value= is valid. The other parameters are the arguments of the
+validator, such as the =80= in =(max-length 80)=. The options are keywords and values, and come before =body=:
+
+| Option | Meaning |
+|---+---|
+| =:message= | The message for the user when the value isn't valid |
+| =:type= | A Lisp type. Values of other types aren't checked |
+| =:let= | Bindings to compute once and not for each check |
+| =:message-id= | The id of a translated message |
+| =:i18n-args= | The arguments of the translated message |
+
+#+BEGIN_SRC lisp
+(shiso:define-validator starts-with (value prefix)
+  :type string
+  :message (format nil "Must start with ~a." prefix)
+  (eql 0 (search prefix value)))
+
+(shiso:run-validators '((starts-with "SKU-")) "1234")
+#+END_SRC
+
+#+RESULTS:
+("Must start with SKU-.")
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(run-validators validators value)~ | Returns a list of the messages of the validators that failed. |
+| ~(resolve-validator validator)~ | Returns the function that a name or a list stands for. |
+| ~(validator-value-type validator)~ | Returns the =:type= of a validator, or =nil=. |
+| ~validator-contradiction~ | The condition signaled when validators can't all pass, or don't suit their field. |
+| ~(check-bounds place validators)~ | Signals it when a minimum is over a maximum. |
+| ~(check-column-length place validators length)~ | Signals it when a length limit is over the column's. |
+| ~(check-value-type place validators value-type)~ | Signals it when a validator can't check values of that type. |
+| ~(register-bounds minimums maximums)~ | Makes =check-bounds= compare validators of your own. |
+
+* Changesets
+The names in this section are in the package =shiso/changesets=. The package =shiso= exports them too, except =changeset-defined-p=, =changeset-field=, =changeset-field-choices=, =changeset-field-default=, =changeset-field-foreign-key=, =changeset-field-help-id=, =changeset-field-help-text=, =changeset-field-label=, =changeset-field-label-id=, =changeset-field-max-length=, =changeset-field-model-slot=, =changeset-field-name=, =changeset-field-requiredp=, =changeset-field-type=, =changeset-field-upload-to=, =changeset-field-validators=, =changeset-field-widget=, =find-changeset-field=, =invalid-value-error=, =invalid-value-message=, =make-changeset-field= and =widget-type=.
+
+** define-changeset
+#+BEGIN_NOTE Syntax
+~(define-changeset name ((field option value…)…) (option value…)…)~
+#+END_NOTE
+Defines a form: the fields it accepts and how to check them.
+
+| Field option | Meaning | Default |
+|---+---+---|
+| =:type= | =:string=, =:text=, =:email=, =:integer=, =:decimal=, =:boolean=, =:choice=, =:foreign-key=, =:date=, =:datetime=, =:file=, or a type of your own | =:string= |
+| =:requiredp= | Whether the field must have a value | =t=, but =nil= for =:boolean= |
+| =:default=, =:initial= | The value to show before the form is submitted | =nil= |
+| =:max-length= | The maximum number of characters | =nil= |
+| =:choices= | =(:draft :public)=, =((:draft . "Draft") …)=, or a form to evaluate | =nil= |
+| =:foreign-key= | The name of the model the field refers to | =nil= |
+| =:validators= | A list of validators | =nil= |
+| =:widget= | The kind of control | Set by =:type= |
+| =:label=, =:help-text= | The label and the help text | Made from the name, =nil= |
+| =:label-id=, =:help-id= | The ids of their translations | =nil= |
+| =:virtual= | True for a field that is never saved | =nil= |
+
+| Changeset option | Meaning |
+|---+---|
+| =(:model name &key fields exclude)= | Takes its fields from a model. A field with the same name replaces the model's, and a field with another name is virtual |
+| =(:clean (changeset) body…)= | Code that compares fields with each other. It reports problems with =add-error= |
+
+** cast
+#+BEGIN_NOTE Syntax
+~(cast name &key data instance)~
+#+END_NOTE
+Returns a changeset. Without =:data=, it is an empty form to show. With =:data=, even an empty list, it is a
+submitted form to check. =:instance= is the record that it shows and updates. Signals
+=validator-contradiction= when the validators can't work.
+
+** request-params
+#+BEGIN_NOTE Syntax
+~(request-params)~
+#+END_NOTE
+Returns the fields that the current request submitted, for the =:data= of =cast=.
+
+** validate-changeset
+#+BEGIN_NOTE Syntax
+~(validate-changeset changeset)~
+#+END_NOTE
+Checks the changeset and returns true when it has no errors. Checks the fields first, then runs the =:clean=
+code, and then the methods that you defined on =validate-changeset= for the changeset's class. A method reports a problem with
+=add-error=. Its return value is ignored.
+
+** save-changeset
+#+BEGIN_NOTE Syntax
+~(save-changeset changeset &key field…)~
+#+END_NOTE
+Creates or updates the record and returns it. It writes only the model fields in the changeset, and the fields
+you pass as keywords. Use those for values that your code sets, such as the author, and never for values from
+the request. Signals an error when the changeset isn't valid or has no model.
+
+** field-context
+#+BEGIN_NOTE Syntax
+~(field-context changeset field)~
+#+END_NOTE
+Returns a property list with what the HTML of a field needs:
+
+| Key | Meaning |
+|---+---|
+| =:name-string= | The name in lowercase, for the =name= attribute |
+| =:label= | The label |
+| =:help-text= | The help text, or =nil= |
+| =:value= | The text to show in the control. It is always empty for a password |
+| =:checkedp= | True when a checkbox is checked |
+| =:errors= | A list of messages |
+| =:requiredp= | True when the field must have a value |
+| =:widget= | The kind of control |
+| =:max-length= | The maximum number of characters, or =nil= |
+| =:choices= | For a choice, a list of property lists with =:value=, =:label= and =:selectedp= |
+
+** Reading a changeset
+| Name | Description |
+|------+-------------|
+| ~changeset~ | The class of changesets. |
+| ~(cleaned-value changeset field)~ | Returns the checked value of a field. |
+| ~(add-error changeset field message)~ | Records an error for a field, or for the whole form when =field= is =nil=. |
+| ~(field-errors changeset field)~ | Returns the messages for a field. |
+| ~(non-field-errors changeset)~ | Returns the messages for the whole form. |
+| ~(changeset-errors changeset)~ | Returns all the messages, as =(field . messages)= pairs. |
+| ~(changeset-field-contexts changeset)~ | Returns the =field-context= of every field. |
+| ~(changeset-validp changeset)~ | Returns true when it was checked and has no errors. |
+| ~(changeset-validated-p changeset)~ | Returns true when it was checked. |
+| ~(changeset-submitted-p changeset)~ | Returns true when it was made with =:data=. |
+| ~(changeset-multipart-p changeset)~ | Returns true when it has a file field. Its form then needs ~enctype="multipart/form-data"~. |
+| ~(changeset-data changeset)~ | Returns the submitted data. |
+| ~(changeset-instance changeset)~ | Returns the record it edits, or =nil=. |
+| ~(changeset-model-name changeset)~ | Returns the model it saves to, or =nil=. |
+| ~(changeset-fields changeset)~ | Returns its fields. |
+| ~(changeset-defined-p name)~ | Returns true when a changeset with that name is defined. |
+| ~(find-changeset-field changeset field)~ | Returns the field with that name. |
+| ~(make-model-changeset model-name &key fields exclude data instance)~ | Returns a changeset for a model that is known only at run time. |
+
+** Changeset fields
+| Name | Description |
+|------+-------------|
+| ~changeset-field~ | The class of a changeset's fields. |
+| ~(make-changeset-field name &rest options)~ | Returns a field with the options of =define-changeset=. |
+| ~(changeset-field-name field)~ | Returns its name. |
+| ~(changeset-field-type field)~ | Returns its type. |
+| ~(changeset-field-requiredp field)~ | Returns true when it must have a value. |
+| ~(changeset-field-default field)~ | Returns its default. |
+| ~(changeset-field-label field)~ | Returns its label. |
+| ~(changeset-field-label-id field)~ | Returns the id of the label's translation. |
+| ~(changeset-field-help-text field)~ | Returns its help text. |
+| ~(changeset-field-help-id field)~ | Returns the id of the help text's translation. |
+| ~(changeset-field-max-length field)~ | Returns the maximum number of characters, or =nil=. |
+| ~(changeset-field-choices field)~ | Returns its choices as =(value . label)= pairs. |
+| ~(changeset-field-foreign-key field)~ | Returns the model it refers to, or =nil=. |
+| ~(changeset-field-validators field)~ | Returns its validators. |
+| ~(changeset-field-widget field)~ | Returns its widget. |
+| ~(changeset-field-upload-to field)~ | Returns the start of an uploaded file's key. |
+| ~(changeset-field-model-slot field)~ | Returns the model field it is saved to, or =nil= for a virtual field. |
+
+** Field types of your own
+Define a method on =cast-field-value= for your type, and register a widget for it.
+
+| Name | Description |
+|------+-------------|
+| ~(cast-field-value type raw field)~ | Returns the submitted value =raw= as a value of =type=. |
+| ~(invalid-value message)~ | Rejects the value. Call it in a =cast-field-value= method. |
+| ~invalid-value-error~ | The condition that =invalid-value= signals. |
+| ~(invalid-value-message condition)~ | Returns its message. |
+| ~(register-widget-type widget type)~ | Makes model fields with that =:widget= use your field type. |
+| ~(widget-type widget)~ | Returns the field type registered for a widget, or =nil=. |
+| ~(resolve-widget field)~ | Returns the widget of a field: its =:widget=, or the one for its type. |
+| ~(choice-value-string value)~ | Returns the text that stands for a choice in HTML. |
+
+* The database
+The names in this section are in the package =shiso/database=. The package =shiso= exports them too, except =*after-database*=.
+
+To read records, use Mito's functions, such as =mito:select-dao= and =mito:find-dao=.
+
+** migrate
+#+BEGIN_NOTE Syntax
+~(migrate &rest models)~
+#+END_NOTE
+Changes the tables to match the models, or all models when you name none. Creates missing tables, adds new
+columns, and *drops columns that the model no longer has, with their data*. Each table changes in its own
+transaction. Prints each statement and returns the names of the models whose tables changed.
+
+** show-migrations
+#+BEGIN_NOTE Syntax
+~(show-migrations &rest models)~
+#+END_NOTE
+Prints the SQL that =migrate= would run, without running it. Returns a list of each model with its statements.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(connect-database)~ | Connects to the database in the settings, unless it is connected already. |
+| ~(setup-database)~ | Connects, creates missing tables and calls the application's =:after-database= function. |
+| ~*after-database*~ | That function. |
+
+* The admin
+The names in this section are in the package =shiso/admin=. The package =shiso= also exports =define-admin=, but not =*admin-registry*=, =admin-changeset=, =admin-config=, =admin-exclude=, =admin-fields=, =admin-fieldsets=, =admin-list-display=, =admin-list-filter=, =admin-model-name=, =admin-ordering=, =admin-per-page=, =admin-readonly=, =admin-search-fields=, =all-registered-admins=, =get-admin= and =register-admin=.
+
+Mount the module =shiso-admin=. Only staff can open it.
+
+** define-admin
+#+BEGIN_NOTE Syntax
+~(define-admin model-name (option value…)…)~
+#+END_NOTE
+Adds a model to the admin. Load the model first. Signals an error for a field that the model doesn't have.
+
+| Option | Meaning |
+|---+---|
+| =:list-display= | The columns of the list |
+| =:list-filter= | The fields to filter the list by |
+| =:search-fields= | The fields to search |
+| =:ordering= | The fields to sort by. =-field= sorts in descending order |
+| =:per-page= | The number of records on a page |
+| =:fields= | The fields in the form |
+| =:exclude= | The fields to leave out of the form |
+| =:readonly= | The fields to show in the form as text |
+| =:fieldsets= | Groups of fields, as =("Title" (field …))= |
+| =:changeset= | A changeset for the form, in place of =:fields= and =:exclude= |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(register-admin model-name &key option…)~ | Does the same as a function. |
+| ~(get-admin model-name)~ | Returns a model's admin. Signals an error when it has none. |
+| ~(all-registered-admins)~ | Returns the names of the models in the admin, as strings. |
+| ~*admin-registry*~ | The table of admins. |
+| ~admin-config~ | The class of a model's admin. |
+| ~(admin-model-name admin)~ | Returns the name of its model. |
+| ~(admin-list-display admin)~ | Returns its =:list-display=. |
+| ~(admin-list-filter admin)~ | Returns its =:list-filter=. |
+| ~(admin-search-fields admin)~ | Returns its =:search-fields=. |
+| ~(admin-ordering admin)~ | Returns its =:ordering=. |
+| ~(admin-per-page admin)~ | Returns its =:per-page=. |
+| ~(admin-fields admin)~ | Returns its =:fields=. |
+| ~(admin-exclude admin)~ | Returns its =:exclude=. |
+| ~(admin-readonly admin)~ | Returns its =:readonly=. |
+| ~(admin-fieldsets admin)~ | Returns its =:fieldsets=. |
+| ~(admin-changeset admin)~ | Returns its =:changeset=. |
+
+* See also
+- [[tutorials/make-a-guestbook][Tutorial: Make a guestbook]].
+- [[reference/accounts-errors-and-limits][Reference: Accounts, errors and limits]].

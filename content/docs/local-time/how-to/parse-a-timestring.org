@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 1
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
@@ -11,6 +12,8 @@
 =parse-timestring= reads the ISO 8601 shape: date, a =T=, time, then =Z=
 or an offset. Results here are printed with =*default-timezone*= set to
 =local-time:+utc-zone+=.
+
+# RUN: (setf local-time:*default-timezone* local-time:+utc-zone+)
 
 #+BEGIN_SRC lisp
 (local-time:parse-timestring "2026-12-25T09:30:00+09:00")
@@ -92,6 +95,7 @@ Use =handler-case= for this, and not =:fail-on-error nil=. The next
 section says why.
 
 * What goes wrong
+
 | Text                  | What happens                                                   |
 |-----------------------+----------------------------------------------------------------|
 | ="soon"=              | Signals =local-time:invalid-timestring=.                       |
@@ -119,5 +123,5 @@ section says why.
 * See also
 - =parse-rfc3339-timestring= takes only the full form, with nothing left
   off. Use it for machine-written text that should be complete.
-- Explanation: How a timestamp is stored says where 1 March 2000 comes
+- [[explanation/how-a-timestamp-is-stored][Explanation: How a timestamp is stored]] says where 1 March 2000 comes
   from.

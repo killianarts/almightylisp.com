@@ -1,0 +1,110 @@
+#+CODE: TK
+#+TITLE: almighty-toki
+#+PROJECT: 6
+#+HEADLINE: Dates That\\Read Like\\Dates
+#+SUBTITLE: Find the second Monday in March, the end of this week or a month from today, in any time zone. A calendar library for Common Lisp, built on local-time.
+#+SUMMARY: Dates and times for Common Lisp: calendar arithmetic, time zones, durations, human-readable differences, calendars, and a clock you can stop in tests.
+#+VERSION: 0.0.1
+#+STATUS: Early
+#+PLATFORMS: Developed on SBCL
+#+NEEDS: UIOP only
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+
+* What it is
+/Toki/ (時) is Japanese for time. almighty-toki takes =local-time=, the
+library most Lisp programs already use for time, and adds functions that match how
+people talk about dates: "three hours ago", "the last Friday of the month", "every
+day from Monday to Thursday".
+
+A =toki= is a moment, stored the way =local-time= stores it. almighty-toki also
+exports =local-time='s own functions, under the same names.
+
+It is early: the version is 0.0.1, and names may still change.
+
+* Install
+Clone the repository where ASDF looks for systems, and load it. It
+includes its own copy of =local-time= and the time zone data:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-toki ~/common-lisp/almighty-toki
+#+END_SRC
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-toki")
+#+END_SRC
+
+The package =almighty-toki= has the nickname =at=.
+
+* At a glance
+#+BEGIN_SRC lisp
+(let ((launch (at:toki 2026 3 14 :hour 9 :timezone "Asia/Tokyo")))
+  (list (at:to-human launch :timezone "Asia/Tokyo")
+        (at:to-human launch :timezone "America/New_York")
+        (at:to-date (at:add launch :months 1))
+        (at:to-date (at:nth-weekday -1 :friday launch))
+        (at:diff-for-humans launch :other (at:toki 2026 3 20))))
+#+END_SRC
+
+#+RESULTS:
+("Sat, Mar 14, 2026 9:00 AM" "Fri, Mar 13, 2026 8:00 PM" "2026-04-14"
+ "2026-03-27" "6 days before")
+
+* Key features
+- *Calendar arithmetic.* =add= and =subtract= account for the lengths of months and
+  for daylight saving time.
+- *Named days.* =start-of= and =end-of= work on a day, week, month or year.
+  =next-weekday= and =nth-weekday= find a weekday, also counting from the end.
+- *Time zones.* Functions that make, read, round or format a date take =:timezone=,
+  a name such as ~"Asia/Tokyo"~. The others, such as =add=, =same-day?= and =today?=,
+  use the zone of the surrounding =with-timezone=. The zone data is included.
+- *Durations.* They are values that you can add, convert and print in words.
+- *Differences in words.* =diff-for-humans= returns text such as "3 hours ago".
+- *Loops over dates.* =time-loop= is =loop= with a date as its variable.
+- *Calendars.* Get a month or a year as lists, text or HTML.
+- *Clocks for tests.* =with-frozen-time= stops the clock, and =with-time-travel=
+  moves it.
+
+Its limits: text output is in English only. It parses ISO 8601 and RFC 3339 strings,
+and not phrases such as "next Tuesday". It also exports five names that =local-time=
+lists but doesn't define: =date=, =time-of-day=, =timestamp-week=,
+=leap-second-adjusted= and =astronomical-modified-julian-date=.
+
+* Beside other Common Lisp libraries
+
+| Library          | A moment is                       | Time zones                      | Adds                                                  |
+|------------------+-----------------------------------+---------------------------------+-------------------------------------------------------|
+| almighty-toki    | A =local-time= timestamp          | By name                         | Durations, words, loops, calendars, a clock for tests |
+| local-time       | Days, seconds and nanoseconds     | By name                         | Formats you describe as lists, reader macros          |
+| simple-date-time | Year, month, day, hour and so on  | An offset in hours, for conversions | Arithmetic with short names, such as =month+=     |
+
+- Choose *local-time* when you need moments, zones and formats, and a
+  library that many others already depend on. It is documented here too:
+  see [[/docs/local-time][its pages]].
+- Choose *simple-date-time* when a program works in one zone and needs a date as a few
+  numbers.
+- Choose *almighty-toki* when dates are central to the program: bookings, reminders,
+  calendars and reports.
+
+You can use almighty-toki and =local-time= in one program. almighty-toki keeps its own
+copy in a separate package, so they don't conflict. For the same reason, a timestamp
+from one isn't a timestamp to the other: convert it to a string or a Unix time to pass
+it between them.
+
+* Beside other languages
+
+| Library               | Types                                           | Can a value change? | Differences in words |
+|-----------------------+-------------------------------------------------+---------------------+----------------------|
+| almighty-toki         | One, for a moment, and durations                | No                  | Yes, in English      |
+| Temporal (JavaScript) | Several: moment, plain date, zoned time and more | No                 | No                   |
+| Luxon (JavaScript)    | One, with its zone, durations and intervals     | No                  | Yes, in many languages |
+| Chrono (Rust)         | Several, with and without a zone                | No                  | By an add-on crate   |
+
+Temporal and Chrono have separate types for a date without a time and for a time
+without a zone. Those types keep a birthday from shifting when a user travels. A =toki=
+is always a moment, so you store a birthday as midnight UTC, and print it without
+giving a zone. In return, there is only one type to learn.
+
+Luxon's objects store their zone. A =toki= doesn't, so you name the zone when you print
+it. [[explanation/moments-and-calendars][Moments and calendars]] explains why.

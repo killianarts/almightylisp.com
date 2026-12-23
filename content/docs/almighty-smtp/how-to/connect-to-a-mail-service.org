@@ -1,0 +1,133 @@
+#+TITLE: Connect to a\\Mail Service
+#+SUBTITLE: Choose the port and the kind of TLS, log in with a password or an access token, and trust a private certificate authority.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: reference/connections-and-sending explanation/what-happens-when-you-send
+
+* Choose the security setting
+Your mail service's documentation names a port. Match it to =:security=:
+
+| Port | =:security= | How TLS starts                                 |
+|------+-------------+------------------------------------------------|
+| 587  | =:starttls= | Unencrypted, then upgraded. The default        |
+| 465  | =:tls=      | Immediately                                    |
+| 25   | =:none=     | Never. For a relay on your own machine         |
+
+The port follows from =:security=, so you rarely need =:port=:
+
+#+BEGIN_SRC lisp :needs "a mail account"
+(almighty-smtp:with-connection (connection "smtp.example.com"
+                                 :security :tls
+                                 :credentials '("ada@example.com" "app-password"))
+  (almighty-smtp:connection-extensions connection))
+#+END_SRC
+
+* Log in
+=:credentials= is a user name and a password. almighty-smtp uses the best
+mechanism the server offers. To choose one, put its name first:
+
+#+BEGIN_SRC lisp :needs "a mail account"
+(list '("ada@example.com" "app-password")          ; the best on offer
+      '(:login "ada@example.com" "app-password")   ; AUTH LOGIN
+      '(:xoauth2 "ada@example.com" "ya29.token"))  ; an OAuth 2.0 access token
+#+END_SRC
+
+Many services require an /app password/. You create it on their website for one
+program, and use it in place of your own password.
+
+Keep the password out of your code. [[almighty-settei/how-to/keep-secrets-out-of-your-code][almighty-settei]] reads it from the
+environment.
+
+* Trust your own certificate authority
+A company's internal server may have a certificate signed by the company's own
+authority. Your system doesn't trust that authority, so connecting fails. The
+server on port 4465 here is a local test server with such a certificate:
+
+# RUN: (load "practice-server.lisp") (start-practice-server 4465 :tls t) (start-practice-server 2525)
+# RUN: (defparameter *ca-file* (namestring (asdf:system-relative-pathname "almighty-smtp" "t/certs/ca.pem")))
+#+BEGIN_SRC lisp
+(handler-case
+    (almighty-smtp:with-connection (connection "localhost" :security :tls :port 4465)
+      (almighty-smtp:connection-greeting connection))
+  (almighty-smtp:smtp-tls-error (condition)
+    (type-of condition)))
+#+END_SRC
+
+#+RESULTS:
+ALMIGHTY-SMTP/CONDITIONS:SMTP-TLS-ERROR
+
+Pass the authority's certificate as =:ca-file=. It is used in place of the
+system's list. Here =*ca-file*= holds the path of the test authority's PEM file,
+such as =/etc/ssl/company-ca.pem= on your machine:
+
+#+BEGIN_SRC lisp
+(almighty-smtp:with-connection (connection "localhost" :security :tls :port 4465
+                                                       :ca-file *ca-file*)
+  (almighty-smtp:connection-tls-p connection))
+#+END_SRC
+
+#+RESULTS:
+T
+
+* Use a relay on the same machine
+A mail relay on your own server usually listens on port 25, without TLS or a
+password:
+
+#+BEGIN_SRC lisp :needs "a local relay"
+(almighty-smtp:with-connection (connection "localhost" :security :none)
+  (almighty-smtp:connection-alive-p connection))
+#+END_SRC
+
+* What goes wrong
+The local test server on port 2525 offers no TLS.
+
+** The password is wrong
+#+BEGIN_SRC lisp :results error
+(almighty-smtp:open-connection "localhost" :port 2525 :security :none
+                                           :allow-insecure-auth t
+                                           :credentials '("ada" "guess"))
+#+END_SRC
+
+#+RESULTS:
+AUTHENTICATION-FAILED:
+The SMTP server localhost refused AUTH PLAIN <credentials>: 535 5.7.8 bad user name or password
+
+** The server has no TLS
+With =:starttls=, connecting to a server that doesn't offer TLS is an error.
+almighty-smtp never falls back to an unencrypted connection:
+
+#+BEGIN_SRC lisp :results error
+(almighty-smtp:open-connection "localhost" :port 2525)
+#+END_SRC
+
+#+RESULTS:
+STARTTLS-UNSUPPORTED:
+The SMTP server localhost does not offer STARTTLS.
+
+** The password would be sent without TLS
+almighty-smtp refuses before the password leaves your machine:
+
+#+BEGIN_SRC lisp :results error
+(almighty-smtp:open-connection "localhost" :port 2525 :security :none
+                                           :credentials '("ada" "secret"))
+#+END_SRC
+
+#+RESULTS:
+INSECURE-AUTHENTICATION:
+Refusing to send credentials to localhost without TLS. Use :SECURITY :STARTTLS or :TLS, or pass :ALLOW-INSECURE-AUTH T.
+
+If the connection never leaves the machine, =:allow-insecure-auth t= permits
+it, as does the =authenticate-anyway= restart.
+
+** Certificate checks are turned off
+=:verify nil= accepts any certificate, so anyone between you and the server
+can read the password. Use =:ca-file= for a certificate you know.
+
+* See also
+- [[reference/connections-and-sending][Reference: Connections and sending]] lists every keyword.
+- [[how-to/find-out-who-was-refused][How-to: Find out who was refused]].

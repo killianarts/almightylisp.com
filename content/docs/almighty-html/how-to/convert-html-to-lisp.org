@@ -1,0 +1,109 @@
+#+TITLE: Convert HTML\\to Lisp
+#+SUBTITLE: Convert a page or a snippet of HTML into almighty-html forms, or parse it and extract the data you need.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: reference/html-parser explanation/elements-before-strings
+
+* Convert a file
+=convert-html-to-almighty= reads an HTML file and returns the equivalent forms
+as a string:
+
+# RUN: (defvar *file* (merge-pathnames "docs-card.html" (uiop:temporary-directory)))
+#+BEGIN_SRC lisp :results output
+(with-open-file (out *file* :direction :output :if-exists :supersede)
+  (write-string "<div class=\"card\"><h2>Tea</h2><p>Hot &amp; green.</p></div>"
+                out))
+
+(write-string (almighty-html:convert-html-to-almighty *file*))
+#+END_SRC
+
+#+RESULTS:
+(div :class "card"
+  (h2 "Tea")
+  (p "Hot & green."))
+
+=*file*= is the file's pathname. To write the forms to a file, give its path as
+the second argument.
+
+* Convert a snippet
+Parse the string, find the element, and convert it:
+
+#+BEGIN_SRC lisp :results output
+(let* ((document (almighty-html/parser:parse-html
+                  "<nav id='menu'><a href='/tea'>Tea</a><a href='/cake'>Cake</a></nav>"))
+       (nav (almighty-html/parser:get-element-by-id document "menu")))
+  (write-string (almighty-html/parser:lispify-node nav)))
+#+END_SRC
+
+#+RESULTS:
+(nav :id "menu"
+  (a :href "/tea" "Tea")
+  (a :href "/cake" "Cake"))
+
+* Extract data from a page
+The parsed document is a tree you can search:
+
+#+BEGIN_SRC lisp
+(let ((document (almighty-html/parser:parse-html
+                 "<ul><li><a href='/tea'>Tea</a></li><li><a href='/cake'>Cake</a></li></ul>")))
+  (loop for link in (almighty-html/parser:get-elements-by-tag-name document "a")
+        collect (cons (almighty-html/parser:inner-text link)
+                      (almighty-html/parser:element-attribute link "href"))))
+#+END_SRC
+
+#+RESULTS:
+(("Tea" . "/tea") ("Cake" . "/cake"))
+
+The parser expects well-formed HTML. HTML that a browser saved, or that another
+program generated, usually is.
+
+* What goes wrong
+** A string is read as a file name
+=convert-html-to-almighty= treats a string as a path. For HTML in a string,
+parse it first and pass the document:
+
+#+BEGIN_SRC lisp :results output
+(write-string
+ (almighty-html:convert-html-to-almighty
+  (almighty-html/parser:parse-html "<p>Hello</p>")))
+#+END_SRC
+
+#+RESULTS:
+(p "Hello")
+
+** An element ends up inside the one before it
+The parser doesn't add missing end tags, as a browser does. Here the first =li= isn't
+closed, so the second one becomes its child:
+
+#+BEGIN_SRC lisp :results output
+(write-string
+ (almighty-html:convert-html-to-almighty
+  (almighty-html/parser:parse-html "<ul><li>Tea<li>Cake</ul>")))
+#+END_SRC
+
+#+RESULTS:
+(ul
+  (li
+    "Tea"
+    (li "Cake")))
+
+Add the end tags before you convert the HTML. Also quote attribute values that contain
+a slash, such as ~href="/tea"~, because the parser ends an unquoted value at the slash.
+
+** A script stops working
+The contents of =script= and =style= become ordinary strings, which =</>= escapes. Wrap
+them in =raw!=, as [[how-to/insert-html-you-trust][Insert HTML you trust]] shows.
+
+** The result is one long form
+The converter writes out every tag and doesn't create components. Paste the result into
+=</>=, check that the page still looks right, and then extract components one at a
+time.
+
+* See also
+- [[reference/html-parser][Reference: The HTML parser]].
+- [[tutorials/build-a-page-from-parts][Tutorial: Build a page from parts]].

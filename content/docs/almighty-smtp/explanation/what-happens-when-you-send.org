@@ -1,0 +1,120 @@
+#+TITLE: What Happens\\When You Send
+#+SUBTITLE: The envelope and the letter, why the connection starts unencrypted, and why this library fails instead of falling back to a less secure connection.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: tutorials/send-your-first-message reference/connections-and-sending
+
+* The envelope and the letter
+A paper letter has an address on the envelope and perhaps another at the top
+of the page. The post office reads the envelope. Mail works the same way.
+
+The /envelope/ is what the client says to the server: =MAIL FROM= and
+=RCPT TO=. The /letter/ is the text, and its =From= and =To= headers are part
+of it. The server delivers by the envelope and doesn't need to read the letter.
+
+That is why =send-message= takes the sender and recipients as arguments, even
+though they are usually in the text too. A blind copy relies on
+this difference: the recipient is on the envelope, and the letter doesn't mention
+it. A bounce does too. Its envelope sender is empty, so it can never bounce
+itself.
+
+# RUN: (load "practice-server.lisp") (start-practice-server 2525)
+#+BEGIN_SRC lisp :results output
+(let ((almighty-smtp:*transcript* *standard-output*))
+  (almighty-smtp:with-connection (connection "localhost" :port 2525 :security :none
+                                                         :local-hostname "laptop.test")
+    (almighty-smtp:send-message connection "" '("ada@example.com")
+                                (format nil "Subject: Undelivered~%~%Sorry.~%"))))
+#+END_SRC
+
+#+RESULTS:
+S: 220 practice.test ready
+C: EHLO laptop.test
+S: 250-practice.test
+S: 250-SIZE 20000
+S: 250-8BITMIME
+S: 250 AUTH PLAIN LOGIN
+C: MAIL FROM:<> SIZE=35
+S: 250 ok
+C: RCPT TO:<ada@example.com>
+S: 250 ok
+C: DATA
+S: 354 go on
+C: <35 octets>
+S: 250 2.0.0 queued
+C: QUIT
+S: 221 bye
+
+* Why the connection starts unencrypted
+SMTP is older than TLS. On port 587 a connection still begins as plain text.
+The server lists what it can do, =STARTTLS= among the rest, and the client
+asks for it.
+
+That is a weakness. An attacker between the two can remove =STARTTLS= from the
+list. A client that carries on without TLS then sends the password in plain text,
+and no error appears.
+
+So in almighty-smtp, =:starttls= is a requirement. Either TLS starts, or the
+connection fails with =starttls-unsupported=. After TLS starts, the client
+discards the server's list and asks for it again, because the first copy could have
+been modified in transit.
+
+Port 465 doesn't have this weakness, because TLS comes first. When a service
+offers both, either is safe with a client that requires TLS.
+
+* What the certificate proves
+Encryption alone keeps others from listening. It doesn't prove who is at the other
+end. The certificate does. almighty-smtp checks that a trusted authority signed
+it, and that it names the host you asked for. The second check matters as much as
+the first, because anyone can get a valid certificate for a domain they own.
+
+* Two answers to one message
+A server answers once for each recipient, and then once for the text. So a
+server can refuse some recipients and deliver to the rest. =send-message= returns
+those refusals as a value, because the message was sent and the caller can still
+act on them.
+
+When the server refuses every recipient, the sender or the text, nothing is
+sent, so =send-message= signals an error. Only one case is uncertain: a
+connection that breaks after the text was sent and before the server answered.
+
+* The period that ends a message
+The text ends with a line that holds a single period. What if the text has
+such a line of its own? The client adds a second period to every line that
+starts with one, and the server takes it off again:
+
+#+BEGIN_SRC lisp
+(map 'string #'code-char
+     (almighty-smtp:prepare-data (format nil ".hidden~%Bye")))
+#+END_SRC
+
+#+RESULTS:
+"..hidden
+Bye
+.
+"
+
+=prepare-data= does this for you, and makes each line end with a carriage
+return and a line feed, as the protocol requires. You can give =send-message=
+ordinary Lisp strings.
+
+* How long to wait
+Three timeouts cover three kinds of waiting. A connection either
+opens quickly or not at all, so it has 10 seconds. A reply to a command may take a
+minute. After the text, a server may scan the message before it answers, so
+that step has ten minutes. The wait is worth it: if you give up early, you
+don't know whether the server accepted the message.
+
+Those limits are too long for a web request or an interactive program. Send from a
+background thread there, so the user doesn't wait. =shiso:send-mail= does that in
+production.
+
+* See also
+- [[tutorials/send-your-first-message][Tutorial: Send your first message]].
+- [[how-to/find-out-who-was-refused][How-to: Find out who was refused]].
+- [[almighty-email/explanation/how-text-becomes-mail][almighty-email: How text becomes mail]] explains the letter.

@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Explanation
+#+NUMBER: 1
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
@@ -15,6 +16,8 @@ What is inside a timestamp? Three slots, each an integer:
 | =day=  | =day-of=   | Days since 1 March 2000. Negative before it.       |
 | =sec=  | =sec-of=   | Seconds since midnight UTC on that day.            |
 | =nsec= | =nsec-of=  | Nanoseconds into that second, 0 to 999,999,999.    |
+
+# RUN: (setf local-time:*default-timezone* local-time:+utc-zone+)
 
 #+BEGIN_SRC lisp
 (let ((moment (local-time:parse-timestring "2026-10-12T08:30:00Z")))
@@ -135,6 +138,6 @@ string is involved, a timezone was used to make it, and if you didn't
 choose one, =*default-timezone*= did.
 
 * See also
-- How-to: Convert between timezones.
-- How-to: Test with a fixed clock shows the clock that =today= changes.
-- Reference: Clocks.
+- [[how-to/convert-between-timezones][How-to: Convert between timezones]].
+- [[how-to/test-with-a-fixed-clock][How-to: Test with a fixed clock]] shows the clock that =today= changes.
+- [[reference/clocks][Reference: Clocks]].

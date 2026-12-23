@@ -1,0 +1,641 @@
+#+TITLE: Widgets and\\Containers
+#+SUBTITLE: Every widget and container, what each one returns, and the canvas for drawing your own.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: how-to/lay-out-a-window tutorials/make-a-to-do-list
+
+* Options that every widget takes
+All names on this page are in the package =almighty-bolt=. The syntax lines name the options
+in the first two tables without repeating their meanings.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:id= | The widget's name, unique in its container. Required | None |
+| =:tooltip= | Text to show when the pointer rests on the widget | =nil= |
+| =:flex= | Its share of the free space in its row or column | =0= |
+| =:enabled= | =nil= to show the widget and refuse input | =t= |
+| =:font= | A family name, a role or a =typeface= | The role's font |
+| =:labelled-by= | The id of a =label= that names the widget for screen readers | =nil= |
+
+Widgets that hold a value don't store it. Pass the current value in every frame, and store the
+new value when the widget returns true as its second value, or use =sync=.
+
+** Sizes
+In a syntax line, /size…/ stands for these options, in points:
+
+| Option                                    | Meaning                                                      |
+|-------------------------------------------+--------------------------------------------------------------|
+| =:width=, =:height=                       | A fixed size                                                 |
+| =:min-width=, =:min-height=               | The smallest size                                            |
+| =:max-width=, =:max-height=               | The largest size. Content that doesn't fit is cut off        |
+
+** Conditions
+Both are signaled when the frame is built.
+
+| Condition      | Signaled when                                    | Readers                                                    |
+|----------------+--------------------------------------------------+------------------------------------------------------------|
+| =missing-id=   | A widget has no =:id=                            | =missing-id-widget=                                        |
+| =duplicate-id= | Two widgets in one container have the same id    | =duplicate-id-id=, =duplicate-id-kinds=, =duplicate-id-container= |
+
+* Text
+** label
+#+BEGIN_NOTE Syntax
+~(label text &key id tooltip size weight color font live selectable turn (flex 0))~
+#+END_NOTE
+Shows one line of text.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:size= | The size in points, in place of the font's | =nil= |
+| =:weight= | A number from 1 to 1000, or a name such as =:bold= | =nil= |
+| =:color= | A color, as =theme-color= accepts it | The theme's =:text= |
+| =:live= | Whether a screen reader announces the text when it changes. Use it for results and status messages | =nil= |
+| =:selectable= | Whether the user can select and copy the text | =nil= |
+| =:turn= | =:up= to rotate the text so that it reads upward, or =:down= for downward. A rotated label can't be selectable | =nil= |
+
+** paragraph
+#+BEGIN_NOTE Syntax
+~(paragraph text &key id tooltip size weight color font live selectable (flex 0))~
+#+END_NOTE
+Shows text wrapped to the available width. It takes the options of =label=, except =:turn=.
+
+* Buttons
+** button
+#+BEGIN_NOTE Syntax
+~(button text &key id tooltip (enabled t) (flex 0) font (style :primary) icon)~
+#+END_NOTE
+Returns true in the frame when the user clicks it, or presses Space or Return while it has the
+keyboard focus.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:style= | =:primary= is filled with the button color. =:secondary= has a border. =:plain= has no background until the pointer is over it | =:primary= |
+| =:icon= | An =image= to draw before the text, in the text's color | =nil= |
+
+** menu-button
+#+BEGIN_NOTE Syntax
+~(menu-button text items &key id tooltip (enabled t) (flex 0) font max-rows)~
+#+END_NOTE
+A button that opens a menu of =items=, a list of strings. Returns the item in the frame when the
+user chooses it, and otherwise =nil=. =:max-rows= limits the rows shown before the menu scrolls.
+
+** pressable
+#+BEGIN_NOTE Syntax
+~(pressable (&key id tooltip (enabled t) (selected :none) name (look :plain) color selected-color border-color (border-width 1) border-dash shadow (radius 8) all left top right bottom (gap 0) (flex 0) size…) &body body)~
+#+END_NOTE
+A container that acts as a button. Its children are in a column. Returns true in the frame when
+the user clicks it.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:look= | =:plain=, or =:button= for the theme's button colors | =:plain= |
+| =:selected= | True or =nil= to make it a toggle button in that state | =:none= |
+| =:name= | The name for screen readers | The text inside it |
+| =:color=, =:selected-color= | The background, and the background when selected | =:panel=, =:row-selected= |
+| =:gap= | The space between its children | =0= |
+
+The padding, border, shadow and radius options are those of =panel=.
+
+* Entering text
+** text-field
+#+BEGIN_NOTE Syntax
+~(text-field string &key id tooltip labelled-by (width 180) (enabled t) (flex 0) font placeholder invalid plain focus)~
+#+END_NOTE
+A one-line text field. Returns three values: the text, whether it changed in this frame, and
+whether the user pressed Return.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:placeholder= | Text to show while the field is empty | =nil= |
+| =:invalid= | True to mark the content as wrong | =nil= |
+| =:plain= | True to draw only the text until the field has the keyboard focus. Use it for values that are edited in a table | =nil= |
+| =:focus= | True to give the field the keyboard focus in this frame | =nil= |
+
+Copy, cut, paste, undo and select all use the platform's usual keys. A pasted line break becomes
+a space.
+
+** text-area
+#+BEGIN_NOTE Syntax
+~(text-area string &key id tooltip labelled-by (width 320) (rows 6) (enabled t) (flex 0) font placeholder read-only plain focus)~
+#+END_NOTE
+A text field with several lines, which wraps long ones. Returns the text and whether it changed.
+Return inserts a line break. =:rows= is the height in lines. With =:read-only t=, the user can
+select and copy the text but not edit it. The other options are those of =text-field=.
+
+** code-view
+#+BEGIN_NOTE Syntax
+~(code-view string &key id tooltip labelled-by (width 480) (rows 12) (enabled t) (flex 0) font marks placeholder read-only plain focus)~
+#+END_NOTE
+A =text-area= for code, with line numbers and the theme's =:code= font. Returns three values: the
+text, whether it changed, and the line number of the caret.
+
+=:marks= highlights lines. It is a list of ~(line color)~ or ~(line color note)~. =line= starts
+from 1, =color= is a color such as =:field-invalid=, and a screen reader reads =note=.
+
+** combo-box
+#+BEGIN_NOTE Syntax
+~(combo-box string suggestions &key id tooltip labelled-by (width 180) (enabled t) (flex 0) font placeholder invalid plain focus max-rows)~
+#+END_NOTE
+A text field with a menu of =suggestions=, a list of strings. Pass the suggestions that match the
+current text in each frame. Returns four values: the text, whether it changed, whether it changed
+because the user chose a suggestion, and whether the user pressed Return.
+
+* Checkboxes and switches
+Both return the state and whether it changed. To name one with a label elsewhere, pass ~""~ as
+=label= and use =:labelled-by=.
+
+** checkbox
+#+BEGIN_NOTE Syntax
+~(checkbox label checked &key id tooltip labelled-by (enabled t) (flex 0) font)~
+#+END_NOTE
+A checkbox with text beside it.
+
+** switch
+#+BEGIN_NOTE Syntax
+~(switch label on &key id tooltip labelled-by (enabled t) (flex 0) font)~
+#+END_NOTE
+A switch with text beside it. Use it for a setting that takes effect immediately.
+
+* Choosing
+These widgets return the selected index and whether it changed. Each takes a list of strings, or
+of any objects with these options:
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:label= | A function that returns an object's text | =nil= |
+| =:key= | A function that returns an object's key. =selected= and the first value are then keys and not indexes | =nil= |
+| =:test= | A function that compares keys | =nil= |
+
+** choice
+#+BEGIN_NOTE Syntax
+~(choice options selected &key id tooltip labelled-by (style :radio) (direction :horizontal) (rule t) (enabled t) (flex 0) font key label test)~
+#+END_NOTE
+Shows all the options at once.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:style= | =:radio= for radio buttons, =:segmented= for joined segments, or =:tabs= for tabs | =:radio= |
+| =:direction= | =:horizontal= or =:vertical=, for radio buttons | =:horizontal= |
+| =:rule= | Whether tabs have a line under them | =t= |
+
+** tabs
+#+BEGIN_NOTE Syntax
+~(tabs titles selected &key id tooltip labelled-by (rule t) (enabled t) (flex 0) font key label test)~
+#+END_NOTE
+A tab bar. It is =choice= with the style =:tabs=. Your app draws the page for the selected tab.
+
+** dropdown
+#+BEGIN_NOTE Syntax
+~(dropdown options selected &key id tooltip labelled-by (style :button) width max-rows (enabled t) (flex 0) font key label test)~
+#+END_NOTE
+Shows the selected option, and opens a menu of them all.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:style= | =:button=, =:field= to match the text fields of a form, or =:plain= for text alone | =:button= |
+| =:width= | The width in points | The width of the option shown |
+| =:max-rows= | The most rows to show before the menu scrolls | As many as fit in the window |
+
+** list-box
+#+BEGIN_NOTE Syntax
+~(list-box items selected &key id tooltip labelled-by (rows 8) (width 200) (enabled t) (flex 0) font key label test)~
+#+END_NOTE
+A scrolling list that shows =:rows= rows at a time. =selected= can be =nil=.
+
+** tree
+#+BEGIN_NOTE Syntax
+~(tree roots &key id children label key selected row tooltip labelled-by (flex 0) font size…)~
+#+END_NOTE
+A tree of items that the user can expand and collapse. Returns the key of the selected item and
+whether it changed. Items start expanded.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:children= | A function that returns a list of an item's children | No children |
+| =:label= | A function that returns an item's text | =princ-to-string= |
+| =:key= | A function that returns an item's key, unique in the tree and compared with =equal= | =identity= |
+| =:selected= | The key of the selected item, or =nil= | =nil= |
+| =:row= | A function of an item and whether it is selected, which draws the row's content | =nil=, for the label |
+
+* Numbers and progress
+** slider
+#+BEGIN_NOTE Syntax
+~(slider value minimum maximum &key id tooltip labelled-by (width 200) step (style :default) (enabled t) (flex 0))~
+#+END_NOTE
+Returns the value and whether it changed. With =:step=, the value moves in multiples of =:step=
+from =minimum=. It is an integer when =minimum=, =maximum= and =:step= all are. The style is
+=:default=, or =:line= for a thin line.
+
+** progress
+#+BEGIN_NOTE Syntax
+~(progress fraction &key id tooltip labelled-by (width 200) (flex 0))~
+#+END_NOTE
+A progress bar. =fraction= is from 0 to 1.
+
+** spinner
+#+BEGIN_NOTE Syntax
+~(spinner &key id tooltip labelled-by (size 18) (flex 0))~
+#+END_NOTE
+An animated ring for work of unknown length. A window with a spinner draws about ten frames a
+second.
+
+* Images
+** image
+#+BEGIN_NOTE Syntax
+~(image source &key id label tooltip width height tint (opacity 1) (flex 0))~
+#+END_NOTE
+Shows an image from =load-image= or =make-image=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:width=, =:height= | The size in points. Give one to keep the proportions | The image's own size |
+| =:label= | A description for screen readers. Without it, they skip the image | =nil= |
+| =:tint= | A color to draw the image's shape in, for icons | =nil= |
+| =:opacity= | From 0 to 1 | =1= |
+
+** load-image
+#+BEGIN_NOTE Syntax
+~(load-image path &key scale)~
+#+END_NOTE
+Reads an image file and returns an image. Call it once, outside the function that draws the
+frame. =:scale= is the number of pixels in a point. The default is 2 for a name that ends in =@2x=,
+3 for =@3x=, and otherwise 1.
+
+** make-image
+#+BEGIN_NOTE Syntax
+~(make-image width height pixels &key (scale 1))~
+#+END_NOTE
+Returns an image from data. =width= and =height= are in pixels. =pixels= is a vector of octets with
+the red, green, blue and alpha of each pixel, in rows from the top. The colors aren't multiplied by
+the alpha.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(image-width image)~ | Returns the width in points. |
+| ~(image-height image)~ | Returns the height in points. |
+| ~(image-pixel-width image)~ | Returns the width in pixels. |
+| ~(image-pixel-height image)~ | Returns the height in pixels. |
+| ~(image-scale image)~ | Returns the number of pixels in a point. |
+| ~(image-p value)~ | Returns true for an image. |
+| ~image-too-large~ | Condition signaled when an image is larger than the renderer supports. Its readers =image-too-large-width=, =image-too-large-height= and =image-too-large-size= return the image's size and the limit, in pixels. |
+
+* Rows, columns and grids
+** column, row
+#+BEGIN_NOTE Syntax
+~(column (&key id (gap 0) (main-align :start) (cross-align :start) fill (flex 0) size…) &body body)~
+
+~(row (&key id (gap 0) (main-align :start) (cross-align :start) fill (flex 0) size…) &body body)~
+#+END_NOTE
+=column= places its children one below another, and =row= places them side by side.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:gap= | The space between children, in points | =0= |
+| =:main-align= | Along the row or column: =:start=, =:center=, =:end=, =:space-between=, =:space-around= or =:space-evenly= | =:start= |
+| =:cross-align= | Across it: =:start=, =:center=, =:end=, or =:stretch= to make every child as wide or tall as the container | =:start= |
+| =:fill= | True to take the full available length, so that =spacer= and =:main-align= have space to use | =nil= |
+
+** grid
+#+BEGIN_NOTE Syntax
+~(grid (&key id (columns 1) (gap 0) row-gap (column-widths :equal) (row-heights :auto) (flex 0) size…) &body body)~
+#+END_NOTE
+Places its children in columns, and fills each row before the next. Each child is stretched to its
+cell.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:columns= | The number of columns | =1= |
+| =:gap= | The space between columns, in points | =0= |
+| =:row-gap= | The space between rows | The value of =:gap= |
+| =:column-widths= | =:equal=, or a list with each column's share of the width, such as =(1 3)= | =:equal= |
+| =:row-heights= | =:auto= for the tallest child in each row, =:uniform= for the tallest child in the grid, or a number of points | =:auto= |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(stack (&key id (flex 0) size…) &body body)~ | Places its children on top of one another, the last on top. |
+| ~(center (&key id (flex 0) size…) &body body)~ | Places its child in the middle of the available space. |
+| ~(spacer &key (flex 1))~ | Takes the free space of a row or column. In a row, it moves what follows to the right edge. |
+| ~(divider &key id (direction :horizontal) (thickness 1) (color :field-border) (flex 0))~ | Draws a line. Use =:horizontal= in a column and =:vertical= in a row. |
+
+* Padding and size
+** padding
+#+BEGIN_NOTE Syntax
+~(padding (&key id all left top right bottom (flex 0) size…) &body body)~
+#+END_NOTE
+Adds space around its child. =:all= sets the space on every side, in points. =:left=, =:top=,
+=:right= and =:bottom= set one side and override =:all=. The default is 0.
+
+** panel
+#+BEGIN_NOTE Syntax
+~(panel (&key id all left top right bottom color (radius 8) border-color (border-width 1) border-dash shadow (flex 0) size…) &body body)~
+#+END_NOTE
+A rounded background around its child, with the padding options of =padding=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:color= | The background color | No background |
+| =:radius= | The radius of the corners | =8= |
+| =:border-color= | The color of the border | No border |
+| =:border-width= | The width of the border | =1= |
+| =:border-dash= | A number for dashes and gaps of that length, or a list of a dash and a gap | =nil= |
+| =:shadow= | A shadow, or a list of shadows from bottom to top | =nil= |
+
+A shadow is a property list. Every key is optional:
+
+| Key | Meaning | Default |
+|---+---+---|
+| =:x=, =:y= | How far the shadow moves right and down | =0= |
+| =:blur= | The blur radius. =0= is a sharp edge | =0= |
+| =:spread= | How much larger than the panel it is on each side | =0= |
+| =:color= | The color | Black at 25% |
+
+** sized
+#+BEGIN_NOTE Syntax
+~(sized (&key id (flex 0) size…) &body body)~
+#+END_NOTE
+Gives its child a size or a size limit.
+
+** stage
+#+BEGIN_NOTE Syntax
+~(stage (&key id width height (flex 0)) &body body)~
+#+END_NOTE
+Lays out its children as if in a window of =:width= by =:height= points, whatever space it has.
+Cuts off what doesn't fit. The =:id=, =:width= and =:height= are required. It is for design tools.
+
+* Scrolling
+** scroll
+#+BEGIN_NOTE Syntax
+~(scroll (&key id (gap 0) (cross-align :start) follow (flex 0) size…) &body body)~
+#+END_NOTE
+A column that scrolls vertically. Give it a =:height= or a =:flex=. The =:id= is required, because the
+scroll position is stored under it.
+
+With =:follow t=, it stays at the end while content is added, as a log does. It stops when the user
+scrolls away from the end, and starts again when the user returns there.
+
+** lazy-list
+#+BEGIN_NOTE Syntax
+~(lazy-list (var items &key id key (row-height 24) follow (flex 0) size…) &body body)~
+#+END_NOTE
+A scrolling list that runs =body= only for the visible rows, with =var= bound to each item. =items= is
+a list or a vector. The =:id= is required.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:key= | A function that returns an item's id, so that a row keeps its state when the items are reordered | The index |
+| =:row-height= | The height of every row | =24= |
+| =:height= | The height when =:flex= doesn't give one | =400= |
+| =:follow= | As for =scroll= | =nil= |
+
+* Panes
+** split
+#+BEGIN_NOTE Syntax
+~(split (&key id (direction :horizontal) (size 240) (min 80) max (keep :first) (flex 0) size…) first second)~
+#+END_NOTE
+Two panes with a divider that the user can drag. Returns the size of the pane that =:keep= names. The
+=:id= is required, because the size is stored under it.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:direction= | =:horizontal= for side by side, or =:vertical= for one above the other | =:horizontal= |
+| =:size= | The initial size of the pane that =:keep= names. To keep a size in your app, pass back the returned value | =240= |
+| =:min=, =:max= | The limits of that size. The other pane is never smaller than =:min= | =80=, =nil= |
+| =:keep= | The pane that keeps its size when the window changes: =:first=, or =:second= for a sidebar on the right | =:first= |
+
+Each pane is a column with the id =:first= or =:second=.
+
+** dock
+#+BEGIN_NOTE Syntax
+~(dock (&key id layout (min 80) tab bar (flex 0) width height) (key title form…) …)~
+#+END_NOTE
+Panes with tabs that the user can rearrange. =key= is a keyword, =title= is the text of the tab, and
+the forms draw the pane while it is visible. Dragging a tab moves the pane to another group, or splits
+a group when it is dropped on an edge. A pane keeps its state when it moves.
+
+Returns the current layout. To save it, store it and pass it back as =:layout=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:layout= | The arrangement, as described below | One group with all the panes |
+| =:min= | The smallest size of a group, in points | =80= |
+| =:tab= | A function that draws a tab. It takes the key, the title, whether the pane is visible, and whether it is alone in its group | The title |
+| =:bar= | A function of the visible pane's key. It returns a function that draws controls beside the tabs, or =nil= | =nil= |
+
+** Dock layouts
+A layout is a list, so you can write it to a file:
+
+| Form                                             | Meaning                                                          |
+|--------------------------------------------------+------------------------------------------------------------------|
+| ~(:tabs selected key …)~                         | A group with the panes =key …=, showing the pane =selected=      |
+| ~(:split direction size first second)~           | Two layouts, =first= and =second=, with a divider between them. =size= is the size of =first=. =direction= is =:horizontal= or =:vertical= |
+| ~(:split direction size first second :second)~   | The same, where =size= is the size of =second=                   |
+
+#+BEGIN_SRC lisp
+'(:split :horizontal 200
+  (:tabs :files :files :search)
+  (:tabs :editor :editor))
+#+END_SRC
+
+This layout has the panes =:files= and =:search= in a group 200 points wide, showing =:files=, and
+=:editor= to the right of it. These functions return a new layout and don't change the old one:
+
+| Name | Description |
+|------+-------------|
+| ~(dock-panes layout)~ | Returns the keys of all the panes. |
+| ~(pane-group layout key)~ | Returns the keys in the group that contains the pane, or =nil=. |
+| ~(show-pane layout key)~ | Makes a pane the visible one in its group. |
+| ~(place-pane layout key anchor zone &optional (size 240))~ | Moves or adds the pane =key= next to the pane =anchor=. =zone= is =:into= for the same group, or =:left=, =:right=, =:top= or =:bottom= for a new group of that =size=. |
+| ~(remove-pane layout key)~ | Removes a pane, and its group when it is the last one. Returns =nil= when no pane is left. |
+
+* Dialogs and menus
+The =:id= of each is required. Describe them in every frame, with =:open= true while they are visible.
+
+** dialog
+#+BEGIN_NOTE Syntax
+~(dialog (&key id open title font size…) &body body)~
+#+END_NOTE
+Shows =body= in the middle of the window, above a layer that blocks the rest of the window. The keyboard
+focus stays inside. Returns true in the frame when the user presses Escape. Close it by passing =nil= as
+=:open=.
+
+** popover
+#+BEGIN_NOTE Syntax
+~(popover (&key id open anchor (placement :below) size…) &body body)~
+#+END_NOTE
+Shows =body= next to a widget. =:anchor= is the id of a widget described earlier in the same container.
+=:placement= is =:below=, =:above=, =:left= or =:right=. Returns true in the frame when the user presses
+Escape or clicks outside. Signals =missing-anchor= when there is no such widget. Its reader
+=missing-anchor-anchor= returns the id.
+
+** context-menu
+#+BEGIN_NOTE Syntax
+~(context-menu (&key id items (flex 0) size…) &body body)~
+#+END_NOTE
+Draws =body=, and opens a menu of =:items= when the user right-clicks it. =:items= is a list of strings.
+Returns the item in the frame when the user chooses it, and otherwise =nil=.
+
+** scrim
+#+BEGIN_NOTE Syntax
+~(scrim &key id tooltip)~
+#+END_NOTE
+A translucent layer that covers everything before it in a =stack= and blocks the pointer. Returns true
+when the user clicks it.
+
+* Drag and drop
+** drag-source
+#+BEGIN_NOTE Syntax
+~(drag-source (&key id payload label stretch size…) &body body)~
+#+END_NOTE
+Makes =body= draggable. The =:id= is required. Returns =:clicked= in the frame when the user clicks it
+without dragging, and otherwise =nil=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:payload= | The value to deliver to a =drop-target= | =nil= |
+| =:label= | The text shown under the pointer during the drag | The payload |
+| =:stretch= | True to make the content as wide as the source | =nil= |
+
+** drop-target
+#+BEGIN_NOTE Syntax
+~(drop-target (&key id (direction :vertical) (gap 0) accepts size…) &body body)~
+#+END_NOTE
+A column that accepts drops, or a row with =:direction :horizontal=. During a drag, a line shows where
+the item would go. Returns the payload and the index in the frame of the drop, and otherwise =nil=. The
+index counts the children that have an id. =:accepts= is a function of the payload that returns true to
+allow the drop. The =:id= is required.
+
+** dragging
+#+BEGIN_NOTE Syntax
+~(dragging)~
+#+END_NOTE
+Returns the payload of the current drag, or =nil=.
+
+* Canvas
+** canvas
+#+BEGIN_NOTE Syntax
+~(canvas width height painter &key id tooltip labelled-by focusable autofocus cursor (flex 0))~
+#+END_NOTE
+An area that you draw yourself. =painter= is a function of a display list, a context, a width and a
+height. The coordinates start at the top left. Draw to the width and height it receives, because the
+layout can change them.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:focusable= | Whether it can have the keyboard focus | =nil= |
+| =:autofocus= | Whether it has the focus when the window opens, if nothing else does | =nil= |
+| =:cursor= | The shape of the pointer, one of =+cursors+= | =:arrow= |
+
+Returns a list of the events since the last frame, oldest first:
+
+| Event                                                       | Meaning                                              |
+|-------------------------------------------------------------+------------------------------------------------------|
+| ~(:press x y button click-count)~                           | A mouse button went down                             |
+| ~(:release x y inside-p)~                                   | It went up, inside the canvas or not                 |
+| ~(:move x y)~                                               | The pointer moved                                    |
+| ~(:drag x y)~                                               | The pointer moved with the button down               |
+| ~(:exit)~                                                   | The pointer left                                     |
+| ~(:wheel dx dy)~                                            | The wheel turned                                     |
+| ~(:key event)~                                              | A key event. See "Keys and the pointer"           |
+| ~(:text string)~                                            | The user typed text                                  |
+| ~(:composition kind text selection-start selection-length)~ | An input method is composing text                    |
+
+** Drawing
+These functions add to the display list. Later items are drawn on top. Colors are packed colors from
+=theme-color=.
+
+| Name | Description |
+|------+-------------|
+| ~(push-rect display-list x y width height color)~ | Draws a filled rectangle. |
+| ~(push-rounded-rect display-list x y width height radius color)~ | Draws a filled rectangle with rounded corners. |
+| ~(push-rounded-stroke display-list x y width height radius stroke-width color &optional dash (gap dash))~ | Draws the border of a rounded rectangle, inside its bounds. |
+| ~(push-shadow display-list x y width height radius blur color)~ | Draws the shadow of a rounded rectangle. |
+| ~(push-clip display-list x y width height)~ | Limits drawing to a rectangle, until the matching =push-unclip=. |
+| ~(push-unclip display-list)~ | Ends the innermost =push-clip=. |
+| ~(context-push-text context display-list font string x baseline color &optional turn)~ | Draws text that starts at =x=, on the line =baseline=. |
+| ~(context-push-image context display-list image x y width height &key tint opacity)~ | Draws an image. |
+
+** Measuring text
+A context measures text and holds information about the window. =canvas= passes one to the painter, and
+=current-context= returns it elsewhere. Lengths are in points.
+
+| Name | Description |
+|------+-------------|
+| ~(context-font context name size &optional weight tracking)~ | Returns a font. =weight= is a number or a name, as for =typeface=. |
+| ~(context-measure context font string)~ | Returns the width, ascent and descent of =string= as three values. |
+| ~(context-break-lines context font string width)~ | Returns a list of ~(start end)~ indexes for the lines of =string= at =width=. |
+| ~(context-caret-x context font string index)~ | Returns the x position of the caret before the character at =index=. |
+| ~(context-caret-rect context font string index)~ | Returns the x, y, width and height of that caret as four values. |
+| ~(context-index-at-x context font string x)~ | Returns the index nearest to =x=, for a click in text. |
+| ~(set-text-input-caret context x y width height)~ | Tells input methods where the caret is, relative to the canvas. |
+| ~(context-width context)~ | Returns the width of the window. |
+| ~(context-height context)~ | Returns the height of the window. |
+| ~(context-scale context)~ | Returns the number of pixels in a point. |
+| ~(context-clipboard-text context)~ | Returns the text on the clipboard, or =nil=. |
+| ~(context-set-clipboard-text context string)~ | Copies =string= to the clipboard. |
+
+** Keys and the pointer
+| Name | Description |
+|------+-------------|
+| ~(key-event-kind event)~ | Returns =:down= or =:up=. |
+| ~(key-event-logical-key event)~ | Returns the character, or a =+key-…+= constant. |
+| ~(key-event-physical-key event)~ | Returns the code of the physical key, which doesn't depend on the keyboard layout. |
+| ~(key-event-modifiers event)~ | Returns the modifiers, as bits. |
+| ~(key-event-repeat-p event)~ | Returns true for a repeat from a key that is held down. |
+| ~(modifier-down-p modifiers flag)~ | Returns true when =modifiers= includes a =+modifier-…+= constant. |
+| ~(shortcut-modifiers-p modifiers)~ | Returns true when the modifiers make a keyboard shortcut. |
+| ~(command-modifiers-p modifiers)~ | Returns true when the modifiers make a command and not typed text. |
+| ~(press-modifiers)~ | Returns the modifiers held during the last click. |
+| ~+cursors+~ | A list of the pointer shapes: =:arrow=, =:text=, =:pointing-hand=, =:crosshair=, =:open-hand=, =:closed-hand=, =:not-allowed=, =:resize-left-right= and =:resize-up-down=. |
+| ~+points-per-line+~ | The points in one line of the scroll wheel, 24. |
+
+| Constant                                                | Key                                          |
+|---------------------------------------------------------+----------------------------------------------|
+| =+key-left+=, =+key-right+=, =+key-up+=, =+key-down+=   | The arrows                                   |
+| =+key-home+=, =+key-end+=                               | Home and End                                 |
+| =+key-page-up+=, =+key-page-down+=                      | Page Up and Page Down                        |
+| =+key-delete-forward+=                                  | Forward Delete                               |
+
+| Modifier              | macOS            | Windows             |
+|-----------------------+------------------+---------------------|
+| =+modifier-shortcut+= | Command          | Control             |
+| =+modifier-word+=     | Option           | Control             |
+| =+modifier-shift+=    | Shift            | Shift               |
+| =+modifier-control+=  | Control          | Control             |
+| =+modifier-alt+=      | Option           | Alt                 |
+| =+modifier-super+=    | Command          | The Windows key     |
+
+** Editing text in a canvas
+A =text-state= holds a string, a caret and an anchor. The selection is the text between the anchor and
+the caret. These functions return a new state.
+
+| Name | Description |
+|------+-------------|
+| ~(make-text-state string &key (caret (length string)) (anchor caret))~ | Returns a state. |
+| ~(edit-text state event)~ | Applies a key event. Returns the new state, and true if the key was an editing key. Handles typing, deletion, the arrows and select all, but not Tab, Return or Escape. |
+| ~(text-insert state text)~ | Replaces the selection, or inserts at the caret. |
+| ~(text-delete-backward state &key word)~ | Deletes the selection, or the character before the caret. With =:word t=, deletes back to the start of the word. |
+| ~(text-delete-forward state &key word)~ | Deletes the selection, or the character after the caret. With =:word t=, deletes to the end of the word. |
+| ~(text-move state direction &key extend word)~ | Moves the caret =:left=, =:right=, to the =:start= or to the =:end=. With =:extend t=, extends the selection. |
+| ~(text-place-caret state index &key extend)~ | Moves the caret to =index=. |
+| ~(text-replace state start end replacement)~ | Replaces the text from =start= to =end=. |
+| ~(text-select-all state)~ | Selects everything. |
+| ~text-state~ | The class of a state. |
+| ~(text-state-string state)~ | Returns the text. |
+| ~(text-state-caret state)~ | Returns the index of the caret. |
+| ~(text-state-anchor state)~ | Returns the index where the selection began. |
+| ~(text-state-selection-p state)~ | Returns true when text is selected. |
+| ~(text-state-selection-start state)~ | Returns the index where the selection starts. |
+| ~(text-state-selection-end state)~ | Returns the index where it ends. |
+| ~(text-state-selected-string state)~ | Returns the selected text. |
+| ~(text-state= state1 state2)~ | Returns true when both have the same text, caret and anchor. |
+
+* See also
+- [[how-to/lay-out-a-window][How-to: Lay out a window]].
+- [[reference/apps-and-windows][Reference: Apps, windows and themes]].

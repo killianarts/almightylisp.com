@@ -1,0 +1,463 @@
+#+TITLE: Apps, Windows\\and Themes
+#+SUBTITLE: Opening windows, keeping state, shortcuts and menus, files, themes, colors and fonts, and tools that display other apps.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: tutorials/make-a-to-do-list how-to/give-an-app-its-own-look
+
+* Opening and closing
+All names on this page are in the package =almighty-bolt=. A /constructor/ is a function,
+or the name of one, that returns the function that describes each frame.
+
+** open-app
+#+BEGIN_NOTE Syntax
+~(open-app constructor &key (title "almighty-bolt") (width 800) (height 600) top left bottom right beside (side :right) (gap 12))~
+#+END_NOTE
+Opens a window for an app and returns immediately, so the REPL stays free. When you
+compile code or load a file, almighty-bolt makes the app again in the same window and
+keeps its =session-let= variables. Closing the window doesn't stop Lisp.
+
+Call it from any thread except the main one, such as an editor's REPL. On the main
+thread, use =run-app=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:title= | The text in the title bar | ="almighty-bolt"= |
+| =:width=, =:height= | The size in points | =800=, =600= |
+| =:left=, =:right=, =:top=, =:bottom= | The distance from that edge of the screen | =nil= |
+| =:beside= | Another window to open next to | =nil= |
+| =:side= | The side of that window: =:right=, =:left=, =:above= or =:below= | =:right= |
+| =:gap= | The space between the two windows, in points | =12= |
+
+Without a position, the first window opens in the middle of the screen, and each later one
+is offset from the last. A window always stays on the screen.
+
+** run-app
+#+BEGIN_NOTE Syntax
+~(run-app constructor &key (title "almighty-bolt") (width 800) (height 600) top left bottom right hot watch-systems driver)~
+#+END_NOTE
+Opens a window from the main thread, and ends the process when the window closes. Use it
+for a standalone program, such as =sbcl --load app.lisp=. It takes the size and position
+options of =open-app=, and these:
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:hot= | Whether to make the app again when code is compiled | =nil= |
+| =:watch-systems= | Names of systems to load again when one of their files is saved | =nil= |
+| =:driver= | A function to call with the window's host, in a new thread, when the window is open | =nil= |
+
+** open-window
+#+BEGIN_NOTE Syntax
+~(open-window constructor &key (title "almighty-bolt") (width 800) (height 600) top left bottom right beside (side :right) (gap 12))~
+#+END_NOTE
+Opens another window and returns it. Call it from an app, for example when a button is
+clicked, or from the REPL. It takes the options of =open-app=.
+
+Each window has its own =session-let= variables. Windows share closures and special
+variables, and input in one window redraws the others. The new window stays open when the
+app's first window closes.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(close-app)~ | Closes the window that =open-app= opened. |
+| ~(close-window window)~ | Closes a window that =open-window= or =this-window= returned. |
+| ~(this-window)~ | Returns the window that is being drawn. Call it from the app's function. |
+
+* State
+** session-let
+#+BEGIN_NOTE Syntax
+~(session-let ((name initial-form) …) &body body)~
+#+END_NOTE
+Works like =let=, for variables that keep their values when the app is made again after a
+code change. A variable starts over when you edit its =initial-form=.
+
+Keep only the app's data in it. Calculate other values from that data in each frame, so
+that they always come from the newest code.
+
+** session-let*
+#+BEGIN_NOTE Syntax
+~(session-let* ((name initial-form) …) &body body)~
+#+END_NOTE
+Works like =session-let=, and each =initial-form= can refer to the variables before it.
+
+** state
+#+BEGIN_NOTE Syntax
+~(state name &key window (occurrence 1))~
+#+END_NOTE
+Returns the value of a =session-let= variable from the REPL, and true if there is one.
+=name= is its symbol. =:window= is the window that =open-app= opened, unless you give
+another. If the app binds the name several times, =:occurrence= says which.
+
+~(setf (state name) value)~ changes the variable and draws a frame.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(sync place widget-form)~ | Sets =place= to the new value when =widget-form= reports a change. Returns the value and whether it changed. |
+| ~(on-change (place widget-form) &body body)~ | Works like =sync=, and also runs =body= after a change. |
+| ~(reset-state &key window)~ | Returns every =session-let= variable to its initial value. |
+
+* Time and frames
+| Name | Description |
+|------+-------------|
+| ~(now)~ | Returns the time in nanoseconds, for animation. |
+| ~(ask-for-frame)~ | Requests another frame. An animation calls it in every frame until it ends. |
+| ~(build-again)~ | Builds the current frame a second time before it is shown. Use it when something near the top of the window depends on a value calculated further down. |
+| ~(current-context)~ | Returns the context of the current frame, which measures text. See [[reference/widgets-and-containers][Measuring text]]. |
+
+* Shortcuts and menus
+** shortcut
+#+BEGIN_NOTE Syntax
+~(shortcut key &rest modifiers)~
+#+END_NOTE
+Returns true in the frame when the user presses =key= with exactly =modifiers= held.
+=key= is a character or a =+key-…+= constant.
+
+| Modifier              | macOS   | Windows          |
+|-----------------------+---------+------------------|
+| =:shortcut=           | Command | Control          |
+| =:shift=              | Shift   | Shift            |
+| =:option= or =:alt=   | Option  | Alt              |
+| =:control=            | Control | Control          |
+| =:command= or =:super= | Command | The Windows key |
+
+Other parts of the app can receive a key before =shortcut= does:
+
+- A widget with the keyboard focus that is described earlier. A text field uses the
+  shortcut key with A, C, V, X and Z.
+- The system's menu bar, which uses Command with H, M, Q and W on macOS.
+- An earlier =shortcut= for the same key.
+
+Inside a =dock=, a shortcut works only in the active pane.
+
+** app-menu
+#+BEGIN_NOTE Syntax
+~(app-menu title items)~
+#+END_NOTE
+Adds a menu to the menu bar. Call it in every frame, like a widget. Returns the string of
+the item in the frame when the user chooses it, and otherwise =nil=.
+
+| Item                                         | Meaning                                                  |
+|----------------------------------------------+----------------------------------------------------------|
+| A string                                     | An item                                                  |
+| =:separator=                                 | A line between items                                     |
+| ~(string :key character :shift t :option t)~ | An item with a keyboard shortcut. =:shift= and =:option= are optional |
+
+On macOS, the menu bar shows the menus of the active window. On Windows, each window has its
+own menu bar.
+
+* Files
+Call these in every frame. The =:id= is required. Each opens a system dialog in a frame
+when =:show= is true, and returns the path in the frame when the user chooses one.
+Otherwise it returns =nil=, also when the user cancels.
+
+** open-file-dialog
+#+BEGIN_NOTE Syntax
+~(open-file-dialog &key id show types)~
+#+END_NOTE
+Asks for a file to open. =:types= is a list of extensions without the dot, such as
+=("png" "jpg")=, or =nil= for any file.
+
+** save-file-dialog
+#+BEGIN_NOTE Syntax
+~(save-file-dialog &key id show types name)~
+#+END_NOTE
+Asks where to save a file. =:name= is the suggested file name.
+
+* Messages
+** toast
+#+BEGIN_NOTE Syntax
+~(toast text &key (seconds 3))~
+#+END_NOTE
+Shows a short message at the bottom of the window for =:seconds=. Returns =text=.
+
+* Themes
+A theme sets the colors, fonts and sizes of every widget. =:dark= and =:light= are built in.
+
+** define-theme
+#+BEGIN_NOTE Syntax
+~(define-theme name (&key (base :dark)) &body settings)~
+#+END_NOTE
+Defines the theme =name=, a keyword. It starts from the theme =:base= and changes the
+settings you give, such as ~:accent "#20a090"~. Defining it again updates every open window
+that uses it.
+
+If you set =:background=, =:text= or =:accent=, the colors derived from it are calculated
+again.
+
+** with-theme
+#+BEGIN_NOTE Syntax
+~(with-theme (theme) &body body)~
+#+END_NOTE
+Draws =body= in =theme=, which is a theme or its name. Menus, popovers and dialogs that
+=body= opens use it too.
+
+** make-theme
+#+BEGIN_NOTE Syntax
+~(make-theme &rest settings &key name (base :dark) extra &allow-other-keys)~
+#+END_NOTE
+Returns a theme, without registering its name. =:extra= is a property list of your own color
+names, such as ~(:warning "#d08000")~, which =theme-color= and every =:color= option accept.
+
+** Settings
+Colors are strings such as ="#20a090"=. Sizes are in points.
+
+| Setting                                                 | What it sets                                   |
+|---------------------------------------------------------+------------------------------------------------|
+| =:background=, =:text=, =:accent=                       | The three colors that the others derive from   |
+| =:panel=, =:dim-text=, =:ring=, =:scrim=                | Panels, secondary text, the focus ring, and the layer behind a dialog |
+| =:button=, =:button-hover=, =:button-pressed=, =:button-disabled=, =:button-text= | Buttons in each state |
+| =:field-fill=, =:field-border=, =:field-invalid=, =:field-disabled= | Text fields                        |
+| =:selection=, =:caret=                                  | Selected text and the text cursor              |
+| =:row-selected=, =:row-hover=                           | Rows of lists and menus                        |
+| =:track=, =:thumb=                                      | Sliders, switches and progress bars            |
+| =:tooltip=, =:tooltip-text=                             | Tooltips                                       |
+| =:font-name=, =:font-size=                              | The main font                                  |
+| =:body-font=, =:label-font=, =:heading-font=, =:code-font=, =:button-font= | The font of each role       |
+| =:radius=                                               | The radius of corners                          |
+| =:spacing=                                              | A factor for all the sizes below               |
+
+** Sizes
+Each size is multiplied by =:spacing=, unless you set it yourself.
+
+| Setting                                    | What it sets                               | At a spacing of 1 |
+|--------------------------------------------+--------------------------------------------+-------------------|
+| =:button-padding-x=, =:button-padding-y=   | Padding of buttons and dropdowns           | 14, 7             |
+| =:field-padding-x=, =:field-padding-y=     | Padding of text fields                     | 8, 6              |
+| =:row-height=                              | Height of a row in a list or menu          | 24                |
+| =:menu-padding=                            | Padding around the rows of a menu          | 4                 |
+| =:popover-padding=, =:popover-gap=         | Padding and gap inside a popover           | 12, 8             |
+| =:dialog-padding=, =:dialog-gap=           | Padding and gap inside a dialog            | 20, 12            |
+| =:option-gap=, =:option-row-gap=           | Gap between options, horizontal and vertical | 20, 6           |
+| =:control-height=                          | Height of a checkbox, switch or option     | 22                |
+| =:slider-height=                           | Height of a slider                         | 24                |
+| =:progress-height=                         | Height of a progress bar                   | 14                |
+
+** Other names
+A =theme= argument is a theme object. Where it is optional, the default is the theme in
+effect, which =current-theme= returns.
+
+| Name | Description |
+|------+-------------|
+| ~theme~ | The class of a theme. |
+| ~(current-theme)~ | Returns the theme in effect at this point of the app's function. |
+| ~(find-theme designator)~ | Returns the theme with that name. Returns a theme unchanged. |
+| ~(theme-names)~ | Returns the names of the defined themes. |
+| ~(appearance)~ | Returns =:dark= or =:light=, whichever the system uses for the window. |
+| ~(theme-name theme)~ | Returns the name, a keyword, or =nil=. |
+| ~(theme-setting theme setting)~ | Returns the value of a setting. |
+| ~(theme-extra theme)~ | Returns the =:extra= property list. |
+| ~(theme-form theme)~ | Returns a =define-theme= form that defines the theme. |
+| ~(change-theme-setting name key value)~ | Defines the theme =name= again with one setting changed. |
+| ~(spaced size &optional theme)~ | Returns =size= multiplied by the theme's spacing, rounded to a whole point. |
+| ~+theme-settings+~ | A list of every setting. |
+| ~+theme-seeds+~ | A list of the three colors that the others derive from. |
+| ~+theme-colors+~ | A list of the settings that are colors. |
+| ~+theme-sizes+~ | A list of the sizes, each with its value at a spacing of 1. |
+| ~+font-roles+~ | A list of the font roles: =:body=, =:label=, =:heading=, =:code= and =:button=. |
+
+* Colors
+** theme-color
+#+BEGIN_NOTE Syntax
+~(theme-color designator &optional theme)~
+#+END_NOTE
+Returns a packed color. Every =:color= option accepts the same designators:
+
+| Designator                              | Meaning                                                      |
+|-----------------------------------------+--------------------------------------------------------------|
+| ="#20a090"= or ="#20a09080"=            | Red, green, blue and an optional alpha, in hexadecimal       |
+| =:accent=, =:dim-text= and so on        | A color of the theme, or one from its =:extra=               |
+| ~(:accent :alpha 0.2)~                  | Any designator with an opacity from 0 to 1                   |
+| ~(:mix :accent :background 0.8)~        | A color between two designators. =0= is the first and =1= the second |
+| An integer                              | A packed color                                               |
+| =nil=                                   | The widget's usual color                                     |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(pack-color red green blue &optional (alpha 255))~ | Returns a packed color, an integer. Each channel is 0–255. |
+| ~(unpack-color color)~ | Returns the red, green, blue and alpha of a packed color as four values. |
+| ~(parse-color designator)~ | Returns the packed color for a hexadecimal string. |
+| ~(color-hex color)~ | Returns a packed color as a hexadecimal string. |
+| ~(mix-colors color1 color2 fraction)~ | Returns the packed color between two packed colors. |
+| ~(contrast-ratio color1 color2)~ | Returns the WCAG contrast ratio, from 1 for equal colors to 21 for black and white. |
+
+* Fonts
+** typeface
+#+BEGIN_NOTE Syntax
+~(typeface [family-or-role] &key weight size tracking line-height)~
+#+END_NOTE
+Returns a font for a widget's =:font= option or a theme's font settings. Anything you leave
+out comes from the role.
+
+| Argument | Meaning |
+|---+---|
+| =family-or-role= | A family name such as ="Menlo"=, or a role such as =:heading= |
+| =:weight= | 1 to 1000, or =:thin=, =:extra-light=, =:light=, =:regular=, =:medium=, =:semibold=, =:bold=, =:extra-bold= or =:black= |
+| =:size= | The size in points |
+| =:tracking= | Extra space after each character, in points |
+| =:line-height= | The distance between lines, in points |
+
+# RUN: (load "windowless.lisp") (setf *package* (eval '(defpackage :app (:use :cl) (:local-nicknames (:bolt :almighty-bolt) (:machine :almighty-bolt/machine)))))
+#+BEGIN_SRC lisp
+(almighty-bolt:typeface "Menlo" :weight 500 :size 16)
+#+END_SRC
+
+#+RESULTS:
+(:FAMILY "Menlo" :WEIGHT 500 :SIZE 16)
+
+** load-font-file
+#+BEGIN_NOTE Syntax
+~(load-font-file path)~
+#+END_NOTE
+Makes the fonts in a =.ttf=, =.otf= or =.ttc= file available to this process, without
+installing them. Returns a list of their family names. Call it before a window first uses
+the font.
+
+* Views
+A view is a layout stored as data. The GUI designer in the repository reads and writes views.
+
+** define-view
+#+BEGIN_NOTE Syntax
+~(define-view name (kind id (option value …) child …))~
+#+END_NOTE
+Defines the view =name=, a symbol. The form describes the outermost widget: its kind, its id,
+its options and the widgets inside it, each in the same form. Signals an error at compile
+time when the form isn't valid.
+
+** view
+#+BEGIN_NOTE Syntax
+~(view name &body clauses)~
+
+~(view (name :id id) &body clauses)~
+#+END_NOTE
+Draws a view and connects it to your code. Give =:id= to use the view more than once in one
+container. Each clause names a widget of the view and what your code supplies:
+
+#+BEGIN_SRC lisp
+(bolt:define-view sign-in-form
+  (:column :form (:gap 8)
+    (:text-field :name (:width 200))
+    (:button :sign-in (:text "Sign in"))))
+
+(defun make-sign-in ()
+  (bolt:session-let ((name ""))
+    (lambda ()
+      (bolt:view sign-in-form
+        (text-field :name :value name)
+        (button :sign-in :enabled (plusp (length name))
+                         :on-press (bolt:toast (format nil "Hello, ~a!" name)))))))
+#+END_SRC
+
+| Key in a clause    | Meaning                                                                 |
+|--------------------+-------------------------------------------------------------------------|
+| An option          | Any option of the widget. The form runs in every frame                  |
+| =:on-press=        | A form to run when a button is clicked                                  |
+| =:value=           | A place that a widget displays and changes, such as a variable          |
+| =:contents=        | A form that draws more widgets at the end of a row or column            |
+
+A clause with an unknown kind, option or id is an error at compile time. If the view isn't
+defined yet, you get a style warning, and the check runs when the view is drawn.
+
+# RUN: (let ((s (cl-user::windowless-session 'make-sign-in))) (machine:set-value s "Ada" :id :name) (machine:click s :id :sign-in) (assert (equal "Ada" (bolt:node-value (machine:find-node s :id :name)))))
+In this example, =bolt= is a nickname for =almighty-bolt=.
+
+** define-widget-entry
+#+BEGIN_NOTE Syntax
+~(define-widget-entry kind (&key title options wires value container) &body body)~
+#+END_NOTE
+Makes your own widget available in views and in the GUI designer. =kind= is a keyword.
+
+| Argument | Meaning |
+|---+---|
+| =:title= | The name that the designer shows |
+| =:options= | A list of ~(name type default)~. =type= is =:string=, =:number=, =:boolean=, =:list= for a list of strings, or ~(:choice keyword …)~ |
+| =:wires= | A list of the events that code can handle, such as =(:on-press)= |
+| =:value= | The option that the =:value= of a clause sets |
+| =:container= | True when the widget can contain others |
+
+=body= draws the widget in every frame. It can use these names:
+
+| Name                | Meaning                                                             |
+|---------------------+---------------------------------------------------------------------|
+| =id=                | The widget's id                                                     |
+| Each option's name  | The option's value                                                  |
+| Each wire's name    | A function to call, or =nil=                                        |
+| =set-value=         | A function that sets the =:value= place, or =nil=                   |
+| =(contents)=        | Draws the widgets inside a container. =(contents :first)= draws only the first, and =(contents :rest)= the others |
+
+* Apps inside an app
+These are for development tools that display another app, such as the GUI designer.
+
+** app-pane
+#+BEGIN_NOTE Syntax
+~(app-pane constructor &key id (zoom 1) (mode :run) selected tag appearance width height (flex 0) min-width min-height max-width max-height)~
+#+END_NOTE
+Runs another app inside this window and returns its instance. The =:id= is required. The pane
+keeps the app until you give another constructor. Set a size or a =:flex=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:mode= | =:run= sends input to the app. =:design= selects widgets instead | =:run= |
+| =:zoom= | The scale | =1= |
+| =:selected= | In design mode, a list of a view's name and a widget's id to highlight | =nil= |
+| =:tag= | Text to show above the highlighted widget | =nil= |
+| =:appearance= | =:light= or =:dark= | The window's |
+
+In design mode, a click on a widget of a view also returns the view's name and the widget's
+id. A drop also returns a list of the payload, the view's name, the container's id and the
+index in the container.
+
+** Observing an app pane
+=instance= is what =app-pane= returned. The first frame is number 1.
+
+| Name | Description |
+|------+-------------|
+| ~(app-pane-variables instance)~ | Returns the app's =session-let= variables. Each is a property list of =:name=, =:occurrence=, =:value=, =:form= and =:pinned=. |
+| ~(set-app-pane-variable instance name value &key (occurrence 1))~ | Sets a variable and draws the app. |
+| ~(pin-app-pane-variable instance name pinned &key (occurrence 1))~ | Pins a variable, so that it keeps its value when its initial form is edited. With =nil= for =pinned=, unpins it. |
+| ~(app-pane-changes instance)~ | Returns up to 500 recent changes to variables, oldest first. Each is a property list of =:frame=, =:name=, =:occurrence=, =:old= and =:new=. |
+| ~(app-pane-events instance)~ | Returns up to 500 recent events, oldest first, and the number of all events. Each is a list of a frame number and a description, such as ~(:key :kind :down :logical-key #\a)~. |
+| ~(app-pane-frames instance)~ | Returns the times of up to 120 recent frames, oldest first. Each is a list of the build, layout and paint times in nanoseconds. |
+| ~(app-pane-frame-number instance)~ | Returns the number of the last frame. |
+| ~(app-pane-last-press instance view id)~ | Returns the frame number and the universal time of the last click on a widget of a view, or =nil=. |
+
+** inspector-pane
+#+BEGIN_NOTE Syntax
+~(inspector-pane instance &key id (flex 1) edit-view edit-source)~
+#+END_NOTE
+Shows the inspector for an app pane. The =:id= is required.
+
+| Option | Meaning |
+|---+---|
+| =:edit-view= | A function of a view's name and a widget's id, called when the user presses Edit in the View |
+| =:edit-source= | A function of =:view=, =:wiring= or =:code= and a property list about the widget, called when the user presses Edit Source or Edit Wiring. It returns =nil= or an error message |
+
+** design-surface
+#+BEGIN_NOTE Syntax
+~(design-surface (&key id selected tag mark-color tag-font (flex 0) width height min-width min-height max-width max-height) &body body)~
+#+END_NOTE
+Draws =body= without letting its widgets receive input. The =:id= is required. Returns the id
+of the innermost widget in the frame when the user clicks it, and otherwise =nil=.
+
+| Option | Meaning | Default |
+|---+---+---|
+| =:selected= | The id of a widget to highlight | =nil= |
+| =:tag= | Text to show above it | =nil= |
+| =:mark-color= | The color of the highlight | =*mark-color*= |
+| =:tag-font= | The font of the tag | =*tag-font*= |
+
+** Variables
+| Name            | Description                                              | Default                                  |
+|-----------------+----------------------------------------------------------+------------------------------------------|
+| =*mark-color*=  | The highlight color in app panes and design surfaces     | =nil=, for the theme's =:ring=           |
+| =*tag-font*=    | The font of the tag above a highlighted widget           | =nil=, for the =:label= font at size 11  |
+
+* See also
+- [[how-to/give-an-app-its-own-look][How-to: Give an app its own look]].
+- [[reference/widgets-and-containers][Reference: Widgets and containers]].

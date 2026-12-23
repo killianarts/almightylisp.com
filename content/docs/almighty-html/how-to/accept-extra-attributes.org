@@ -1,0 +1,125 @@
+#+TITLE: Accept Extra\\Attributes
+#+SUBTITLE: Let callers add a class, an id or an htmx attribute to your component, without listing every attribute in its lambda list.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: reference/elements-and-components explanation/elements-before-strings
+
+* Collect the extra attributes and spread them
+Define a package that imports the names this page uses:
+
+#+BEGIN_SRC lisp
+(defpackage :my-site
+  (:use :cl)
+  (:import-from :almighty-html #:</> #:define-component #:clsx #:merge-props
+                #:without-props #:render-to-string))
+
+(in-package :my-site)
+#+END_SRC
+
+Name the attributes your component uses, and collect the others with =&rest=. Then
+add them to the element with =:@=, which spreads a property list:
+
+#+BEGIN_SRC lisp
+(define-component button-link (&rest props &key href class children
+                               &allow-other-keys)
+  (</>
+    (a :href href
+       :class (clsx "button" class)
+       :@ (without-props props :href :class :children)
+      children)))
+
+(render-to-string
+ (</> (button-link :href "/start" :class "big" :id "go" :hx-boost "true"
+        "Start")))
+#+END_SRC
+
+#+RESULTS:
+"<a href=\"/start\" class=\"button big\" id=\"go\" hx-boost=\"true\">Start</a>"
+
+=without-props= removes the attributes you already handled. Without it, the caller's
+=class= would replace yours, and =children= would be written as an attribute.
+
+* Set defaults that callers can override
+Later attributes replace earlier ones. Put your defaults first and the caller's
+attributes after them:
+
+#+BEGIN_SRC lisp
+(define-component text-field (&rest props)
+  (</> (input :type "text" :autocomplete "off" :@ props)))
+
+(render-to-string
+ (</> (text-field :name "email" :type "email")))
+#+END_SRC
+
+#+RESULTS:
+"<input type=\"email\" autocomplete=\"off\" name=\"email\">"
+
+To set a value that callers can't override, write it after =:@=.
+
+* Toggle an attribute
+=t= writes the attribute's name alone, and =nil= omits the attribute:
+
+#+BEGIN_SRC lisp
+(flet ((field (required)
+         (render-to-string (</> (input :name "age" :required required)))))
+  (list (field t) (field nil)))
+#+END_SRC
+
+#+RESULTS:
+("<input name=\"age\" required>" "<input name=\"age\">")
+
+ARIA attributes need the text "true" or "false", so pass a string for those.
+
+* Merge props yourself
+=merge-props= combines property lists with the same rule. Use it when you need the
+merged list before you create an element:
+
+#+BEGIN_SRC lisp
+(merge-props '(:class "field" :type "text") '(:type "email") '(:id "e"))
+#+END_SRC
+
+#+RESULTS:
+(:CLASS "field" :TYPE "email" :ID "e")
+
+* What goes wrong
+** An extra attribute signals an error
+A component is a function. If it uses =&key= alone, an attribute that isn't in its
+lambda list signals an error when the page is rendered:
+
+#+BEGIN_SRC lisp :results error
+(define-component strict (&key title)
+  (</> (h2 title)))
+
+(render-to-string (</> (strict :title "Hi" :id "x")))
+#+END_SRC
+
+#+RESULTS:
+UNKNOWN-KEYWORD-ARGUMENT:
+Unknown &KEY argument: :ID
+
+Add =&rest props= and =&allow-other-keys= to accept other attributes. Leave them out
+to catch misspelled names.
+
+** The caller's class replaces yours
+=merge-props= and =:@= replace values and never combine them. To keep both classes,
+name =class= in the lambda list and combine them with =clsx=, as =button-link= does.
+
+** An SVG attribute loses its capitals
+Names are written in lowercase. Some SVG attributes are mixed case, so quote those
+with bars:
+
+#+BEGIN_SRC lisp
+(render-to-string (</> (svg :|viewBox| "0 0 8 8" (circle :r 4))))
+#+END_SRC
+
+#+RESULTS:
+"<svg viewBox=\"0 0 8 8\"><circle r=\"4\"></circle></svg>"
+
+* See also
+- [[reference/elements-and-components][Reference: Elements and components]].
+- [[tutorials/build-a-page-from-parts][Tutorial: Build a page from parts]].

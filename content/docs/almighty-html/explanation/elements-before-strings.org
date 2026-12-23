@@ -1,0 +1,124 @@
+#+TITLE: Elements\\Before Strings
+#+SUBTITLE: What =</>= does at compile time, what it leaves for rendering, and what you gain when a page is an object before it is text.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: tutorials/build-a-page-from-parts reference/elements-and-components
+
+* Two ways to make HTML
+The most direct way to generate HTML is to print it: each form prints its start tag,
+runs its body, and prints its end tag. =cl-who= and
+Spinneret work like that, and the result goes straight to the stream.
+
+almighty-html does it in two steps. A form makes an /element/, an object with
+a type, attributes and children. Later, a renderer turns it into text:
+
+# RUN: (setf *package* (eval '(defpackage :my-site (:use :cl) (:import-from :almighty-html #:</> #:define-component #:render-to-string))))
+#+BEGIN_SRC lisp
+(defparameter *greeting* (</> (p :class "hello" "Hi, " "Ada")))
+
+(list (type-of *greeting*)
+      (almighty-html/element:element-type *greeting*)
+      (almighty-html/element:element-props *greeting*)
+      (almighty-html/element:element-children *greeting*))
+#+END_SRC
+
+#+RESULTS:
+(ALMIGHTY-HTML/ELEMENT:TAG :P (:CLASS "hello") ("Hi, " "Ada"))
+
+The extra step costs one object for each tag. In return, a piece of a page is a
+value. You can return it from a function, put it in a
+list, keep it in a variable, or pass it to another function that decides
+where it goes. None of that works with text that has already been printed.
+
+* Why children can be passed
+Components depend on this. When you write
+
+#+BEGIN_SRC lisp :results output
+(define-component panel (&key title children)
+  (</>
+    (section
+      (header title)
+      (div :class "body" children)
+      (footer (format nil "~d inside" (length children))))))
+
+(almighty-html:render-to-stream
+ (</> (panel :title "Tea" (p "Sencha") (p "Hojicha")))
+ *standard-output* :pretty t)
+#+END_SRC
+
+#+RESULTS:
+<section>
+  <header>Tea</header>
+  <div class="body">
+    <p>Sencha</p>
+    <p>Hojicha</p>
+  </div>
+  <footer>2 inside</footer>
+</section>
+
+the two paragraphs exist before =panel= is called. =panel= can count them,
+put them in the middle, use them twice or leave them out. In a design where
+forms print, the component would have to be a macro, so that it could wrap its own
+output around the caller's.
+
+* What the macro does
+=</>= looks at the first symbol of a form. If it names a component, a
+registered web component or a built-in tag, in that order, then the form is
+an element, and =</>= processes each form inside it in the same way. If it doesn't,
+=</>= leaves the form alone. That is why a =loop= inside a =ul= is just a =loop=,
+and why elements inside the loop need their own =</>=: the macro stopped at the
+symbol =loop=.
+
+This happens when the code is compiled, so finding tags costs nothing at
+run time. It also means that a component has to be defined before the
+code that uses it is compiled. If you see =undefined function: CARD=, check
+the order of your files.
+
+Tag names are matched by name, in any package. You don't
+import =div=. But some tags are also Common Lisp functions: =map=, =time=,
+=set= and =search= are tags inside =</>=. To call one of those functions, do it
+outside =</>=, for example in a =let=.
+
+* Components run at render time
+=</>= doesn't call a component's function. The element stores the function and its
+arguments, and the renderer calls it:
+
+#+BEGIN_SRC lisp :results output
+(define-component noisy ()
+  (format t "(running)~%")
+  (</> (p "Hello")))
+
+(let ((element (</> (noisy))))
+  (format t "made~%")
+  (render-to-string element)
+  (render-to-string element))
+#+END_SRC
+
+#+RESULTS:
+made
+(running)
+(running)
+
+So rendering an element twice runs its components twice. This also affects special
+variables. A =let= around the code that makes an element has ended by the time its
+components run. Bind the variable around
+=render-to-string=, or pass the value as a prop.
+
+* Escaping is the renderer's job
+Text and markup have different types until the page is rendered, so you never have to
+remember to escape. A string is text. An element is markup. Only the renderer turns
+them into characters, and it can tell them apart.
+
+A library that prints directly can escape text too. The advantage of an object is that
+it keeps the distinction when you pass it around. A function that receives content can
+put it on a page without checking whether it was escaped. Only =raw!= bypasses
+escaping, and you can search your code for it.
+
+* See also
+- [[tutorials/build-a-page-from-parts][Tutorial: Build a page from parts]].
+- [[reference/elements-and-components][Reference: Elements and components]].

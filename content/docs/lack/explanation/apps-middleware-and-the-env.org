@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Explanation
+#+NUMBER: 1
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
@@ -143,6 +144,6 @@ keyword in =builder=, a mounted path, ask which of the three it is a way
 of writing, and the rest follows.
 
 * See also
-- Tutorial: Your first Lack application builds each of the three by hand.
-- Reference: Builder and components.
-- How-to: Write a middleware, for the two shapes of response in practice.
+- [[tutorials/your-first-lack-application][Tutorial: Your first Lack application]] builds each of the three by hand.
+- [[reference/builder-and-components][Reference: Builder and components]].
+- [[how-to/write-a-middleware][How-to: Write a middleware]], for the two shapes of response in practice.

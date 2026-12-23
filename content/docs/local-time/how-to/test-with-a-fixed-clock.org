@@ -4,12 +4,15 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 3
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
 * Define a clock
 A clock is any object with a =clock-now= method. This one hands out the
 timestamp it was made with:
+
+# RUN: (setf local-time:*default-timezone* local-time:+utc-zone+)
 
 #+BEGIN_SRC lisp
 (defclass fixed-clock ()
@@ -106,7 +109,7 @@ timestamp taken before the binding, or stored in an object or a database
 row, is unchanged.
 
 * See also
-- Reference: Clocks lists =*clock*=, =clock-now=, =clock-today= and the
+- [[reference/clocks][Reference: Clocks]] lists =*clock*=, =clock-now=, =clock-today= and the
   clocks local-time comes with.
-- Explanation: How a timestamp is stored says why a timestamp can be
+- [[explanation/how-a-timestamp-is-stored][Explanation: How a timestamp is stored]] says why a timestamp can be
   changed in place at all.

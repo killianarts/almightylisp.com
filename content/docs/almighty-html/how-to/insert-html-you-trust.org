@@ -1,0 +1,100 @@
+#+TITLE: Insert HTML\\You Trust
+#+SUBTITLE: Insert existing HTML into a page, add a script or a style, and prevent script injection from user input.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: reference/elements-and-components explanation/elements-before-strings
+
+* Insert HTML with raw!
+Define a package that imports the names this page uses:
+
+#+BEGIN_SRC lisp
+(defpackage :my-site
+  (:use :cl)
+  (:import-from :almighty-html #:</> #:render-to-string))
+
+(in-package :my-site)
+#+END_SRC
+
+almighty-html escapes text. =raw!= writes its content unchanged:
+
+#+BEGIN_SRC lisp
+(let ((html "<em>fresh</em>"))
+  (list (render-to-string (</> (p html)))
+        (render-to-string (</> (p (raw! html))))))
+#+END_SRC
+
+#+RESULTS:
+("<p>&lt;em&gt;fresh&lt;/em&gt;</p>" "<p><em>fresh</em></p>")
+
+Use it for HTML that your own program generated, such as the output of a Markdown
+converter that sanitizes its input.
+
+* Add a script or a style
+A browser reads the contents of =script= and =style= as code, not as HTML, so escaping
+would break them. Wrap them in =raw!=:
+
+#+BEGIN_SRC lisp
+(render-to-string
+ (</>
+   (style (raw! ".card > h2 { color: teal }"))
+   (script (raw! "if (1 < 2) console.log('hello')"))))
+#+END_SRC
+
+#+RESULTS:
+"<style>.card > h2 { color: teal }</style><script>if (1 < 2) console.log('hello')</script>"
+
+* Pass data to a script
+Don't write a value into the script's text. Put it in an attribute, where it
+is escaped, and read it from there:
+
+#+BEGIN_SRC lisp
+(let ((name "\"></div><script>"))
+  (render-to-string (</> (div :id "user" :data-name name))))
+#+END_SRC
+
+#+RESULTS:
+"<div id=\"user\" data-name=\"&quot;&gt;&lt;/div&gt;&lt;script&gt;\"></div>"
+
+In the browser, =document.getElementById("user").dataset.name= returns the original
+string.
+
+* What goes wrong
+** User input goes through raw!
+That allows script injection (XSS): a user can submit a script that runs in other
+users' browsers. Never pass user input to =raw!=. If the input must contain
+formatting, run it through an HTML sanitizer first.
+
+** A URL comes from a user
+Escaping keeps the attribute well formed, but it doesn't make the URL safe. This link
+runs a script when it is clicked:
+
+#+BEGIN_SRC lisp
+(render-to-string (</> (a :href "javascript:alert(1)" "My site")))
+#+END_SRC
+
+#+RESULTS:
+"<a href=\"javascript:alert(1)\">My site</a>"
+
+Check that a URL starts with =https:= or =http:= before you put it in a link.
+
+** Text is escaped twice
+If the page's source contains =&amp;amp;=, the text was already escaped before
+almighty-html received it:
+
+#+BEGIN_SRC lisp
+(render-to-string (</> (a :href "/search?q=tea&amp;page=2" "Next")))
+#+END_SRC
+
+#+RESULTS:
+"<a href=\"/search?q=tea&amp;amp;page=2\">Next</a>"
+
+Pass the plain text, =/search?q=tea&page=2=, and let almighty-html escape it.
+
+* See also
+- [[reference/elements-and-components][Reference: Elements and components]].
+- [[how-to/convert-html-to-lisp][How-to: Convert HTML to Lisp]].

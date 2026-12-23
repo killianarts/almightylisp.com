@@ -1,0 +1,357 @@
+#+TITLE: Dates and\\Times
+#+SUBTITLE: Making and parsing a toki, reading its parts, moving it, comparing it, working with zones and formatting it.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: how-to/work-with-time-zones explanation/moments-and-calendars
+
+* Overview
+Every name is exported from =almighty-toki=, whose nickname is =at=. A /timestamp/
+argument can be a =toki= or a =local-time= timestamp. No function on this page
+changes its arguments, except where noted.
+
+=:timezone= takes a name such as ="Asia/Tokyo"=, or a zone object. The default is
+=*default-timezone*=, which is UTC. Functions without a =:timezone= argument use
+=*default-timezone*= too, so wrap them in =with-timezone= to choose another zone.
+
+* Making a date
+** toki
+#+BEGIN_NOTE Syntax
+~(toki year &optional (month 1) (day 1) &key (hour 0) (minute 0) (second 0) (nsec 0) timezone)~
+#+END_NOTE
+Returns a =toki= for a date and time in =:timezone=. =:nsec= is in nanoseconds. To
+give keyword arguments, also give the month and the day. Signals
+=almighty-toki/local-time:invalid-time-specification= for a date that isn't on the
+calendar.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(now)~ | Returns the current moment, as a =timestamp=. |
+| ~(today &key timezone)~ | Returns midnight at the start of today. |
+| ~(tomorrow &key timezone)~ | Returns midnight at the start of tomorrow. |
+| ~(yesterday &key timezone)~ | Returns midnight at the start of yesterday. |
+| ~(from-timestamp unix-seconds &key timezone)~ | Returns a =toki= for a Unix time. A Unix time doesn't depend on a zone, so =:timezone= has no effect. |
+| ~(ensure-toki timestamp)~ | Returns =timestamp= as a =toki=. Returns a =toki= unchanged. |
+
+* Parsing
+** parse-timestring
+#+BEGIN_NOTE Syntax
+~(parse-timestring timestring &key …)~
+#+END_NOTE
+Parses a date and time in ISO 8601 form, such as =2026-03-14T09:30:00+09:00=, and
+returns a =timestamp=. Pass the result to =ensure-toki= for a =toki=. Signals
+=invalid-timestring= when it can't parse the string.
+
+| Argument                       | Meaning                                                   | Default  |
+|--------------------------------+-----------------------------------------------------------+----------|
+| =:start=, =:end=               | The part of the string to parse                           | All      |
+| =:fail-on-error=               | When =nil=, returns =nil= for an invalid string           | =t=      |
+| =:offset=                      | Seconds east of UTC, for a string without an offset       | =0=      |
+| =:allow-missing-elements=      | Whether parts may be absent                               | =t=      |
+| =:allow-missing-date-part=     | Whether the date may be absent                            | =:allow-missing-elements= |
+| =:allow-missing-time-part=     | Whether the time may be absent                            | =:allow-missing-elements= |
+| =:allow-missing-timezone-part= | Whether the offset may be absent                          | =:allow-missing-elements= |
+| =:date-separator=              | The character between year, month and day                 | =#\-=    |
+| =:time-separator=              | The character between hour, minute and second             | =#\:=    |
+| =:date-time-separator=         | The character between date and time                       | =#\T=    |
+| =:fract-time-separators=       | The characters that can start a fraction of a second      | =.= and =,= |
+
+** parse-rfc3339-timestring
+#+BEGIN_NOTE Syntax
+~(parse-rfc3339-timestring timestring &key (fail-on-error t) allow-missing-time-part)~
+#+END_NOTE
+Parses an RFC 3339 string, which must have an offset, and returns a =timestamp=.
+
+* Reading a part
+| Name | Description |
+|------+-------------|
+| ~(year timestamp &key timezone)~ | Returns the year. |
+| ~(month timestamp &key timezone)~ | Returns the month, 1–12. |
+| ~(day timestamp &key timezone)~ | Returns the day of the month, 1–31. |
+| ~(hour timestamp &key timezone)~ | Returns the hour, 0–23. |
+| ~(minute timestamp &key timezone)~ | Returns the minute, 0–59. |
+| ~(sec timestamp &key timezone)~ | Returns the second, 0–59. |
+| ~(millisecond timestamp)~ | Returns the milliseconds into the second, 0–999. |
+| ~(microsecond timestamp)~ | Returns the microseconds into the second, 0–999999. |
+| ~(day-of-week timestamp &key timezone)~ | Returns the day of the week, from 0 for Monday to 6 for Sunday. |
+| ~(day-name timestamp &key timezone)~ | Returns the English name of the day, such as ="Monday"=. |
+| ~(day-of-year timestamp &key timezone)~ | Returns the day of the year, 1–366. |
+| ~(week-of-month timestamp &key timezone)~ | Returns the week of the month, 1–6. Weeks start on Monday, and week 1 contains the 1st. |
+| ~(week-of-year timestamp &key timezone)~ | Returns the ISO week number, 1–53. |
+| ~(days-in-month-of timestamp &key timezone)~ | Returns the number of days in the month. |
+| ~(quarter timestamp &key timezone)~ | Returns the quarter of the year, 1–4. |
+| ~(decade timestamp &key timezone)~ | Returns the year divided by ten: 202 for 2026. |
+| ~(century timestamp &key timezone)~ | Returns the century: 21 for 2026. |
+| ~(millennium timestamp &key timezone)~ | Returns the millennium: 3 for 2026. |
+| ~(offset-seconds timestamp &key timezone)~ | Returns the zone's offset at that moment, in seconds east of UTC. |
+| ~(dst? timestamp &key timezone)~ | Returns true when daylight saving time is in effect. |
+| ~(age birthdate &key timezone)~ | Returns the number of whole years from =birthdate= to now. |
+| ~(to-unix timestamp)~ | Returns the Unix time, in seconds. |
+| ~(to-universal timestamp)~ | Returns the universal time, in seconds. |
+
+* Moving a date
+** add
+#+BEGIN_NOTE Syntax
+~(add timestamp &key (years 0) (months 0) (weeks 0) (days 0) (hours 0) (minutes 0) (seconds 0))~
+#+END_NOTE
+Returns a new =toki= that much later, in the calendar of =*default-timezone*=. Adds
+the largest unit first. When the new month is too short, uses its last day. Adding
+days keeps the same time of day across a daylight saving change. Adding hours
+doesn't.
+
+** subtract
+#+BEGIN_NOTE Syntax
+~(subtract timestamp &key (years 0) (months 0) (weeks 0) (days 0) (hours 0) (minutes 0) (seconds 0))~
+#+END_NOTE
+Returns a new =toki= that much earlier, by the rules of =add=.
+
+** set-timestamp
+#+BEGIN_NOTE Syntax
+~(set-timestamp timestamp &key year month day hour minute second timezone)~
+#+END_NOTE
+Macro. Returns a new =toki= with the given parts replaced and the others unchanged.
+
+* Finding a day
+Weeks start on Monday. A weekday is a keyword from =:monday= to =:sunday=.
+
+** start-of, end-of
+#+BEGIN_NOTE Syntax
+~(start-of timestamp unit &key timezone)~
+
+~(end-of timestamp unit &key timezone)~
+#+END_NOTE
+Returns the first or the last moment of the period that contains =timestamp=. =unit=
+is =:minute=, =:hour=, =:day=, =:week=, =:month= or =:year=.
+
+** first-of, last-of
+#+BEGIN_NOTE Syntax
+~(first-of timestamp unit &key timezone)~
+
+~(last-of timestamp unit &key timezone)~
+#+END_NOTE
+Return midnight at the start of the first or the last day of the period. =unit= is
+=:week=, =:month= or =:year=.
+
+** nth-of
+#+BEGIN_NOTE Syntax
+~(nth-of timestamp unit n &key timezone)~
+#+END_NOTE
+Returns midnight at the start of day =n= of the period, counting from 1. =unit= is
+=:month= or =:year=.
+
+** next-weekday, previous-weekday
+#+BEGIN_NOTE Syntax
+~(next-weekday timestamp weekday &key keep-time timezone)~
+
+~(previous-weekday timestamp weekday &key keep-time timezone)~
+#+END_NOTE
+Returns the nearest =weekday= after or before =timestamp=, never the same day. The
+result is at midnight. With =:keep-time t=, it keeps the time of day. The default is
+=nil=.
+
+** nth-weekday
+#+BEGIN_NOTE Syntax
+~(nth-weekday n weekday timestamp &key (unit :month) timezone)~
+#+END_NOTE
+Returns midnight on the =n=th =weekday= of the period that contains =timestamp=. A
+negative =n= counts from the end: =-1= is the last. =:unit= is =:month= or =:year=.
+Signals an error when the period has fewer than =n=.
+
+* Comparing
+Comparisons of two moments don't depend on a zone. The others compare calendar dates.
+
+| Name | Description |
+|------+-------------|
+| ~(before? timestamp1 timestamp2)~ | Returns true when the first is earlier. Also named =toki<=. |
+| ~(after? timestamp1 timestamp2)~ | Returns true when the first is later. Also named =toki>=. |
+| ~(same? timestamp1 timestamp2)~ | Returns true for the same moment. Also named =toki==. |
+| ~(not-same? timestamp1 timestamp2)~ | Returns true for different moments. Also named =toki/==. |
+| ~(same-or-before? timestamp1 timestamp2)~ | Returns true when the first isn't later. Also named =toki<==. |
+| ~(same-or-after? timestamp1 timestamp2)~ | Returns true when the first isn't earlier. Also named =toki>==. |
+| ~(between? timestamp start end)~ | Returns true from =start= to =end=, including both. |
+| ~(past? timestamp)~ | Returns true before now. |
+| ~(future? timestamp)~ | Returns true after now. |
+| ~(today? timestamp)~ | Returns true for a moment today, in =*default-timezone*=. |
+| ~(tomorrow? timestamp)~ | Returns true for a moment tomorrow, in =*default-timezone*=. |
+| ~(yesterday? timestamp)~ | Returns true for a moment yesterday, in =*default-timezone*=. |
+| ~(same-day? timestamp1 timestamp2)~ | Returns true for the same date, in =*default-timezone*=. |
+| ~(same-month? timestamp1 timestamp2 &key timezone)~ | Returns true for the same month of the same year. |
+| ~(same-year? timestamp1 timestamp2 &key timezone)~ | Returns true for the same year. |
+| ~(weekend? timestamp &key timezone)~ | Returns true on Saturday and Sunday. |
+| ~(leap-year? year-or-timestamp &key timezone)~ | Returns true for a leap year. |
+| ~(earliest &rest timestamps)~ | Returns the earliest, as a =toki=. |
+| ~(latest &rest timestamps)~ | Returns the latest, as a =toki=. |
+| ~(average timestamp1 timestamp2)~ | Returns the moment halfway between them, to the second. |
+
+* Time zones
+** with-timezone
+#+BEGIN_NOTE Syntax
+~(with-timezone (timezone) &body body)~
+#+END_NOTE
+Binds =*default-timezone*= to =timezone= while =body= runs. =timezone= is a name or a
+zone object. Signals an error for an unknown name.
+
+** in-timezone
+#+BEGIN_NOTE Syntax
+~(in-timezone timestamp timezone)~
+#+END_NOTE
+Returns two values: =timestamp= as a =toki=, and the zone object. The moment doesn't
+change. Use the zone object with the =local-time= functions below, which don't accept
+names.
+
+** *default-timezone*
+The zone to use when you don't give one. The default is UTC. To change it, use
+=with-timezone=, or set it to a zone object.
+
+* Writing a date
+Each function takes a timestamp and =:timezone=, and returns a string.
+
+| Function      | Example                            |
+|---------------+------------------------------------|
+| =to-human=    | ="Sat, Mar 14, 2026 9:00 AM"=      |
+| =to-date=     | ="2026-03-14"=                     |
+| =to-time=     | ="09:00:00"=                       |
+| =to-datetime= | ="2026-03-14 09:00:00"=            |
+| =to-iso=      | ="2026-03-14T09:00:00"=            |
+| =to-rfc3339=  | ="2026-03-14T09:00:00.000000Z"=    |
+| =to-rfc1123=  | ="Sat, 14 Mar 2026 09:00:00 +0000"= |
+
+* Names from local-time
+almighty-toki also exports the names of its copy of =local-time=. The
+[[local-time/reference/clocks][local-time pages]] and its manual describe them in full. Two differences from the
+functions above: they return a =timestamp= and not a =toki=, and their =:timezone=
+takes a zone object and not a name.
+
+** Making and changing
+| Name | Description |
+|------+-------------|
+| ~timestamp~ | The class that =toki= extends. |
+| ~(encode-timestamp nsec sec minute hour day month year &key timezone offset into)~ | Returns a =timestamp= for a date and time. |
+| ~(decode-timestamp timestamp &key timezone offset)~ | Returns eleven values: nanosecond, second, minute, hour, day, month, year, day of the week (0 for Sunday), whether daylight saving is in effect, offset in seconds, and the zone's abbreviation. |
+| ~(with-decoded-timestamp (&key nsec sec minute hour day month year day-of-week daylight-p timezone offset) timestamp &body body)~ | Binds the variables you name to the parts of =timestamp=, and runs =body=. |
+| ~(make-timestamp &key day sec nsec)~ | Returns a =timestamp= from its stored values. |
+| ~(clone-timestamp timestamp)~ | Returns a copy. |
+| ~(adjust-timestamp timestamp &body changes)~ | Returns a copy with =changes=, such as ~(offset :day 1)~ or ~(set :hour 0)~. |
+| ~(adjust-timestamp! timestamp &body changes)~ | Changes =timestamp= itself. |
+| ~(timestamp+ timestamp amount unit &optional timezone offset)~ | Returns the moment =amount= units later. |
+| ~(timestamp- timestamp amount unit &optional timezone offset)~ | Returns the moment =amount= units earlier. |
+| ~(timestamp-minimize-part timestamp part &key timezone into)~ | Returns a copy with =part= and every smaller part at its minimum. |
+| ~(timestamp-maximize-part timestamp part &key timezone into)~ | Returns a copy with =part= and every smaller part at its maximum. |
+
+** Converting
+| Name | Description |
+|------+-------------|
+| ~(unix-to-timestamp seconds &key (nsec 0))~ | Returns the =timestamp= for a Unix time. |
+| ~(timestamp-to-unix timestamp)~ | Returns the Unix time. |
+| ~(universal-to-timestamp seconds &key (nsec 0))~ | Returns the =timestamp= for a universal time. |
+| ~(timestamp-to-universal timestamp)~ | Returns the universal time. |
+| ~(encode-universal-time-with-tz sec minute hour day month year &key timezone)~ | Works like =encode-universal-time=, with a zone object. |
+| ~(decode-universal-time-with-tz seconds &key timezone)~ | Works like =decode-universal-time=, with a zone object. |
+| ~(astronomical-julian-date timestamp)~ | Returns the Julian day number. |
+| ~(modified-julian-date timestamp)~ | Returns the modified Julian day number. |
+
+** Reading a part
+| Name | Description |
+|------+-------------|
+| ~(timestamp-year timestamp &key timezone)~ | Returns the year. |
+| ~(timestamp-month timestamp &key timezone)~ | Returns the month, 1–12. |
+| ~(timestamp-day timestamp &key timezone)~ | Returns the day of the month. |
+| ~(timestamp-hour timestamp &key timezone)~ | Returns the hour. |
+| ~(timestamp-minute timestamp &key timezone)~ | Returns the minute. |
+| ~(timestamp-second timestamp &key timezone)~ | Returns the second. |
+| ~(timestamp-millisecond timestamp)~ | Returns the milliseconds into the second. |
+| ~(timestamp-microsecond timestamp)~ | Returns the microseconds into the second. |
+| ~(timestamp-day-of-week timestamp &key timezone offset)~ | Returns the day of the week, from 0 for Sunday. =day-of-week= starts from Monday. |
+| ~(timestamp-decade timestamp &key timezone)~ | Returns the decade. |
+| ~(timestamp-century timestamp &key timezone)~ | Returns the century. |
+| ~(timestamp-millennium timestamp &key timezone)~ | Returns the millennium. |
+| ~(timestamp-difference timestamp1 timestamp2)~ | Returns the seconds from =timestamp2= to =timestamp1=. |
+| ~(timestamp-whole-year-difference timestamp1 timestamp2)~ | Returns the whole years from =timestamp2= to =timestamp1=. |
+| ~(days-in-month month year)~ | Returns the number of days in a month. |
+| ~(day-of timestamp)~ | Returns the stored day, counted from March 1, 2000. |
+| ~(sec-of timestamp)~ | Returns the stored seconds into the day, in UTC. |
+| ~(nsec-of timestamp)~ | Returns the stored nanoseconds into the second. |
+
+** Comparing
+| Name | Description |
+|------+-------------|
+| ~(timestamp= &rest timestamps)~ | Returns true when all are the same moment. |
+| ~(timestamp/= &rest timestamps)~ | Returns true when no two are the same moment. |
+| ~(timestamp< &rest timestamps)~ | Returns true when each is earlier than the next. |
+| ~(timestamp<= &rest timestamps)~ | Returns true when none is later than the next. |
+| ~(timestamp> &rest timestamps)~ | Returns true when each is later than the next. |
+| ~(timestamp>= &rest timestamps)~ | Returns true when none is earlier than the next. |
+| ~(timestamp-minimum timestamp &rest timestamps)~ | Returns the earliest. |
+| ~(timestamp-maximum timestamp &rest timestamps)~ | Returns the latest. |
+| ~(monday? timestamp)~ | Returns true on a Monday, in =*default-timezone*=. |
+| ~(tuesday? timestamp)~ | Returns true on a Tuesday. |
+| ~(wednesday? timestamp)~ | Returns true on a Wednesday. |
+| ~(thursday? timestamp)~ | Returns true on a Thursday. |
+| ~(friday? timestamp)~ | Returns true on a Friday. |
+| ~(saturday? timestamp)~ | Returns true on a Saturday. |
+| ~(sunday? timestamp)~ | Returns true on a Sunday. |
+
+** Formatting
+| Name | Description |
+|------+-------------|
+| ~(format-timestring destination timestamp &key format timezone)~ | Writes =timestamp= in a format, which is a list. The default is =+iso-8601-format+=. With =nil= as =destination=, returns a string. |
+| ~(format-rfc3339-timestring destination timestamp &key omit-date-part omit-time-part omit-timezone-part use-zulu timezone)~ | Writes an RFC 3339 string. |
+| ~(format-rfc1123-timestring destination timestamp &key timezone)~ | Writes an RFC 1123 string. |
+| ~(to-rfc3339-timestring timestamp)~ | Returns an RFC 3339 string. |
+| ~(to-rfc1123-timestring timestamp)~ | Returns an RFC 1123 string. |
+| ~(enable-read-macros)~ | Turns on reader syntax for timestamps, such as =@2026-03-14T09:00:00Z=. |
+| ~invalid-timestring~ | Condition signaled when a string can't be parsed. |
+| ~+iso-8601-format+~ | Date, time and offset. |
+| ~+iso-8601-date-format+~ | Date only. |
+| ~+iso-8601-time-format+~ | Time only. |
+| ~+iso-week-date-format+~ | ISO week date, such as =2026-W11-6=. |
+| ~+rfc3339-format+~ | Date, time and offset. |
+| ~+rfc3339-format/date-only+~ | Date only. |
+| ~+rfc-1123-format+~ | The format of HTTP and email dates, with a numeric offset. |
+| ~+asctime-format+~ | The format of C's =asctime=. |
+
+** Zones and clocks
+| Name | Description |
+|------+-------------|
+| ~(find-timezone-by-location-name name)~ | Returns the zone with that name, or =nil=. |
+| ~(zone-name zone)~ | Returns the name of a zone. |
+| ~(reread-timezone-repository &key timezone-repository)~ | Reads the zone files again. |
+| ~(define-timezone zone-name zone-file &key load)~ | Defines a variable that holds a zone read from =zone-file=. Reads the file when it is first needed, or immediately with =:load t=. |
+| ~(timestamp-subtimezone timestamp zone)~ | Returns three values for that moment: the offset in seconds, whether daylight saving is in effect, and the abbreviation. |
+| ~(timezones-matching-subzone abbreviation timestamp)~ | Returns the zones that use =abbreviation= at that moment. Each item is a list of the zone, its rule and the Unix time when the rule started. |
+| ~(all-timezones-matching-subzone abbreviation)~ | Returns the zones that use =abbreviation= at any time, in the same form. |
+| ~+utc-zone+~ | The UTC zone. |
+| ~+gmt-zone+~ | The GMT zone. |
+| ~*clock*~ | The clock that =now= and =today= read. See [[how-to/test-code-that-asks-the-time][Test code that asks the time]]. |
+| ~(clock-now clock)~ | Generic function that returns the current moment on =clock=. |
+| ~(clock-today clock)~ | Generic function that returns the current date on =clock=. |
+
+** Constants
+| Name                          | Value                                             |
+|-------------------------------+---------------------------------------------------|
+| =+months-per-year+=           | =12=                                              |
+| =+days-per-week+=             | =7=                                               |
+| =+hours-per-day+=             | =24=                                              |
+| =+minutes-per-day+=           | =1440=                                            |
+| =+minutes-per-hour+=          | =60=                                              |
+| =+seconds-per-day+=           | =86400=                                           |
+| =+seconds-per-hour+=          | =3600=                                            |
+| =+seconds-per-minute+=        | =60=                                              |
+| =+day-names+=                 | The English day names, a vector that starts with Sunday |
+| =+short-day-names+=           | The same in three letters                         |
+| =+month-names+=               | The English month names, a vector with January at index 1 |
+| =+short-month-names+=         | The same in three letters                         |
+
+** Names without a definition
+=date=, =time-of-day=, =timestamp-week=, =leap-second-adjusted= and
+=astronomical-modified-julian-date= are exported, but =local-time= doesn't define them.
+For the ISO week number, use =week-of-year=.
+
+* See also
+- [[how-to/work-with-time-zones][How-to: Work with time zones]].
+- [[reference/durations-and-calendars][Reference: Durations and calendars]].

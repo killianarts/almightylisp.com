@@ -11,22 +11,51 @@
          (:GET "/robots.txt" #'controllers:robots-txt "robots-txt")
          (:GET "/archive" #'controllers:archive "archive")
          (:GET "/archive/lab" #'controllers:archive-lab "archive-lab")
-         (:GET "/docs/lab" #'controllers:docs-lab "docs-lab")
+         ;; Our projects, and the docs of every library. docs.lisp writes
+         ;; these addresses out too, to check links as it reads the files.
+         ;; Staff only, and never cached, until the docs are ready: see
+         ;; DOCS:*PUBLIC*. A shared cache must not keep a page that was shown
+         ;; to a signed-in user, nor the redirect to /login.
+         (:GET "/projects" #'controllers:projects "projects"
+               :guard (:require :staff) :cache :no-store)
+         (:GET "/projects/:slug" #'controllers:project "project"
+               :guard (:require :staff) :cache :no-store)
+         (:GET "/docs" #'controllers:docs-index "docs"
+               :guard (:require :staff) :cache :no-store)
+         (:GET "/docs/:library" #'controllers:library "library"
+               :guard (:require :staff) :cache :no-store)
+         (:GET "/docs/:library/:kind/:page" #'controllers:doc "doc"
+               :guard (:require :staff) :cache :no-store)
          (:GET "/search" #'controllers:search-results "search" :cache :no-store)
          (:GET "/intel" #'controllers:intel "intel")
-         (:GET "/intel/desk" #'controllers:intel-desk "intel-desk" :cache :no-store)
-         (:POST "/intel/desk/fetch" #'controllers:intel-fetch "intel-fetch")
-         (:POST "/intel/desk/publish" #'controllers:intel-publish "intel-publish")
-         (:POST "/intel/desk/unpublish" #'controllers:intel-unpublish "intel-unpublish")
-         (:POST "/intel/desk/dismiss" #'controllers:intel-dismiss "intel-dismiss")
-         (:POST "/intel/desk/restore" #'controllers:intel-restore "intel-restore")
-         (:POST "/intel/desk/follow" #'controllers:intel-follow "intel-follow")
-         (:POST "/intel/desk/unfollow" #'controllers:intel-unfollow "intel-unfollow")
-         (:POST "/intel/desk/seen" #'controllers:intel-seen "intel-seen")
-         (:POST "/intel/desk/hide" #'controllers:intel-hide "intel-hide")
+         ;; The Intel desk: every address under /intel/desk asks for a staff
+         ;; login, and none is cached.
+         (:GET "/intel/desk" #'controllers:intel-desk "intel-desk"
+               :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/fetch" #'controllers:intel-fetch "intel-fetch"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/publish" #'controllers:intel-publish "intel-publish"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/unpublish" #'controllers:intel-unpublish "intel-unpublish"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/dismiss" #'controllers:intel-dismiss "intel-dismiss"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/restore" #'controllers:intel-restore "intel-restore"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/follow" #'controllers:intel-follow "intel-follow"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/unfollow" #'controllers:intel-unfollow "intel-unfollow"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/seen" #'controllers:intel-seen "intel-seen"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/hide" #'controllers:intel-hide "intel-hide"
+                :guard (:require :staff) :cache :no-store)
+         ;; Public while the IRC listener runs: the homepage asks for it.
          (:GET "/intel/stream" #'controllers:intel-stream "intel-stream" :cache :no-store)
-         (:POST "/intel/desk/irc/start" #'controllers:intel-irc-start "intel-irc-start")
-         (:POST "/intel/desk/irc/stop" #'controllers:intel-irc-stop "intel-irc-stop")
+         (:POST "/intel/desk/irc/start" #'controllers:intel-irc-start "intel-irc-start"
+                :guard (:require :staff) :cache :no-store)
+         (:POST "/intel/desk/irc/stop" #'controllers:intel-irc-stop "intel-irc-stop"
+                :guard (:require :staff) :cache :no-store)
          (:GET "/og-preview" #'controllers:og-preview "og-preview" :cache :no-store)
          (:GET "/article/:slug" #'controllers:article "article")))
 

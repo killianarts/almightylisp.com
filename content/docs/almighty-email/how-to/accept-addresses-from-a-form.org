@@ -1,0 +1,114 @@
+#+TITLE: Accept Addresses\\From a Form
+#+SUBTITLE: Validate the address a user typed, keep only the mailbox, and use it in a message safely.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: reference/addresses-and-headers explanation/how-text-becomes-mail
+
+* Parse the address
+=parse-address= accepts the common forms:
+
+#+BEGIN_SRC lisp
+(list (almighty-email:parse-address "taro@example.jp")
+      (almighty-email:parse-address "Yamada Taro <taro@example.jp>")
+      (almighty-email:parse-address "\"Yamada, Taro\" <taro@example.jp>"))
+#+END_SRC
+
+#+RESULTS:
+(#<ALMIGHTY-EMAIL/ADDRESS:ADDRESS taro@example.jp>
+ #<ALMIGHTY-EMAIL/ADDRESS:ADDRESS "Yamada Taro" taro@example.jp>
+ #<ALMIGHTY-EMAIL/ADDRESS:ADDRESS "Yamada, Taro" taro@example.jp>)
+
+* Report what is wrong
+=address-invalid= holds the text and the reason:
+
+#+BEGIN_SRC lisp
+(defun address-problem (text)
+  (handler-case (progn (almighty-email:parse-address text) nil)
+    (almighty-email:address-invalid (condition)
+      (almighty-email:address-invalid-reason condition))))
+
+(mapcar #'address-problem
+        '("taro@example.jp" "taro" "taro@" "ta ro@example.jp" "taro..y@example.jp"))
+#+END_SRC
+
+#+RESULTS:
+(NIL "it has no @" "the domain after @ is empty"
+ "#\\  can't appear before @"
+ "a period before @ can't start, end or follow another period")
+
+* Keep only the mailbox
+If your form asks only for an address, discard any display name the user typed:
+
+#+BEGIN_SRC lisp
+(almighty-email:address-mailbox
+ (almighty-email:parse-address "Yamada Taro <taro@example.jp>"))
+#+END_SRC
+
+#+RESULTS:
+"taro@example.jp"
+
+* Combine a name and an address
+Don't build the string yourself, because a comma in the name would split it into
+two addresses. =make-address= takes the address and display name separately, and
+=format-address= quotes the name when it needs it:
+
+#+BEGIN_SRC lisp
+(almighty-email:format-address
+ (almighty-email:make-address "taro@example.jp" "Yamada, Taro"))
+#+END_SRC
+
+#+RESULTS:
+"\"Yamada, Taro\" <taro@example.jp>"
+
+* Accept several addresses
+=:to=, =:cc=, =:bcc= and =:reply-to= accept a string with commas, as does
+=parse-address-list=:
+
+#+BEGIN_SRC lisp
+(mapcar #'almighty-email:address-mailbox
+        (almighty-email:parse-address-list
+         "taro@example.jp, \"Yamada, Hanako\" <hanako@example.jp>"))
+#+END_SRC
+
+#+RESULTS:
+("taro@example.jp" "hanako@example.jp")
+
+If a form is for one address, use =parse-address=, which refuses a list:
+
+#+BEGIN_SRC lisp
+(address-problem "taro@example.jp, everyone@example.net")
+#+END_SRC
+
+#+RESULTS:
+"#\\@ can't appear before @"
+
+* What goes wrong
+** A field contains a line break
+A line break would let an attacker add headers to your message. almighty-email
+refuses it in a subject, a name or an address:
+
+#+BEGIN_SRC lisp :results error
+(almighty-email:make-address "taro@example.jp"
+                             (format nil "Taro~%Bcc: everyone@example.net"))
+#+END_SRC
+
+#+RESULTS:
+ADDRESS-INVALID:
+Invalid email address "Taro
+Bcc: everyone@example.net": the display name contains a control character or line break
+
+Tell the user that the field must be a single line. An HTML =textarea= can send
+line breaks, so use a text =input= for a subject.
+
+** The address is valid but doesn't exist
+A parser can't detect that. Send a message with a confirmation link, and treat the
+address as verified when the user opens the link.
+
+* See also
+- [[reference/addresses-and-headers][Reference: Addresses, headers and policies]].
+- [[how-to/send-a-message][How-to: Send a message]].

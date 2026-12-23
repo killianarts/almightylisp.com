@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 2
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
@@ -19,7 +20,7 @@ application needs. This one keeps a table of pages:
   (setf (gethash path (pages-table pages)) text))
 #+END_SRC
 
-=lack-component= has no slots and no behaviour of its own. It marks the
+=lack-component= has no slots and no behavior of its own. It marks the
 class as something that answers requests. Lack's README doesn't mention
 it; it lives in the =lack-component= system, which =lack= loads.
 
@@ -140,6 +141,6 @@ re-evaluating a module's definition at the REPL changes the running site.
   exported, and one colon is enough.
 
 * See also
-- Reference: Builder and components has =lack-component=, =call= and
+- [[reference/builder-and-components][Reference: Builder and components]] has =lack-component=, =call= and
   =to-app= in full.
-- How-to: Write a middleware.
+- [[how-to/write-a-middleware][How-to: Write a middleware]].

@@ -1,0 +1,136 @@
+#+TITLE: Messages
+#+SUBTITLE: Making a message, attaching files, writing it as text, and getting the addresses for its envelope.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/send-a-message explanation/how-text-becomes-mail
+
+* Making a message
+** make-message
+#+BEGIN_NOTE Syntax
+~(make-message &key from to cc bcc reply-to subject text html headers (date (get-universal-time)) message-id)~
+#+END_NOTE
+Returns a =message=. An address is an =address= object or a string such as
+~"Yamada Taro <taro@example.jp>"~. Where the table says /addresses/, pass one
+address, a string of addresses separated by commas, or a list.
+
+| Argument      | Meaning                                                          | Default             |
+|---------------+------------------------------------------------------------------+---------------------|
+| =:from=       | One address. Required before you write the message               | =nil=               |
+| =:to=         | Addresses                                                        | =nil=               |
+| =:cc=         | Addresses                                                        | =nil=               |
+| =:bcc=        | Addresses. They are in =envelope-recipients= and in no header    | =nil=               |
+| =:reply-to=   | Addresses                                                        | =nil=               |
+| =:subject=    | A string without line breaks                                     | =nil=               |
+| =:text=       | The body as plain text                                           | =nil=               |
+| =:html=       | The body as HTML                                                 | =nil=               |
+| =:headers=    | Extra headers, a list of ~(name . value)~                        | =nil=               |
+| =:date=       | A universal time                                                 | Now                 |
+| =:message-id= | An ID, with or without angle brackets                            | Generated when the message is first written |
+
+Signals =address-invalid= or =header-invalid=. =:headers= can't contain a header
+that the message writes itself: =Date=, =From=, =Sender=, =Reply-To=, =To=, =Cc=,
+=Bcc=, =Subject=, =Message-ID=, =MIME-Version=, =Content-Type=,
+=Content-Transfer-Encoding=, =Content-Disposition= or =Content-ID=.
+
+** add-attachment
+#+BEGIN_NOTE Syntax
+~(add-attachment message data &key filename content-type)~
+#+END_NOTE
+Attaches =data= and returns the =attachment=. =data= is a vector of octets, a
+string to send as UTF-8, or a pathname, whose file is read immediately.
+
+| Argument         | Meaning       | Default                                                       |
+|------------------+---------------+---------------------------------------------------------------|
+| =:filename=      | The file name | The name of the pathname, or =nil=                            |
+| =:content-type=  | The MIME type | Guessed from the file name, or =application/octet-stream=     |
+
+** add-inline
+#+BEGIN_NOTE Syntax
+~(add-inline message data &key filename content-type)~
+#+END_NOTE
+Adds =data= for the HTML to display. Takes the arguments of =add-attachment=.
+Returns the Content-ID, a string. The HTML refers to it as =cid:= followed by the
+Content-ID.
+
+* Writing a message
+Each function takes a =:policy=, described in [[reference/addresses-and-headers][Addresses, headers and policies]].
+Each signals =message-invalid= when the message has no =:from=, or has inline
+parts and no HTML.
+
+| Name | Description |
+|------+-------------|
+| ~(write-message message stream &key (policy *policy*))~ | Writes the message to a character stream. Returns =message=. |
+| ~(message-string message &key (policy *policy*))~ | Returns the message as a string. |
+| ~(message-octets message &key (policy *policy*))~ | Returns the message as UTF-8 octets, ready for an SMTP client. |
+
+* The envelope
+** envelope-sender
+#+BEGIN_NOTE Syntax
+~(envelope-sender message &optional (policy *policy*))~
+#+END_NOTE
+Returns the mailbox of =:from=, for the SMTP server. Signals =message-invalid=
+when there is no =:from=, and =address-invalid= when its local part isn't ASCII and
+the policy doesn't allow UTF-8.
+
+** envelope-recipients
+#+BEGIN_NOTE Syntax
+~(envelope-recipients message &optional (policy *policy*))~
+#+END_NOTE
+Returns the mailboxes of =:to=, =:cc= and =:bcc=, without duplicates. Signals
+=address-invalid= when a local part isn't ASCII and the policy doesn't allow UTF-8.
+
+* Message accessors
+=message= is the class of a message. You can use =setf= with each of its accessors:
+
+| Name | Description |
+|------+-------------|
+| ~(message-from message)~ | The sender, an =address= or =nil=. |
+| ~(message-to message)~ | A list of =address= objects. |
+| ~(message-cc message)~ | A list of =address= objects. |
+| ~(message-bcc message)~ | A list of =address= objects. |
+| ~(message-reply-to message)~ | A list of =address= objects. |
+| ~(message-subject message)~ | The subject, a string or =nil=. |
+| ~(message-text message)~ | The plain text body, a string or =nil=. |
+| ~(message-html message)~ | The HTML body, a string or =nil=. |
+| ~(message-headers message)~ | The extra headers, a list of ~(name . value)~. |
+| ~(message-date message)~ | A universal time. |
+| ~(message-id message)~ | The ID without angle brackets, or =nil= until the message is written. |
+| ~(message-attachments message)~ | A list of =attachment= objects. |
+| ~(message-inline-parts message)~ | A list of =attachment= objects. |
+
+* Attachment accessors
+| Name | Description |
+|------+-------------|
+| ~attachment~ | The class of an attached file or an inline part. |
+| ~(attachment-data attachment)~ | The octets. |
+| ~(attachment-filename attachment)~ | The file name, or =nil=. |
+| ~(attachment-content-type attachment)~ | The MIME type. |
+| ~(attachment-charset attachment)~ | ~"utf-8"~ for a text type made from a string, or =nil=. |
+| ~(attachment-content-id attachment)~ | The Content-ID of an inline part, or =nil=. |
+
+* Conditions
+| Condition         | Parent        | Signaled when                                                       |
+|-------------------+---------------+---------------------------------------------------------------------|
+| =email-error=     | =error=       | Never directly. It is the parent of the others                      |
+| =header-invalid=  | =email-error= | A header's name or value can't be written, such as one with a line break |
+| =address-invalid= | =email-error= | An address can't be parsed, or can't be written under the policy    |
+| =message-invalid= | =email-error= | The message is missing something it needs                           |
+
+** Readers
+| Name | Description |
+|------+-------------|
+| ~(header-invalid-name condition)~ | Returns the name of the header. |
+| ~(header-invalid-value condition)~ | Returns the refused value, or =nil=. |
+| ~(header-invalid-reason condition)~ | Returns what is wrong, a string. |
+| ~(address-invalid-text condition)~ | Returns the text of the address. |
+| ~(address-invalid-reason condition)~ | Returns what is wrong, a string. |
+| ~(message-invalid-reason condition)~ | Returns what is wrong, a string. |
+
+* See also
+- [[how-to/send-a-message][How-to: Send a message]].
+- [[reference/addresses-and-headers][Reference: Addresses, headers and policies]].

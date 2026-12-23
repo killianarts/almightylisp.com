@@ -1,0 +1,141 @@
+#+TITLE: Let People\\Sign In
+#+SUBTITLE: Mount the accounts and the admin, restrict pages to signed-in users, and create the first staff user.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: reference/accounts-errors-and-limits reference/models-and-changesets tutorials/make-a-guestbook
+
+# RUN: (load "visitor.lisp")
+# RUN: (setf *package* (eval (quote (defpackage :guestbook (:use :cl) (:local-nicknames (:s :shiso))))))
+# RUN: (s:configure (:database :name ":memory:"))
+* Mount the accounts
+In the code on this page, =s= is a nickname for =shiso=.
+
+Shiso includes the module =shiso-auth=, which has the pages =/login=, =/logout= and
+=/signup=, and the module =shiso-admin=. Mount them with your own:
+
+#+BEGIN_SRC lisp
+(s:define-model entry
+    ((name    :field-type :char :max-length 40)
+     (message :field-type :text)))
+
+(defun index ()
+  (s:http-response
+   (if (s:authenticatedp)
+       (format nil "Hello, ~a." (s:user-email (s:current-user)))
+       "Hello, visitor.")))
+
+(defun members ()
+  (s:http-response "Only members see this."))
+
+(s:define-module guestbook
+  (:urls (:GET "/"        #'index   "index")
+         (:GET "/members" #'members "members"
+          :guard (:require :login))))
+
+(s:define-application app ()
+  (:modules
+   (""       guestbook)
+   (""       shiso-auth)
+   ("/admin" shiso-admin)))
+
+(s:start app :port 8080)
+#+END_SRC
+
+The server creates the tables for accounts and sessions when it starts.
+
+* Restrict a page to signed-in users
+The =:guard= in the module above is all you need. It redirects a visitor who hasn't signed in to
+=/login=, and back to the page afterwards:
+
+#+BEGIN_SRC sh :results output
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1:8080/members
+#+END_SRC
+
+#+RESULTS:
+302 http://127.0.0.1:8080/login?next=%2Fmembers
+
+| To guard                | Write                                        |
+|-------------------------+----------------------------------------------|
+| One route               | =:guard= after its name, as above            |
+| Every route of a module | The option =(:guard (:require :login))=      |
+| Part of a controller    | =login-required= around its last form        |
+
+=(:require :staff)= allows only staff.
+
+* Create the first staff user
+From the REPL:
+
+#+BEGIN_SRC lisp
+(s:user-is-staff
+ (shiso/auth:create-superuser :email "ada@example.com"
+                              :password "correct horse battery"))
+#+END_SRC
+
+#+RESULTS:
+T
+
+A built program has a command that asks for the password:
+
+#+BEGIN_SRC sh
+./guestbook createsuperuser ada@example.com
+#+END_SRC
+
+Sign in at =/login=, and the front page shows your email address.
+
+# RUN: (cl-user::post "/login" "email" "ada@example.com" "password" "correct horse battery")
+# RUN: (assert (string= "Hello, ada@example.com." (cl-user::curl "/")))
+# RUN: (assert (string= "Only members see this." (cl-user::curl "/members")))
+
+* Add a model to the admin
+Add one form after the model:
+
+#+BEGIN_SRC lisp
+(s:define-admin entry
+  (:list-display name message created-at)
+  (:search-fields name message)
+  (:ordering -created-at))
+#+END_SRC
+
+=/admin/entry= now lists the entries, with a search box and a form to add one.
+
+# RUN: (progn (mito:create-dao (quote entry) :name "Ada" :message "Hi")) (let ((page (cl-user::curl "/admin/entry"))) (assert (and (search "Message" page) (search "search" page))))
+
+* What goes wrong
+** Signing in fails with the right password
+Shiso limits failed attempts, and the page tells the user when a limit is reached. Each limit counts
+the last 15 minutes:
+
+| Failed attempts                                | Limit |
+|------------------------------------------------+-------|
+| From one client, for one email address         | 5     |
+| From all clients together, for one email address | 30  |
+| From one client, for all email addresses       | 20    |
+
+To unlock an account immediately:
+
+#+BEGIN_SRC lisp
+(shiso/auth:reset-login-attempts :email "ada@example.com")
+#+END_SRC
+
+This limit came after 1.0.0 was tagged and is in the repository.
+
+** Every request has the same client address
+Behind a proxy, every request comes from the proxy's address. List the proxy in the setting
+=:server/trusted-proxies=, and Shiso reads the client's address from the proxy's header. This setting
+also came after 1.0.0.
+
+** Submitting a form returns 400
+The form has no CSRF token. Put =(s:ac-csrf-input)= inside every form that posts.
+
+** The admin says a field doesn't exist
+=define-admin= checks its fields when you load it. Load the model first.
+
+* See also
+- [[reference/accounts-errors-and-limits][Reference: Accounts, errors and limits]].
+- [[reference/models-and-changesets][Reference: Models and changesets]] has every option of the admin.
+# RUN: (s:stop)

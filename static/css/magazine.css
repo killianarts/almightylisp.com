@@ -1878,6 +1878,26 @@
         gap: var(--space-14);
     }
 
+    .footer-home {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        max-width: 100%;
+        gap: var(--space-14);
+    }
+
+    /* The site's other parts, in the small type of a label. */
+    .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0 var(--cell, 24px);
+        font-family: var(--mono);
+        font-size: var(--text-2xs);
+        letter-spacing: var(--track-body);
+        text-transform: uppercase;
+    }
+
     .footer-typemark {
         width: 377px;
         max-width: 100%;
@@ -2062,6 +2082,10 @@
 
     /* The colophon: the mark two rows, a row's gap, the typemark (17px)
        in a row, a row's gap, the motto in a row. */
+    .footer-home {
+        gap: 0;
+    }
+
     .footer-mark {
         width: auto;
         height: calc(var(--cell) * 2);
@@ -2075,6 +2099,12 @@
     }
 
     .footer-motto {
+        margin-block-start: var(--cell);
+        line-height: var(--cell);
+    }
+
+    /* A row clear, then the links in a row. */
+    .footer-links {
         margin-block-start: var(--cell);
         line-height: var(--cell);
     }
@@ -2445,6 +2475,17 @@
         display: grid;
         grid-auto-flow: column;
         grid-auto-columns: minmax(0, 1fr);
+    }
+
+    /* Projects: the same cards, three to a row, with what is left of the last
+     row hatched. */
+    .project-cards {
+        grid-auto-flow: row;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+
+        & > .index-fill { grid-column: auto / -1; }
+
+        & .series-title a:hover { text-decoration: underline; }
     }
 
     .series-card {
@@ -3266,7 +3307,13 @@
     .mag code.hl-highlighted .string,
     .mag code.hl-highlighted .string * { color: var(--code-ink); }
 
-    /* Tables. */
+    /* Tables. One too wide for the column, as on a phone, scrolls in it. */
+
+    .rule-scroll {
+        max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+    }
 
     .rule {
         width: 100%;
@@ -3412,6 +3459,17 @@
 
         @media (max-width: 699px) {
             font-size: min(44px, calc((100vw - 32px) * 0.133));
+        }
+    }
+
+    /* The documentation's kinds go up to eleven letters (EXPLANATION). */
+    .docs-index .index-name {
+        @media (min-width: 700px) {
+            font-size: min(36px, calc((100vw - 478px) * 0.036));
+        }
+
+        @media (max-width: 699px) {
+            font-size: min(44px, calc((100vw - 32px) * 0.108));
         }
     }
 
@@ -4636,6 +4694,7 @@
         }
         .latest-briefs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .series-cards { grid-auto-flow: row; }
+        .project-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .index-cells { grid-template-rows: none; grid-auto-flow: row; }
 
         /* The book band stays (see the book band's own rules); beside an
@@ -4743,8 +4802,10 @@
         .date-long { display: none; }
         .date-short { display: inline; }
 
-        .latest-briefs { grid-template-columns: minmax(0, 1fr); }
+        .latest-briefs, .project-cards { grid-template-columns: minmax(0, 1fr); }
         .section-title { font-size: var(--text-3xl); }
+        /* DOCUMENTATION, ten and a half ems wide, fits a phone. */
+        .page-docs .section-title { font-size: min(var(--text-3xl), calc((100vw - 32px) * 0.094)); }
         .neo-brief-title { font-size: 21px; }
         .neo-brief-dots { margin-inline-end: var(--space-12); }
         .neo-dek { font-size: 18px; }

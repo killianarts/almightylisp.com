@@ -4,12 +4,15 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: How-to
+#+NUMBER: 2
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
 * Load the timezones
 local-time comes with the timezone database but doesn't read it until
 asked. Before that, every lookup returns =nil=:
+
+# RUN: (setf local-time:*default-timezone* local-time:+utc-zone+)
 
 #+BEGIN_SRC lisp
 (local-time:find-timezone-by-location-name "Asia/Tokyo")
@@ -119,6 +122,6 @@ a day or longer. Without it, the day is counted in =*default-timezone*=.
   between them.
 
 * See also
-- How-to: Parse a timestring covers =:offset= and the other options.
-- Explanation: How a timestamp is stored says why a timestamp carries no
+- [[how-to/parse-a-timestring][How-to: Parse a timestring]] covers =:offset= and the other options.
+- [[explanation/how-a-timestamp-is-stored][Explanation: How a timestamp is stored]] says why a timestamp carries no
   zone.

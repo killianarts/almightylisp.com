@@ -1,0 +1,136 @@
+#+TITLE: Update\\Open Pages
+#+SUBTITLE: Send a change to every open copy of a page, with a stream, a topic and one attribute in the HTML.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: reference/streams-datastar-and-htmx explanation/what-happens-to-a-request
+
+# RUN: (load "visitor.lisp")
+# RUN: (setf *package* (eval (quote (defpackage :guestbook (:use :cl) (:local-nicknames (:s :shiso) (:ah :almighty-html) (:sse :shiso/sse) (:datastar :shiso/datastar))))))
+# RUN: (s:configure (:database :name ":memory:"))
+* Open a stream
+In the code on this page, =s= is a nickname for =shiso=, =ah= for =almighty-html=, =sse= for =shiso/sse=
+and =datastar= for =shiso/datastar=.
+
+The browser requests a response that doesn't end, and the server writes to it when there is an update.
+=subscribe= returns such a response. Its argument is a /topic/, any value that =equal= can compare:
+
+#+BEGIN_SRC lisp
+(defun entry-events ()
+  (sse:subscribe :entries))
+#+END_SRC
+
+* Connect the page
+With [[https://data-star.dev][Datastar]] on the page, one attribute opens the stream:
+
+#+BEGIN_SRC lisp
+(defun index ()
+  (s:http-response
+   (ah:render-to-string
+    (ah:</>
+     (html
+       (head (script :type "module" :src "/static/datastar.js"))
+       (body
+         (ul :id "entries")
+         (div :data-init "@get('/events')")))))))
+
+(s:define-module guestbook
+  (:urls (:GET "/"       #'index        "index")
+         (:GET "/events" #'entry-events "events")))
+
+(s:define-application app ()
+  (:modules ("" guestbook)))
+
+(s:start app :port 8080)
+#+END_SRC
+
+* Publish an update
+Send HTML to the topic, with a selector for where it goes. With one page open:
+
+# RUN: (defvar *listener* (uiop:launch-program (list "curl" "-sN" "--max-time" "6" "http://127.0.0.1:8080/events") :output :stream))
+# RUN: (loop repeat 40 until (plusp (sse:subscriber-count :entries)) do (sleep 0.05))
+#+BEGIN_SRC lisp
+(datastar:publish-elements :entries
+                           (ah:</> (li "Grace: What a lovely book."))
+                           :selector "#entries"
+                           :mode :append)
+#+END_SRC
+
+#+RESULTS:
+1
+
+# RUN: (let ((text (with-output-to-string (o) (loop for line = (read-line (uiop:process-info-output *listener*) nil) while line do (write-line line o) until (search "lovely" line))))) (assert (search "datastar-patch-elements" text)))
+=publish-elements= returns the number of pages that received the update. Call it in the controller that
+saves an entry, after =save-changeset=. To try it, call it from the REPL.
+
+The event is text. To see it, print it:
+
+#+BEGIN_SRC lisp :results output
+(princ (datastar:format-patch-elements
+        (ah:</> (li "Grace: What a lovely book."))
+        :selector "#entries"
+        :mode :append))
+#+END_SRC
+
+#+RESULTS:
+event: datastar-patch-elements
+data: selector #entries
+data: mode append
+data: elements <li>Grace: What a lovely book.</li>
+
+* Use HTMX in place of Datastar
+Only the function that publishes is different. HTMX's extension for server-sent events listens for
+events by name:
+
+#+BEGIN_SRC lisp
+(shiso/htmx:publish-event :entries "entry-added"
+                          (ah:</> (li "Grace: What a lovely book.")))
+#+END_SRC
+
+#+BEGIN_SRC html
+<div hx-ext="sse" sse-connect="/events">
+  <ul sse-swap="entry-added" hx-swap="beforeend"></ul>
+</div>
+#+END_SRC
+
+* Send the progress of a long task
+To write to only one page, open the stream yourself and write from a thread. =bt2= is a nickname of the
+library bordeaux-threads, which Shiso loads:
+
+#+BEGIN_SRC lisp
+(defun import-progress ()
+  (sse:with-stream (stream)
+    (bt2:make-thread
+     (lambda ()
+       (loop for done from 10 to 100 by 10
+             while (datastar:patch-signals stream (list :done done))
+             do (sleep 1))
+       (sse:close-stream stream)))))
+#+END_SRC
+
+=patch-signals= returns =nil= when the visitor has closed the page, and the loop ends.
+
+* What goes wrong
+** A POST request from a script gets a 400
+The script has to send the session's CSRF token in the =X-CSRF-Token= header. Put =(s:ac-csrf-meta)= in
+the page's =head=, and read the token from there.
+
+** Updates arrive late
+A proxy between the server and the browser is buffering the response. Turn off response buffering for
+the stream's path.
+
+** The seventh tab doesn't load
+With HTTP/1.1, a browser opens about six connections to a site, and each stream uses one. Turn on
+HTTP/2 in your proxy, which doesn't have this limit.
+
+** A visitor misses updates while disconnected
+A topic doesn't store events. Send the current state when the stream opens, with =:initial-events= or
+=:on-connect=.
+
+* See also
+- [[reference/streams-datastar-and-htmx][Reference: Streams, Datastar and HTMX]].
+# RUN: (s:stop)

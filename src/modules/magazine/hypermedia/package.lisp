@@ -3,10 +3,11 @@
   (:local-nicknames (#:ah #:almighty-html)
                     (#:s #:shiso)
                     (#:model #:magazine/model)
+                    (#:docs #:magazine/docs)
                     (#:intel #:magazine/intel)
                     (#:irc #:magazine/irc)
                     (#:og #:magazine/og-image))
-  (:export #:page-home #:page-archive #:page-intel #:page-intel-desk #:irc-lines-html #:page-archive-lab #:page-docs-lab #:page-article #:page-not-found
+  (:export #:page-home #:page-archive #:page-intel #:page-intel-desk #:irc-lines-html #:page-archive-lab #:page-projects #:page-library #:page-doc #:page-article #:page-not-found
            #:render-search-results #:page-og-preview #:site-url #:article-href))
 
 (in-package #:magazine/hypermedia/components)
@@ -25,6 +26,7 @@
 ;;;   home.lisp       the homepage
 ;;;   article.lisp    the article page
 ;;;   archive.lisp    the archive and the not-found page
+;;;   docs.lisp       the projects, and the docs' pages
 ;;;   search.lisp     search: the palette every page carries, and its results
 ;;;   og-preview.lisp the articles' preview images as the social sites show them
 
@@ -90,9 +92,14 @@ module's catalog.lisp, whose sidebar offers them too).")
 (defun image-src (name)
   (asset (concatenate 'string "assets/images/magazine/" name)))
 
+(defvar *docs-library* nil
+  "The library whose docs are being rendered. Links in them are written as
+content/docs/README.org says; see DOCS:RESOLVE-LINK.")
+
 (defun inline-href (target)
   "A link in article text: a bare slug is another article, anything else as written."
-  (cond ((zerop (length target)) (magazine-href))
+  (cond ((and *docs-library* (docs:resolve-link target *docs-library*)))
+        ((zerop (length target)) (magazine-href))
         ((or (char= (char target 0) #\/) (search "://" target)) target)
         (t (slug-href target))))
 

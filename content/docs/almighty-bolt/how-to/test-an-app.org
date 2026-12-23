@@ -1,0 +1,128 @@
+#+TITLE: Test\\an App
+#+SUBTITLE: Click, type and read a window from Lisp, using the text that users see, and let an agent do the same over MCP.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: reference/machine-and-mcp explanation/describing-every-frame
+
+* Open a session on the window
+In the code on this page, =bolt= is a nickname for =almighty-bolt=, and =machine= for
+=almighty-bolt/machine=.
+
+This app greets the user:
+
+# RUN: (load "windowless.lisp") (setf *package* (eval '(defpackage :app (:use :cl) (:local-nicknames (:bolt :almighty-bolt) (:machine :almighty-bolt/machine)))))
+#+BEGIN_SRC lisp
+(defun make-greeter ()
+  (bolt:session-let ((name "") (greeting ""))
+    (lambda ()
+      (bolt:padding (:all 20)
+        (bolt:column (:gap 12)
+          (bolt:label "Name" :id :name-label)
+          (bolt:sync name
+                     (bolt:text-field name :id :name :labelled-by :name-label))
+          (when (bolt:button "Greet" :id :greet
+                                     :enabled (plusp (length name)))
+            (setf greeting (format nil "Hello, ~a!" name)))
+          (bolt:label greeting :id :greeting :live t))))))
+#+END_SRC
+
+Open the app, and then a session on its window:
+
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:open-app 'make-greeter :title "Greeter" :width 360 :height 240)
+
+(defvar *session* (almighty-bolt/machine/host-session:open-session))
+#+END_SRC
+
+* Click and type
+Identify a widget by its role and its text. Each call returns when the app has handled
+the event, so you don't need to wait:
+
+# RUN: (defvar *session* (cl-user::windowless-session 'make-greeter))
+#+BEGIN_SRC lisp
+(machine:set-value *session* "Ada" :role :text-field :name "Name")
+(machine:click *session* :role :button :name "Greet")
+
+(bolt:node-name (machine:find-node *session* :id :greeting))
+#+END_SRC
+
+#+RESULTS:
+"Hello, Ada!"
+
+The field's name is "Name" because of its =:labelled-by= option. A test that finds the
+field by its name also proves that a screen reader can announce it.
+
+* Turn it into a test
+These functions return a value or signal a condition, so they work with any test
+framework:
+
+#+BEGIN_SRC lisp
+(defun test-greeting (session name)
+  (machine:set-value session name :id :name)
+  (machine:click session :id :greet)
+  (string= (format nil "Hello, ~a!" name)
+           (bolt:node-name (machine:find-node session :id :greeting))))
+
+(test-greeting *session* "Grace")
+#+END_SRC
+
+#+RESULTS:
+T
+
+=screenshot= returns the window as a PNG, which you can save when a test fails.
+
+* Let an agent operate the app
+The MCP server offers the same operations to an agent. It is a separate system:
+
+#+BEGIN_SRC lisp :needs "a window"
+(asdf:load-system "almighty-bolt/mcp")
+
+(uiop:symbol-call :almighty-bolt/mcp :start-mcp-server :port 7071)
+#+END_SRC
+
+If your MCP client starts servers as programs, connect it with =nc=:
+
+#+BEGIN_SRC json
+{"mcpServers": {"my-app": {"command": "nc", "args": ["127.0.0.1", "7071"]}}}
+#+END_SRC
+
+* What goes wrong
+** The widget can't be clicked
+Clicking a disabled button signals =cannot=:
+
+#+BEGIN_SRC lisp :results error
+(machine:set-value *session* "" :id :name)
+(machine:click *session* :id :greet)
+#+END_SRC
+
+#+RESULTS:
+CANNOT:
+The button "Greet" with the id :GREET is disabled.
+
+A widget that is scrolled out of view also signals =cannot=. Use =machine:scroll= first.
+
+** No widget has that name
+The error repeats what you searched for. Use =machine:see= to list what is on the screen:
+
+#+BEGIN_SRC lisp :results error
+(machine:click *session* :role :button :name "Greeet")
+#+END_SRC
+
+#+RESULTS:
+NO-SUCH-NODE:
+There is nothing on the screen with the role button called "Greeet".
+
+If two widgets match, you get =ambiguous-node=. Use the =:id=, or name the container with
+=:within=.
+
+** Other programs can connect to the MCP server
+The server listens on =127.0.0.1= and doesn't ask for a password. Use it only during
+development, and leave it out of the application you distribute.
+
+* See also
+- [[reference/machine-and-mcp][Reference: The machine interface and MCP]].

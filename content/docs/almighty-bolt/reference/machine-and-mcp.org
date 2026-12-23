@@ -1,0 +1,235 @@
+#+TITLE: The Machine\\Interface and MCP
+#+SUBTITLE: The tree that describes the screen, the functions that find and operate widgets, and the MCP server that offers them to an agent.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 3
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: how-to/test-an-app explanation/describing-every-frame
+
+* The tree
+Every frame produces a tree of nodes that describes the screen. A node is one widget
+or container. The functions in this section are in the package =almighty-bolt=.
+
+** semantic-tree
+#+BEGIN_NOTE Syntax
+~(semantic-tree app)~
+#+END_NOTE
+Returns the root node of =app=, or =nil= when it hasn't drawn a frame. =app= is an app
+instance, such as the one =app-pane= returns.
+
+A node is a property list with the keys =:id=, =:role=, =:name=, =:value=, =:state=,
+=:bounds= and =:children=.
+
+** Reading a node
+| Name | Description |
+|------+-------------|
+| ~(node-id node)~ | Returns the widget's =:id=. |
+| ~(node-role node)~ | Returns the kind of widget, such as =:button= or =:text-field=. |
+| ~(node-name node)~ | Returns the text that names it: its own text, or that of its label. |
+| ~(node-value node)~ | Returns its value, such as the text in a field. |
+| ~(node-state node)~ | Returns a property list, such as =(:focused t)=. |
+| ~(node-property node key)~ | Returns the value of =key= in its state. |
+| ~(node-bounds node)~ | Returns a list of its x, y, width and height, in points. |
+| ~(node-help node)~ | Returns the text of its tooltip. |
+| ~(node-children node)~ | Returns the nodes inside it. |
+| ~(find-nodes tree &key id role name)~ | Returns every node of =tree= that matches all the arguments you give. |
+| ~(walk-nodes function node)~ | Calls =function= on =node= and every node inside it, parents first. |
+
+* Sessions
+A session gives you access to an open window. =open-session=, =host-session= and
+=host-screenshot= are in the package =almighty-bolt/machine/host-session=. The other
+names on this page, up to the MCP server, are in =almighty-bolt/machine=.
+
+** open-session
+#+BEGIN_NOTE Syntax
+~(open-session &optional window)~
+#+END_NOTE
+Returns a session on =window=, which =open-window= returned, or on the window that
+=open-app= or =run-app= opened. Waits for the window's first frame. Signals =cannot=
+when there is no window.
+
+** make-session
+#+BEGIN_NOTE Syntax
+~(make-session &key app deliver settle on-main screenshot)~
+#+END_NOTE
+Returns a session built from functions. Use it to run an app without a window, as a test
+can. For a window, use =open-session=.
+
+| Argument | Meaning |
+|---+---|
+| =:app= | A function of no arguments that returns the app instance |
+| =:deliver= | A function that takes an event and gives it to the app |
+| =:settle= | A function of no arguments that returns when the app has handled every event |
+| =:on-main= | A function that takes a function, calls it on the window's thread and returns its values |
+| =:screenshot= | A function of no arguments that returns a PNG as a vector of octets, or =nil= if there is none |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~session~ | The class of a session. It holds the five functions of =make-session=. |
+| ~(session-app session)~ | Returns the =:app= function. |
+| ~(session-deliver session)~ | Returns the =:deliver= function. |
+| ~(session-settle session)~ | Returns the =:settle= function. |
+| ~(session-on-main session)~ | Returns the =:on-main= function. |
+| ~(session-screenshot session)~ | Returns the =:screenshot= function, or =nil=. |
+| ~(host-session host)~ | Returns a session on the window of =host=. |
+| ~(host-screenshot host)~ | Returns the last frame of =host= as a PNG, a vector of octets. |
+
+* Reading the screen
+** see
+#+BEGIN_NOTE Syntax
+~(see session)~
+#+END_NOTE
+Returns the root node of the current screen.
+
+** find-node
+#+BEGIN_NOTE Syntax
+~(find-node session &key id role name within)~
+#+END_NOTE
+Returns the one node that matches. Signals =no-such-node= when nothing matches, and
+=ambiguous-node= when several nodes do.
+
+| Argument | Meaning |
+|---+---|
+| =:id= | The widget's id |
+| =:role= | The kind of widget, such as =:button= |
+| =:name= | The text that names it |
+| =:within= | The id of a container to search in. Use it when two containers have widgets with the same id |
+
+#+BEGIN_SRC lisp
+(defun settings-save-button (session)
+  (almighty-bolt/machine:find-node session :id :save :within :settings-panel))
+#+END_SRC
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(describe-node node)~ | Returns a short description of =node=, as error messages show it. |
+| ~(screenshot session)~ | Returns the screen as a PNG, a vector of octets. Signals =cannot= when the session has no =:screenshot=. |
+
+* Operating widgets
+These functions send the same events as a user's mouse and keyboard. Each takes the
+arguments of =find-node= to choose a widget, and returns when the app has handled the
+events. Each signals =cannot= when a user couldn't do it either, for example when the
+widget is scrolled out of view.
+
+** set-value
+#+BEGIN_NOTE Syntax
+~(set-value session value &key id role name within)~
+#+END_NOTE
+Gives a widget a value in the way a user would.
+
+| Widget                           | Value                          | How                                         |
+|----------------------------------+--------------------------------+---------------------------------------------|
+| Text field, text area, combo box | A string                       | Selects the old text and types the new      |
+| Checkbox, switch                 | True or =nil=                  | Clicks it if its state is different         |
+| Slider                           | A number in its range          | Clicks the track at that value              |
+| Choice, tabs                     | An option's text or index      | Clicks the option                           |
+| Dropdown                         | An option's text               | Opens the menu and clicks the item          |
+| List box                         | An item's text or index        | Scrolls to the item and clicks it           |
+
+** scroll
+#+BEGIN_NOTE Syntax
+~(scroll session &key id role name within (dx 0) (dy 0))~
+#+END_NOTE
+Turns the mouse wheel over a widget. =:dx= and =:dy= are numbers of lines. A negative
+=:dy= scrolls down, toward the end of the content.
+
+This is =almighty-bolt/machine:scroll=. The container with the same name is
+=almighty-bolt:scroll=, described in [[reference/widgets-and-containers][Widgets and containers]].
+
+** press-key
+#+BEGIN_NOTE Syntax
+~(press-key session key &key modifiers)~
+#+END_NOTE
+Presses =key=, which is anything =key-character= accepts. =:modifiers= is a list of
+=:shortcut=, =:shift=, =:control=, =:alt= and =:super=. =:shortcut= is Command on macOS
+and Control on Windows.
+
+** type-text
+#+BEGIN_NOTE Syntax
+~(type-text session text &key id role name within)~
+#+END_NOTE
+Types =text=, one key for each character. A newline is typed as Return. When you name a
+widget, clicks it first to give it the keyboard focus. The new text is added to what the
+field already contains. To replace it, use =set-value=.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(click session &key id role name within)~ | Clicks the middle of the widget. Signals =cannot= when it is disabled. |
+| ~(double-click session &key id role name within)~ | Double-clicks the middle of the widget. |
+| ~(secondary-click session &key id role name within)~ | Right-clicks the middle of the widget, which opens a context menu. |
+| ~(focus session &key id role name within)~ | Clicks the widget to give it the keyboard focus. |
+| ~(select-item session index &key id role name within)~ | Selects the item at =index= in a list box, and scrolls to it first. |
+| ~(wait session)~ | Returns when the app has handled every event. |
+| ~(perform session action)~ | Performs a recorded action. =action= is a property list with =:op=, which is =:click= or =:set-value=, a =:value= for =:set-value=, and the arguments of =find-node=. |
+| ~(perform-actions session actions)~ | Performs each action in order. Returns =nil=, or the message of the first error, where it stops. |
+| ~(key-character key)~ | Returns the character for a key. =key= is a character or a name in any case, such as =:return=, ="Backspace"=, ="ArrowLeft"= or =:page-down=. |
+
+* Conditions
+| Condition        | Parent          | Signaled when                                             |
+|------------------+-----------------+-----------------------------------------------------------|
+| =machine-error=  | =error=         | Never directly. It is the parent of the others            |
+| =no-such-node=   | =machine-error= | No widget matches                                         |
+| =ambiguous-node= | =machine-error= | More than one widget matches                              |
+| =cannot=         | =machine-error= | The widget can't do that, for example because it is disabled |
+
+~(machine-error-message condition)~ returns the message, a string.
+
+* The MCP server
+These names are in the package =almighty-bolt/mcp=, from the system with the same name.
+
+** start-mcp-server
+#+BEGIN_NOTE Syntax
+~(start-mcp-server &key (port 0) session-function (announce t))~
+#+END_NOTE
+Starts an MCP server for the open window and returns an =mcp-server=. The server listens
+on =127.0.0.1= and doesn't ask for a password, so any program on the same machine can
+connect. Signals an error when a server is already running.
+
+| Argument | Meaning | Default |
+|---+---+---|
+| =:port= | The port. =0= chooses a free one | =0= |
+| =:session-function= | A function that returns the session to use. The server calls it for each tool call | =open-session= |
+| =:announce= | Whether to print the port when the server starts | =t= |
+
+For a client that starts its servers as programs, use =nc 127.0.0.1 PORT=. On Windows, use
+the repository's script: =sbcl --script scripts/mcp-pipe.lisp PORT=.
+
+** Tools
+| Tool              | What it does                                                     |
+|-------------------+------------------------------------------------------------------|
+| =snapshot=        | Returns the screen as text, one line for each widget             |
+| =click=           | Clicks a widget                                                  |
+| =double_click=    | Double-clicks a widget                                           |
+| =secondary_click= | Right-clicks a widget                                            |
+| =type_text=       | Types text                                                       |
+| =press_key=       | Presses a key, with modifiers                                    |
+| =set_value=       | Gives a widget a value                                           |
+| =scroll=          | Turns the mouse wheel over a widget                              |
+| =wait_idle=       | Returns when the app has handled every event                     |
+| =screenshot=      | Returns the window as a PNG                                      |
+
+** stop-mcp-server
+#+BEGIN_NOTE Syntax
+~(stop-mcp-server &optional server)~
+#+END_NOTE
+Stops =server= and closes its connections. Without an argument, stops the server that
+=start-mcp-server= started last.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~mcp-server~ | The class of a server. |
+| ~(mcp-server-port server)~ | Returns the port it listens on. |
+| ~(outline tree)~ | Returns the text of the =snapshot= tool for =tree=. Each line has a role, name, id, value, state and bounds. |
+| ~(handle-message session-function line)~ | Returns the response to a JSON-RPC message as text, or =nil= for a notification. |
+| ~(base64 octets)~ | Returns =octets= as base64 text. |
+
+* See also
+- [[how-to/test-an-app][How-to: Test an app]].
+- [[explanation/describing-every-frame][Explanation: Describing every frame]].

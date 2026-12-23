@@ -1,0 +1,90 @@
+#+TITLE: What Happens\\to a Request
+#+SUBTITLE: The layers between the network and your function, why they are in that order, and why you can change a site while it runs.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: tutorials/make-a-guestbook reference/apps-and-requests how-to/look-after-a-busy-page
+
+* A function in the middle
+A controller is small. It takes the parts of the path, and returns a list of a status,
+headers and a body. Nearly everything a framework does happens around that call.
+
+In Shiso, as in [[/docs/lack][Lack]], each layer is a function that takes the next one and returns a new
+function. The layers are nested, and a request goes in through all of them and out again:
+
+| Layer        | On the way in                         | On the way out                            |
+|--------------+---------------------------------------+-------------------------------------------|
+| Timing       | Starts the timer                      | Writes to the access log                  |
+| Errors       |                                       | Turns a condition into a page             |
+| Uploads      | Reads the body, up to a limit         | Deletes temporary files                   |
+| Caching      |                                       | Adds the route's cache headers            |
+| Session      | Finds the visitor's session           | Saves it if it changed                    |
+| Language     | Chooses a language                    |                                           |
+| CSRF token   | Refuses a form from another site      |                                           |
+| Transaction  | Begins, for requests that write       | Commits or rolls back                     |
+| Your own     | Runs your middleware                  | Runs your middleware                      |
+| Static files | Serves files under =/static/=         |                                           |
+| Modules      | Finds the route, checks its guard and calls your controller |                                           |
+
+* Why this order
+Each layer can only use what is outside it, so the order is most of the design.
+
+The errors layer is nearly outermost, because any layer inside it can fail, including the
+session, and the visitor should still get a page. Only the timer is further out, so that
+failed requests are timed too.
+
+Uploads come before the CSRF token. The token is in the form, and reading the form means
+reading the body, which could be of any size. So the size limit has to come first.
+
+Caching is outside the session for a less obvious reason. A session sets a cookie. If a CDN
+stored a page with one user's cookie, the next visitor would receive that cookie and be signed
+in as that user. From the outside, the cache layer can see the cookie on the response, and
+prevents caches from storing the page.
+
+* Why a condition is a response
+Deep in a function you find that the record isn't there. In many languages, you
+would return a special value, and every caller would have to pass it on.
+
+In Lisp, you signal a condition. =get-or-404= signals =not-found=, the stack unwinds to the errors
+layer, and the page for 404 is sent. On the way, the transaction rolls back, because the
+work wasn't finished. The functions in between need no code for this.
+
+An unexpected error gives you more options. Start the server with =:debugp :repl= and SLY or
+SLIME connected, and it stops in the debugger before anything unwinds. You inspect the
+variables, compile a fix, and choose =retry-request=. The browser is still
+waiting, and gets the page.
+
+* Why names and not functions
+A route could store the controller's function. It stores the name instead.
+
+When you compile a controller again, you get a new function with the same name. A route
+that stored the old function would call it until you restarted. Looking up a name costs
+almost nothing, and it is why the page changes when you compile.
+
+Applications do the same with modules. An application stores the names of its modules and
+looks them up in a registry for each request. So when you compile =define-module= with a new
+route, the route works immediately.
+
+* Why modules don't know their prefix
+A module's paths begin at =/=. The module doesn't know that it is mounted under =/blog=. Only
+the application does.
+
+That is why you make links from names. =(url "blog:index")= gets the path from the module and
+adds the current prefix. If you mount the module somewhere else, you don't have to change any
+page.
+
+* Limits
+The layers take time, even for a request that needs none of them. Shiso lets you leave some
+out. A module mounted with =:sessions nil= has no session, no sign-in and no CSRF token, which
+is right for images and public feeds.
+
+A program that you can change while it runs can also differ from its source files. If you
+compile a form in the REPL and don't save it, the change is gone at the next start.
+
+* See also
+- [[tutorials/make-a-guestbook][Tutorial: Make a guestbook]].
+- [[reference/apps-and-requests][Reference: Apps and requests]].

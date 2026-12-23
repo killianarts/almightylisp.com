@@ -4,10 +4,12 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Reference
+#+NUMBER: 1
 #+LIBRARY: lack
 #+VERIFIED: Lack 0.3.0, SBCL 2.6.3
 
 * Overview
+
 | Symbol                          | Kind             | System           |
 |---------------------------------+------------------+------------------|
 | =lack:builder=                  | macro            | =lack=           |
@@ -161,5 +163,6 @@ application, as they are written after the keyword in =builder=.
   are not in it.
 
 * See also
-- How-to: Write a middleware, and Build an app from a class.
-- Explanation: Apps, middleware and the env.
+- [[how-to/write-a-middleware][How-to: Write a middleware]], and [[how-to/build-an-app-from-a-class][Build an app
+  from a class]].
+- [[explanation/apps-middleware-and-the-env][Explanation: Apps, middleware and the env]].

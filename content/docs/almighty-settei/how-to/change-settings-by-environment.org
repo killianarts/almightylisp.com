@@ -1,0 +1,153 @@
+#+TITLE: Change Settings\\by Environment
+#+SUBTITLE: Give development, test and production their own values, in the definition or in one file for the whole project, and require a value in the environments that need one.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 1
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: reference/settings-and-loading explanation/where-a-value-comes-from
+
+* Set the environment
+The environment is a setting too, =:settei/environment=, read from
+=SETTEI_ENV=. It is =:development=, =:test= or =:production=:
+
+#+BEGIN_SRC sh
+SETTEI_ENV=production ./my-program
+#+END_SRC
+
+Without the variable, a Lisp started from source is in development, and a
+built program is in production.
+
+* Give each environment a default
+When the module that owns the setting knows what each environment needs, use
+=per-environment=:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :site/debug settei:boolean-setting
+  "Show errors in the browser."
+  :default (settei:per-environment :development t :otherwise nil))
+
+(loop for environment in '(:development :test :production)
+      do (settei:load-settings :environment environment :dotenv nil)
+      collect (settei:setting :site/debug))
+#+END_SRC
+
+#+RESULTS:
+(T NIL NIL)
+
+* Configure the whole project in one form
+When the values belong to the project, write a =configure= form. A group is a
+module's name and its settings' short names:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :server/host settei:string-setting
+  "The address to listen on."
+  :default "127.0.0.1")
+
+(settei:define-setting :server/port settei:integer-setting
+  "The port to listen on."
+  :default 5000)
+
+(settei:configure
+  (:server :host (settei:per-environment :production "0.0.0.0")
+           :port 8000))
+
+(loop for environment in '(:development :production)
+      do (settei:load-settings :environment environment :dotenv nil)
+      collect (list (settei:setting :server/host)
+                    (settei:setting :server/port)))
+#+END_SRC
+
+#+RESULTS:
+(("127.0.0.1" 8000) ("0.0.0.0" 8000))
+
+In development the form gives no host, so the setting's own default is used.
+The form may be loaded before the modules whose settings it names.
+
+* Require a value in production
+=:required-in= takes an environment or a list of them:
+
+#+BEGIN_SRC lisp :results error
+(settei:define-setting :mail/from settei:string-setting
+  "The address the site's mail comes from."
+  :required-in :production)
+
+(settei:load-settings :environment :production :dotenv nil)
+#+END_SRC
+
+#+RESULTS:
+SETTINGS-INVALID:
+1 setting is wrong for production:
+ 
+  :mail/from  is required in production, and not set (MAIL_FROM)
+
+In development the same setting is =nil=, and no condition is signaled.
+
+* Branch on the environment
+To run different code, test the environment with =development-p=, =test-p= or =production-p=:
+
+#+BEGIN_SRC lisp
+(settei:load-settings :environment :test :dotenv nil)
+
+(list (settei:current-environment) (settei:test-p) (settei:production-p))
+#+END_SRC
+
+#+RESULTS:
+(:TEST T NIL)
+
+Prefer a setting to a branch. A setting can be changed on one machine without
+changing the code.
+
+* What goes wrong
+** The .env file is ignored outside development
+Only the environment setting is read from the file everywhere. The rest are
+read from it only in the environments listed in =*dotenv-environments*=:
+
+#+BEGIN_SRC lisp
+(settei:load-settings :environment :test
+                      :dotenv '(("SERVER_PORT" . "9999")))
+
+(list settei:*dotenv-environments* (settei:setting :server/port))
+#+END_SRC
+
+#+RESULTS:
+((:DEVELOPMENT) 8000)
+
+Add =:test= to that list if your tests should read the file.
+
+** A path is computed on the build machine
+=configure= evaluates its values when the file loads. In a built program, that
+happened on the machine that built it. Give a function instead. It is called when
+the settings are loaded:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :site/data settei:pathname-setting
+  "Where the site keeps its files.")
+
+(settei:configure
+  :site/data (lambda (configuration)
+               (declare (ignore configuration))
+               (merge-pathnames "site-data/" (user-homedir-pathname))))
+#+END_SRC
+
+** A name in configure is misspelled
+=configure= accepts any name, because the settings may be defined later.
+=load-settings= reports the ones that don't exist:
+
+#+BEGIN_SRC lisp :results error
+(settei:configure :server/prot 80)
+
+(settei:load-settings :environment :development :dotenv nil)
+#+END_SRC
+
+#+RESULTS:
+SETTINGS-INVALID:
+1 setting is wrong for development:
+ 
+  :server/prot  is configured, but there is no such setting: is it misspelt, or is its module not loaded?
+
+* See also
+- [[reference/settings-and-loading][Reference: Settings and loading]] lists every option of =define-setting=.
+- [[explanation/where-a-value-comes-from][Explanation: Where a value comes from]].

@@ -1,0 +1,150 @@
+#+CODE: SH
+#+TITLE: shiso
+#+PROJECT: 1
+#+HEADLINE: The Whole\\Web Site
+#+SUBTITLE: A web framework in the spirit of Django: modules, models, forms, an admin, accounts and live pages, in a Lisp program that you can change while it runs.
+#+SUMMARY: A full web framework for Common Lisp with models, forms, an admin, accounts, caching and server-sent events. It runs this site.
+#+VERSION: 1.0.0
+#+STATUS: In use, and growing
+#+PLATFORMS: SBCL on macOS and Linux
+#+NEEDS: vend, make, SQLite
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/shiso
+#+ROADMAP: https://github.com/killianarts/shiso/blob/master/ROADMAP.md
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+
+* What it is
+Shiso is for web sites that have a database and users who sign in. It includes the
+parts that such a site needs, and they work together: a form takes its fields from a
+model, the admin builds its pages from the form, and only staff accounts can open the
+admin.
+
+A site is made of /modules/. Each has its own routes, models and files, and an
+application mounts them under the paths that you choose. The page you are reading comes
+from this site's magazine module, and the book is a module beside it.
+
+You write HTML with [[/projects/almighty-html][almighty-html]], configure it with [[/projects/almighty-settei][almighty-settei]], and send mail with
+[[/projects/almighty-email][almighty-email]] and [[/projects/almighty-smtp][almighty-smtp]]. Shiso runs on [[/docs/lack][Lack]], so you can use any Lack middleware.
+
+* Install
+Shiso has a command that makes new projects. It is built with [[https://github.com/fosskers/vend][vend]] and =make=:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/shiso
+cd shiso
+make && make install
+#+END_SRC
+
+This puts =shiso= in =~/.local/bin= and the source in =~/common-lisp/shiso=. Then create
+a project and download its dependencies:
+
+#+BEGIN_SRC sh
+shiso new-application hello
+cd hello
+vend get
+#+END_SRC
+
+To use Shiso in a Lisp that already finds its dependencies, load the system
+="shiso"=.
+
+* At a glance
+A site with one page:
+
+# RUN: (shiso:configure (:database :name ":memory:"))
+#+BEGIN_SRC lisp
+(defpackage :hello
+  (:use :cl)
+  (:local-nicknames (:s :shiso)))
+
+(in-package :hello)
+
+(defun greet (name)
+  (s:http-response (format nil "Hello, ~a!" name)))
+
+(s:define-module greetings
+  (:urls (:GET "/hello/:name" #'greet "greet")))
+
+(s:define-application app ()
+  (:modules ("" greetings)))
+
+(s:start app :port 8080)
+#+END_SRC
+
+# RUN: (load "visitor.lisp")
+# RUN: (assert (string= "Hello, Ada!" (cl-user::curl "/hello/Ada")))
+# RUN: (s:stop)
+
+Compile =greet= again, and the next request uses the new one.
+
+* Key features
+- *Models.* Define a model once for SQLite, PostgreSQL or MySQL, with a label,
+  validators and choices for each field. Mito stores the records.
+- *Forms.* A changeset checks what the user submitted, keeps it to show again, and
+  saves only the fields that you named.
+- *An admin.* One form for each model gives you lists with search and filters, and pages
+  for editing.
+- *Accounts.* Sign-up, sign-in, sessions, guards for pages and limits on failed sign-ins
+  are included.
+- *Live pages.* Send server-sent events, with helpers for Datastar and HTMX.
+- *Caching.* Name policies for browsers and CDNs, and purge Cloudflare when a record is
+  saved.
+- *Mail.* A queue retries messages that couldn't be sent.
+- *Other parts of a site.* Uploads, translations with Fluent, sitemaps, rate limits and
+  error pages are included.
+- *Live reloading.* Compile a function in SLY or SLIME, and the browser reloads the page.
+- *Security by default.* Every request that changes data needs the session's CSRF token,
+  and almighty-html escapes text.
+
+Its limits: Shiso is tested on SBCL. A changeset checks and describes the fields, and you
+write the HTML of the form. Renaming a field drops its old column, so read the output of
+=migrate --dry-run= first. Rate limits, limits on failed sign-ins, sessions that expire,
+and the settings for proxies, allowed hosts and secure cookies came after 1.0.0 was
+tagged and are in the repository.
+
+* Roadmap
+The [[https://github.com/killianarts/shiso/blob/master/ROADMAP.md][roadmap]] is in the repository. In short:
+
+- *Near term.* Security headers, signed tokens and links, account recovery and
+  verification, and pagination.
+- *Medium term.* Background tasks, tools for tests, more features for the admin, uploads
+  on S3, feeds, and commands for a shell and for deploying.
+- *Long term.* A key-value cache, permissions, more ways to sign in, metrics, and
+  resized images.
+
+It also lists what isn't planned, such as a template language.
+
+* Beside other Common Lisp libraries
+
+| Library     | What it is                                | Database            | Forms and admin   | Runs on                      |
+|-------------+-------------------------------------------+---------------------+-------------------+------------------------------|
+| shiso       | A full framework                          | Mito, with migrations | Both            | Hunchentoot or Woo           |
+| Caveman2    | A light framework on ningle               | CL-DBI, in its project skeleton | Your choice | Any server Clack has |
+| Radiance    | An environment for many applications      | An interface with several implementations | Interfaces, and an admin panel | Hunchentoot and others |
+| Snooze      | Routes as generic functions               | Your choice         | Your choice       | Several, including Hunchentoot and Clack |
+| Hunchentoot | A web server, with handlers               | Your choice         | Your choice       | Itself                       |
+
+- Choose *Hunchentoot*, alone or under [[/docs/lack][Lack]], for a few pages, or when you want to
+  pick every part.
+- Choose *Snooze* for a REST service. A route is a generic function, and its methods
+  specialize on HTTP methods and content types.
+- Choose *Caveman2* for a small, familiar framework whose parts you can replace.
+- Choose *Radiance* to host several applications in one place, with shared
+  services behind interfaces.
+- Choose *shiso* when you want accounts, forms and an admin from the first day.
+
+* Beside other languages
+
+| Framework        | Models and migrations   | Admin          | Live pages             | Changing code while it runs    |
+|------------------+-------------------------+----------------+------------------------+--------------------------------|
+| shiso            | Mito, with =migrate=    | Built in       | Server-sent events     | One function at a time         |
+| Django (Python)  | Its ORM and migrations  | Built in       | With Channels          | The server restarts            |
+| Rails (Ruby)     | Active Record           | From gems      | Turbo and Action Cable | Classes are loaded again       |
+| Phoenix (Elixir) | Ecto                    | From packages  | LiveView               | Modules are compiled again     |
+
+Django is the most similar. If you know it, a module is an app, =define-model= is
+=models.Model=, a changeset is a =ModelForm=, and =define-admin= is =ModelAdmin=. The
+name /changeset/ is Ecto's, from Phoenix.
+
+Those three have had many years to grow, and have many packages and large communities.
+Shiso gives you Lisp. The site you are building is in your REPL: call a controller,
+inspect a record, compile a fix, and continue from the same place.

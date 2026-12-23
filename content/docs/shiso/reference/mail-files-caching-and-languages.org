@@ -1,0 +1,370 @@
+#+TITLE: Mail, Files, Caching\\and Languages
+#+SUBTITLE: Sending mail, uploads and where they are kept, cache policies and CDNs, translation, and site maps.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 6
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: how-to/look-after-a-busy-page reference/settings
+
+* Mail
+The names in this section are in the package =shiso/mail=. The package =shiso= exports them too, except =call-with-mail-after-commit=, =open-smtp-connection= and =written-message=.
+
+It uses [[/projects/almighty-email][almighty-email]] and [[/projects/almighty-smtp][almighty-smtp]].
+
+** send-mail
+#+BEGIN_NOTE Syntax
+~(send-mail &key from to cc bcc reply-to subject text html headers attachments fail-silently)~
+#+END_NOTE
+Builds an email and sends it. Returns 1 when it was sent or queued.
+
+| Option | Meaning |
+|---+---|
+| =:from= | The sender. The default is the setting =:email/default-from= |
+| =:to=, =:cc=, =:bcc=, =:reply-to= | An address, or a list of addresses. Other recipients can't see the =:bcc= addresses |
+| =:subject= | The subject |
+| =:text=, =:html= | The message as text, as HTML or both |
+| =:headers= | More headers, as =(name . value)= pairs |
+| =:attachments= | A list of pathnames |
+| =:fail-silently= | True to log a failure and not signal it |
+
+An address is a string, such as ="taro@example.jp"= or ="Yamada Taro <taro@example.jp>"=.
+
+** make-email, send-email
+#+BEGIN_NOTE Syntax
+~(make-email &key from to cc bcc reply-to subject text html headers attachments)~
+
+~(send-email messages &key fail-silently)~
+#+END_NOTE
+=make-email= returns a message without sending it. =send-email= sends one message or a list of them.
+
+** Backends
+The setting =:email/backend= decides where email goes. To use another one in part of your code, bind
+=*mail-backend*= to an instance.
+
+| Setting     | Class                  | Where email goes                                               |
+|-------------+------------------------+----------------------------------------------------------------|
+| =:console=  | =console-mail-backend= | To the REPL. The default in development                        |
+| =:file=     | =file-mail-backend=    | To a file for each message                                     |
+| =:memory=   | =memory-mail-backend=  | To a list for tests, which =outbox= returns. The default in tests |
+| =:smtp=     | =smtp-mail-backend=    | To a mail server, while the caller waits                       |
+| =:queue=    | =queued-mail-backend=  | To a queue that sends it to the server and retries. The default in production |
+
+| Name | Description |
+|------+-------------|
+| ~mail-backend~ | The base class of backends. |
+| ~(send-messages backend messages)~ | Sends a list of messages. Define a method on it for a backend of your own. |
+| ~(register-mail-backend name class-name)~ | Makes =name= a value of =:email/backend=. |
+| ~(current-mail-backend)~ | Returns the backend in use. |
+| ~*mail-backend*~ | A backend to use in place of the setting's, or =nil=. |
+| ~(outbox)~ | Returns the messages that the memory backend received, oldest first. |
+| ~(clear-outbox)~ | Empties it. |
+
+** Conditions
+
+| Condition       | Parent       | Signaled when                                                                  |
+|-----------------+--------------+--------------------------------------------------------------------------------|
+| =mail-error=    | =error=      | Email failed. =mail-error-cause= returns the original condition                |
+| =mail-invalid=  | =mail-error= | The message has an invalid address, a line break in a header, or no sender     |
+| =mail-not-sent= | =mail-error= | The message is valid, but the server refused it or couldn't be reached, or the file couldn't be written |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(add-attachment message data &key filename content-type)~ | Attaches octets, a string or a pathname to a message. |
+| ~(add-inline message data &key filename content-type)~ | Adds data, such as an image, for the message's HTML to show. |
+| ~(written-message message)~ | Returns the message as the SMTP backend would send it. |
+| ~(open-smtp-connection)~ | Connects to the server in the settings, and signs in when they name a user. |
+| ~(call-with-mail-after-commit function)~ | Calls =function= and sends its email only if it returns. Shiso uses it around each request that writes. |
+
+* The mail queue
+The names in this section are in the package =shiso/mail-queue=. The package =shiso= exports them too, except =close-mail-queue=.
+
+With the backend =:queue=, =start= starts a thread that sends the queued email.
+
+| Name | Description |
+|------+-------------|
+| ~(mail-queue-counts)~ | Returns the number of messages in each state, a property list with =:pending=, =:sending=, =:sent= and =:failed=. |
+| ~(failed-mail)~ | Returns the messages that couldn't be sent, newest first. Each is a property list with =:id=, =:created-at=, =:recipients=, =:attempts= and =:error=. |
+| ~(retry-failed-mail &optional ids)~ | Queues them again: those with the given ids, or all. |
+| ~(send-queued-mail &key now (limit 100) stop-p)~ | Sends the messages that are due, at most =:limit=. |
+| ~(start-mail-queue)~ | Starts the thread. |
+| ~(stop-mail-queue &key (wait 30))~ | Stops it, and waits up to =:wait= seconds. |
+| ~(mail-queue-running-p)~ | Returns true while the thread is running. |
+| ~(close-mail-queue)~ | Closes the connection to the queue's database. |
+| ~queued-mail-backend~ | The class of the backend =:queue=. |
+
+* Uploads
+The names in this section are in the package =shiso/uploads=. The package =shiso= exports them too, except =call-with-upload-transaction=, =format-file-size=, =generate-key=, =max-request-bytes=, =serve-upload=, =upload-from-parameter=, =valid-key-p= and =wrap-uploads=.
+
+A model field of the type =:file= stores uploads for you. These functions are for other cases.
+
+** request-file
+#+BEGIN_NOTE Syntax
+~(request-file name &optional request)~
+
+~(request-files name &optional request)~
+#+END_NOTE
+Returns the file that the request uploaded in the field =name=, or =nil=. =request-files= returns a list of all of
+them.
+
+** store-upload
+#+BEGIN_NOTE Syntax
+~(store-upload source &key key prefix filename content-type backend)~
+#+END_NOTE
+Stores a file and returns its key, a string that identifies it. =source= is an uploaded file, a binary stream, a
+vector of octets or a pathname. If the request's transaction rolls back, the file is deleted again.
+
+| Option | Meaning |
+|---+---|
+| =:key= | The key, or a function of =source= that returns it. By default, Shiso makes a new one |
+| =:prefix= | The start of the new key |
+| =:filename= | A name to take the extension from, when =source= has none |
+| =:content-type= | The MIME type |
+| =:backend= | A backend to use in place of the setting's |
+
+** file-response
+#+BEGIN_NOTE Syntax
+~(file-response key &key backend content-type disposition filename cache-control)~
+#+END_NOTE
+Returns a response that sends a stored file. Signals the HTTP error 400 for an invalid key and 404 when there is
+no such file.
+
+| Option | Meaning |
+|---+---|
+| =:content-type= | The MIME type. By default, the stored one or the one for the extension |
+| =:disposition= | =:inline= to show the file in the browser, or =:attachment= to download it. By default, types that a browser could run are attachments |
+| =:filename= | The name for the downloaded file |
+| =:cache-control= | The value of the =Cache-Control= header |
+
+** Stored files
+| Name | Description |
+|------+-------------|
+| ~(upload-url key &key backend)~ | Returns the URL of a file: =:uploads/url-prefix= and the key. |
+| ~(upload-pathname key &key backend)~ | Returns its path on disk, or =nil=. |
+| ~(upload-exists-p key &key backend)~ | Returns true when it exists. |
+| ~(open-upload key &key backend)~ | Returns a binary stream of it, or =nil=. |
+| ~(delete-upload key &key backend)~ | Deletes it. |
+| ~(generate-key prefix extension)~ | Returns a new key with the date and random digits. |
+| ~(valid-key-p key)~ | Returns true when a string can be a key. |
+| ~(serve-upload &optional key)~ | The controller that sends stored files. Mount the module =shiso-uploads= to use it. |
+
+** Uploaded files
+| Name | Description |
+|------+-------------|
+| ~uploaded-file~ | The class of uploaded files. |
+| ~(uploaded-file-p value)~ | Returns true for an uploaded file. |
+| ~(uploaded-file-filename file)~ | Returns its name, made safe to use. |
+| ~(uploaded-file-original-filename file)~ | Returns its name as the browser sent it. |
+| ~(uploaded-file-extension file)~ | Returns its extension. |
+| ~(uploaded-file-size file)~ | Returns its size in bytes. |
+| ~(uploaded-file-content-type file)~ | Returns the MIME type that the browser sent. |
+| ~(uploaded-file-sniffed-type file)~ | Returns the MIME type that its first bytes show, or =nil=. |
+| ~(uploaded-file-octets file)~ | Returns its content as a vector. |
+| ~(uploaded-file-stream file)~ | Returns a stream of its content. |
+| ~(copy-uploaded-file file destination)~ | Copies its content to a binary stream or a pathname. |
+| ~(detect-content-type source)~ | Returns the MIME type that the first bytes of a stream or vector show, or =nil=. |
+| ~(empty-upload-p file)~ | Returns true for =nil=, and for a file without a name or content. |
+| ~(upload-from-parameter value)~ | Returns the uploaded file in a request parameter, or =nil=. |
+| ~(make-uploaded-file-from-octets octets &key filename content-type)~ | Returns an uploaded file for tests. |
+| ~(make-uploaded-file-from-stream stream &key filename content-type)~ | Returns one that reads a binary stream. |
+
+** Validators for files
+Use these in the =:validators= of a =:file= field. Each accepts a =:message=.
+
+| Name | Description |
+|------+-------------|
+| ~(max-file-size bytes)~ | Allows files up to this size. |
+| ~(min-file-size bytes)~ | Requires at least this size. |
+| ~(allowed-extensions extensions)~ | Allows only these extensions, such as =("pdf" "txt")=. |
+| ~(allowed-content-types types &key (sniff t))~ | Allows only these MIME types, such as =("application/pdf" "image/*")=. With =:sniff=, checks the first bytes too. |
+| ~(valid-image &key formats)~ | Allows only images. =:formats= is a list from =:jpeg=, =:png=, =:gif=, =:webp= and =:avif=. The default is all of them. |
+
+** Storage backends
+The setting =:uploads/backend= is =:local= for a directory or =:memory= for tests. To store files elsewhere, define
+a subclass of =storage-backend= with methods for the functions whose names begin with =storage-=.
+
+| Name | Description |
+|------+-------------|
+| ~storage-backend~ | The base class. |
+| ~local-storage-backend~ | Stores files in the directory =:uploads/root=. |
+| ~memory-storage-backend~ | Stores files in memory. |
+| ~(storage-save backend source &key key prefix filename content-type)~ | Stores a file and returns its key. |
+| ~(storage-open backend key)~ | Returns a binary stream, or =nil=. |
+| ~(storage-delete backend key)~ | Deletes a file. |
+| ~(storage-exists-p backend key)~ | Returns true when the file exists. |
+| ~(storage-url backend key)~ | Returns its URL. |
+| ~(storage-pathname backend key)~ | Returns its path on disk, or =nil=. |
+| ~(storage-content-type backend key)~ | Returns the stored MIME type, or =nil=. |
+| ~(register-storage-backend name class-name)~ | Makes =name= a value of =:uploads/backend=. |
+| ~*storage-backend*~ | A backend to use in place of the setting's, or =nil=. |
+| ~(current-storage-backend)~ | Returns the backend in use. |
+| ~(memory-storage-keys &optional backend)~ | Returns the keys in the memory backend. |
+| ~(clear-memory-storage &optional backend)~ | Removes every file from it. |
+
+** Conditions and other names
+| Name | Description |
+|------+-------------|
+| ~upload-error~ | The parent of the errors from storing files. |
+| ~upload-invalid-key~ | Signaled for a key that isn't safe as a path. |
+| ~upload-storage-error~ | Signaled when a backend can't read, write or delete a file. |
+| ~(upload-error-cause condition)~ | Returns the original condition. |
+| ~(max-request-bytes)~ | Returns the setting =:uploads/max-request-bytes=. |
+| ~(format-file-size bytes)~ | Returns a size as text, such as ="1.5 KB"=. |
+| ~(wrap-uploads app)~ | The middleware that reads uploads and limits their size. |
+| ~(call-with-upload-transaction function)~ | Calls =function=, and deletes the files it stored if it doesn't return. |
+
+* Cache policies
+The names in this section are in the package =shiso/cache=. The package =shiso= exports them too, except =*cache-policies*=, =cache-headers=, =find-cache-policy=, =mark-response=, =marker-for=, =remove-cache-policy=, =resolve-cache-policy= and =wrap-cache-headers=.
+
+** define-cache-policy
+#+BEGIN_NOTE Syntax
+~(define-cache-policy name policy)~
+#+END_NOTE
+Names a cache policy for the =:cache= option of routes and modules. =policy= is a property list of these keys, or one
+of =:no-store=, =:private= and =:none=. It isn't evaluated.
+
+| Key | Meaning |
+|---+---|
+| =:public=, =:private= | Whether CDNs can store the page, or only the browser. Write it without a value |
+| =:max-age= | How many seconds a browser can use its copy |
+| =:s-maxage= | The same for every shared cache |
+| =:cdn-max-age= | The same for a CDN, in the header =CDN-Cache-Control= |
+| =:stale-while-revalidate= | How many seconds an old copy can be used while a new one is fetched |
+| =:tags= | A list of strings for clearing the page from a CDN, in the header =Cache-Tag= |
+
+#+BEGIN_SRC lisp
+(shiso:define-cache-policy :page
+  (:public :max-age 60 :cdn-max-age 86400 :tags ("magazine")))
+#+END_SRC
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(find-cache-policy name)~ | Returns the policy with that name, or =nil=. |
+| ~(remove-cache-policy name)~ | Removes it. |
+| ~*cache-policies*~ | The table of policies. |
+| ~(resolve-cache-policy spec)~ | Returns the policy that a =:cache= option stands for. |
+| ~(cache-headers policy)~ | Returns the headers for a policy, a property list. |
+| ~(marker-for cache)~ | Returns the mark that =http-response= adds for its =:cache=. |
+| ~(mark-response response label policy)~ | Marks a response with its route's policy, unless it has a mark. |
+| ~(wrap-cache-headers app)~ | The middleware that turns marks into headers. |
+
+* CDNs
+The names in this section are in the package =shiso/cdn=. The package =shiso= exports them too, except =*coalesce-seconds*=, =*http-post-fn*=, =*retry-delays*=, =*sleep-fn*=, =call-with-purge-after-commit=, =cdn-error-body=, =cdn-error-status=, =cdn-purge=, =purge-worker-running-p= and =stop-purge-worker=.
+
+** purge-cdn
+#+BEGIN_NOTE Syntax
+~(purge-cdn &key everything tags urls prefixes wait)~
+#+END_NOTE
+Clears pages from the CDN. When the setting =:cdn/provider= is =:none=, it only writes to the log.
+
+| Option | Meaning |
+|---+---|
+| =:everything= | True to clear every page |
+| =:tags= | Clears the pages with any of these tags |
+| =:urls= | Clears these pages. A path such as ="/works"= is on your own site |
+| =:prefixes= | Clears the pages whose URLs start with any of these |
+| =:wait= | True to send the request immediately and signal =cdn-error= when it fails. By default, a thread sends it after about two seconds, together with others |
+
+In a request that writes to the database, the purge waits until the changes are committed.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~cdn-error~ | The condition signaled when the CDN refuses a purge or can't be reached. |
+| ~(cdn-error-status condition)~ | Returns the status of the CDN's response. |
+| ~(cdn-error-body condition)~ | Returns its body. |
+| ~(cdn-purge provider request)~ | Sends a purge to a provider. Define a method on it for a provider of your own. |
+| ~(purge-worker-running-p)~ | Returns true while the thread that sends purges is running. |
+| ~(stop-purge-worker &key (wait 30))~ | Stops it. |
+| ~(call-with-purge-after-commit function)~ | Calls =function= and sends its purges only if it returns. |
+| ~*coalesce-seconds*~ | How long the thread collects purges before it sends them. |
+| ~*retry-delays*~ | The seconds to wait before each retry when Cloudflare answers 429. |
+| ~*http-post-fn*~ | The function that sends the request. Replace it in tests. |
+| ~*sleep-fn*~ | The function that waits between retries. Replace it in tests. |
+
+* Languages
+The names in this section are in the package =shiso/i18n=. The package =shiso= exports them too, except =*language-cookie-name*=, =best-locale=, =canonicalize-locale=, =fluent-id-p=, =locale-lang=, =parse-accept-language=, =set-language-cookie-header= and =wrap-locale=.
+
+Messages are in [[https://projectfluent.org][Fluent]] files, in the =locale= directory of the project or of a module.
+
+** translate
+#+BEGIN_NOTE Syntax
+~(translate id &key default argument…)~
+#+END_NOTE
+Returns the message =id= in the current language. Tries =*fallback-locale*= when that language doesn't have it, and
+then returns =:default=, or the id. The other keywords are the arguments of the message.
+
+** load-localisations
+#+BEGIN_NOTE Syntax
+~(load-localisations &key root default-locale fallback-locale)~
+#+END_NOTE
+Reads the messages. A later message replaces an earlier one with the same id: Shiso's own are first, then each
+module's, then those in =:root=, a pathname or a list of them. Call it again after you edit a file.
+
+** with-locale
+#+BEGIN_NOTE Syntax
+~(with-locale locale &body body)~
+#+END_NOTE
+Runs =body= in a language, such as =:ja= or ="ja"=.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(current-locale)~ | Returns the current language. |
+| ~(available-locales)~ | Returns the languages that have messages, and the default. |
+| ~*locale*~ | The current language. Bind it with =with-locale=. |
+| ~*default-locale*~ | The language for a request that doesn't choose one. |
+| ~*fallback-locale*~ | The language to use for a missing message. |
+| ~*language-cookie-name*~ | The name of the cookie that stores the user's choice. |
+| ~(locale-html-lang locale)~ | Returns the value for the =lang= attribute, such as ="ja"=. |
+| ~(message-id model-name field-name &optional suffix)~ | Returns the id for a model field's label, such as ="entry-name"=. |
+| ~(ensure-localisations)~ | Reads the messages if they haven't been read. |
+| ~(best-locale env &optional available)~ | Returns the language for a request: from the cookie, then from =Accept-Language=, then the default. |
+| ~(set-language-cookie-header locale)~ | Returns the =Set-Cookie= header that stores a choice. |
+| ~(parse-accept-language header)~ | Returns the languages in the header as =(tag . q)= pairs, best first. |
+| ~(canonicalize-locale locale)~ | Returns a language as a keyword, such as =:en-us=. |
+| ~(locale-lang locale)~ | Returns it without the region, such as =:en=. |
+| ~(fluent-id-p string)~ | Returns true when a string can be a message id. |
+| ~(wrap-locale app)~ | The middleware that chooses the language of a request. |
+
+* Sitemaps
+The names in this section are in the package =shiso/sitemaps=. The package =shiso= exports them too, except =sitemap-origin=.
+
+Mount the module =shiso-sitemaps= to serve =/sitemap.xml=.
+
+** define-sitemap
+#+BEGIN_NOTE Syntax
+~(define-sitemap name &key routes items location lastmod)~
+#+END_NOTE
+Defines a section of the sitemap. Use =:routes= for pages with fixed paths, and the other options for pages made from
+records.
+
+| Option | Meaning |
+|---+---|
+| =:routes= | A list of route names. For a route with parameters, write =("polls:detail" :id 1)=. It isn't evaluated |
+| =:items= | A function that returns the records |
+| =:location= | A function of a record that returns its path |
+| =:lastmod= | A function of a record that returns when it last changed. Optional |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~(list-sitemaps)~ | Returns every section. |
+| ~(find-sitemap name)~ | Returns the section with that name, or =nil=. |
+| ~(remove-sitemap name)~ | Removes it. |
+| ~(register-sitemap sitemap)~ | Adds a section, or replaces the one with the same name. |
+| ~(sitemap-entries sitemap)~ | Returns a list of =(path lastmod)= for its pages. |
+| ~(sitemap-name sitemap)~ | Returns its name. |
+| ~(sitemap-origin)~ | Returns the start of each URL, the setting =:shiso/site-origin=. |
+| ~sitemap~ | The class of sections. |
+| ~sitemap-error~ | The condition signaled when a section can't list its pages. |
+| ~*sitemap-registry*~ | The table of sections. |
+| ~*urls-per-file*~ | The maximum number of URLs in one file. |
+
+* See also
+- [[how-to/look-after-a-busy-page][How-to: Look after a busy page]].
+- [[reference/settings][Reference: Settings]].

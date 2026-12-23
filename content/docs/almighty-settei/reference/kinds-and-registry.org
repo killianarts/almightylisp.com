@@ -1,0 +1,157 @@
+#+TITLE: Kinds and\\the Registry
+#+SUBTITLE: The kinds of setting and the text each one reads, the generic functions that make a new kind, and the objects behind define-setting.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/make-a-setting-of-a-new-kind explanation/where-a-value-comes-from
+
+* Kinds
+
+| Class              | Value                     | Text it reads                                          |
+|--------------------+---------------------------+--------------------------------------------------------|
+| =boolean-setting=  | =t= or =nil=              | true, yes, on, 1, false, no, off or 0, in any case     |
+| =integer-setting=  | An integer                | A decimal integer                                      |
+| =string-setting=   | A string                  | The text itself                                        |
+| =pathname-setting= | A pathname                | A native path                                          |
+| =choice-setting=   | One of its =:options=     | The name of an option, in any case                     |
+| =list-setting=     | A list of strings         | Strings separated by commas, trimmed of spaces         |
+| =setting=          | Anything of its =:type=   | None, unless the type includes strings                 |
+
+For every kind except =boolean-setting=, =nil= means that the setting has no
+value.
+
+* Defining a kind
+A kind is a subclass of =setting= with methods on these generic functions.
+
+** coerce-value
+#+BEGIN_NOTE Syntax
+~(coerce-value setting value configuration)~
+#+END_NOTE
+Generic function. Returns =value= converted to the type that =setting= holds.
+=value= is a string when it comes from the environment, and any object when it
+comes from code. Calls =reject= for a value it can't convert.
+
+** check-value
+#+BEGIN_NOTE Syntax
+~(check-value setting value configuration)~
+#+END_NOTE
+Generic function. Checks a coerced =value=, and calls =reject= to refuse it. The
+method for =setting= runs the setting's =:validator=, so end your own method
+with =call-next-method=.
+
+** render-value
+#+BEGIN_NOTE Syntax
+~(render-value setting value)~
+#+END_NOTE
+Generic function. Returns the human-readable string that =print-settings= shows
+for =value=.
+
+** reject
+#+BEGIN_NOTE Syntax
+~(reject setting value control &rest arguments)~
+#+END_NOTE
+Signals =setting-invalid= for =value=. The message is =control= formatted with
+=arguments=. It completes a sentence that starts with the value, as in "is not
+an integer".
+
+** accept-value
+#+BEGIN_NOTE Syntax
+~(accept-value setting value configuration)~
+#+END_NOTE
+Calls =coerce-value= and then =check-value=. Returns the coerced value.
+
+* Inspecting a setting
+
+| Name | Description |
+|------+-------------|
+| ~(setting-name setting)~ | Returns the name, a keyword. |
+| ~(setting-documentation setting)~ | Returns the documentation string, or =nil=. |
+| ~(setting-label setting)~ | Returns the =:label=, or one made from the name: =:mail/api-key= gives ="Api key"=. |
+| ~(setting-group setting)~ | Returns the =:group=, or the module part of the name. |
+| ~(setting-default setting)~ | Returns the =:default= as it was given. |
+| ~(setting-variables setting)~ | Returns the =:environment= option as a list, or =nil=. |
+| ~(setting-environment-variables setting)~ | Returns the environment variables that set it, in order of precedence. |
+| ~(setting-secret-p setting)~ | Returns true for a secret. |
+| ~(setting-required-in setting)~ | Returns the environments where a value is required, as a list. |
+| ~(setting-validator setting)~ | Returns the =:validator=, or =nil=. |
+| ~(setting-type setting)~ | Returns the =:type=. |
+| ~(setting-minimum setting)~ | Returns the =:minimum= of an =integer-setting=. |
+| ~(setting-maximum setting)~ | Returns the =:maximum= of an =integer-setting=. |
+| ~(setting-options setting)~ | Returns the =:options= of a =choice-setting= as they were given. |
+| ~(setting-choices setting configuration)~ | Returns the options as a list, calling =:options= when it is a function. |
+| ~(per-environment-p object)~ | Returns true for an object made by =per-environment=. |
+| ~(per-environment-values object)~ | Returns its plist of environments and values. |
+
+* The registry
+** find-setting
+#+BEGIN_NOTE Syntax
+~(find-setting name &key (errorp t) (registry *registry*))~
+#+END_NOTE
+Returns the setting called =name=. When there is none, signals
+=setting-unknown=, or returns =nil= if =:errorp= is =nil=.
+
+** list-settings
+#+BEGIN_NOTE Syntax
+~(list-settings &optional (registry *registry*))~
+#+END_NOTE
+Returns every setting, in the order of their first definitions.
+
+** register-setting
+#+BEGIN_NOTE Syntax
+~(register-setting setting &optional (registry *registry*))~
+#+END_NOTE
+Adds =setting= to =registry=, replacing any setting with the same name. Calls
+the functions in =*setting-defined-hooks*=. Returns =setting=.
+
+** make-registry
+#+BEGIN_NOTE Syntax
+~(make-registry &key (builtins t))~
+#+END_NOTE
+Returns a new registry. It holds the built-in settings unless =:builtins= is
+=nil=. To isolate the definitions in a test, bind =*registry*= to a new registry
+and =*configuration*= to =nil=.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~registry~ | The class of a registry: definitions, project values and listeners. |
+| ~*registry*~ | The registry that every function uses by default. |
+| ~(remove-setting name &optional (registry *registry*))~ | Removes the setting. Returns =name=. |
+| ~(remove-builtin-setting name)~ | Leaves the setting out of registries made from then on. |
+| ~(registry-project-values registry)~ | Returns the hash table of names and =configure= values. |
+| ~(registry-listeners registry)~ | Returns the hash table of names and lists of listeners. |
+| ~*setting-defined-hooks*~ | A list of functions called with a setting's name each time one is defined. |
+| ~(known-setting-name-p name)~ | Returns true when the setting is defined, or was seen by the compiler. |
+| ~(note-setting-name name)~ | Records a name at compile time, so that using it doesn't cause a warning. |
+
+* Configurations
+** current-configuration
+#+BEGIN_NOTE Syntax
+~(current-configuration)~
+#+END_NOTE
+Returns the value of =*configuration*=. If no settings are loaded and
+=*default-environment*= is =:development=, calls =load-settings= first. In any
+other environment, signals =settings-not-loaded=.
+
+** copy-configuration
+#+BEGIN_NOTE Syntax
+~(copy-configuration configuration &key notify-p)~
+#+END_NOTE
+Returns an independent copy. =:notify-p= says whether changing the copy calls
+listeners, and defaults to what the original does.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~configuration~ | The class that holds the values of one run, and the source of each. |
+| ~(configuration-default-environment configuration)~ | Returns the environment used when no source sets it. |
+
+* See also
+- [[how-to/make-a-setting-of-a-new-kind][How-to: Make a setting of a new kind]].
+- [[reference/settings-and-loading][Reference: Settings and loading]].

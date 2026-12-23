@@ -1,0 +1,159 @@
+#+TITLE: Addresses,\\Headers and\\Policies
+#+SUBTITLE: Parsing and formatting addresses, the policies that control how a message is written, and the lower-level encoders.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/accept-addresses-from-a-form explanation/how-text-becomes-mail
+
+* Addresses
+** parse-address
+#+BEGIN_NOTE Syntax
+~(parse-address text)~
+#+END_NOTE
+Parses one address and returns an =address=. Accepts =taro@example.jp=,
+=<taro@example.jp>= and =Yamada Taro <taro@example.jp>=. Signals
+=address-invalid= for anything else, including the comments, groups and quoted
+local parts that RFC 5322 allows.
+
+** parse-address-list
+#+BEGIN_NOTE Syntax
+~(parse-address-list text)~
+#+END_NOTE
+Parses addresses separated by commas and returns a list of =address= objects. A
+comma inside double quotes or angle brackets doesn't separate addresses.
+
+** make-address
+#+BEGIN_NOTE Syntax
+~(make-address mailbox &optional display-name)~
+#+END_NOTE
+Returns an =address= for =mailbox=, a string such as =taro@example.jp=. Signals
+=address-invalid= when =mailbox= is malformed, or when =display-name= contains a
+line break or another control character.
+
+** format-address
+#+BEGIN_NOTE Syntax
+~(format-address address &optional (policy *policy*))~
+#+END_NOTE
+Returns =address= as it appears in a header. Quotes or encodes the display name
+when it needs it.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~address~ | The class of an address. |
+| ~(address-display-name address)~ | Returns the display name, or =nil=. |
+| ~(address-local-part address)~ | Returns the part before the =@=. |
+| ~(address-domain address)~ | Returns the part after the =@=. |
+| ~(address-mailbox address)~ | Returns the address without its display name. |
+| ~(ensure-address designator)~ | Returns an =address= unchanged, and parses a string. |
+| ~(ensure-addresses designator)~ | Returns a list of addresses. Accepts =nil=, an =address=, a string of addresses separated by commas, or a list of these. |
+| ~(envelope-mailbox address &optional (policy *policy*))~ | Returns the mailbox to give an SMTP server, with the domain in ASCII unless the policy allows UTF-8. Signals =address-invalid= when the local part has no ASCII form. |
+| ~(address-header-words address &optional (policy *policy*))~ | Returns the address as a list of words for =write-header=. |
+
+* Policies
+A policy says how to write a message.
+
+| Variable            | Line endings | Headers                                     | Use for                      |
+|---------------------+--------------+---------------------------------------------+------------------------------|
+| =*smtp-policy*=     | CRLF         | ASCII, with encoded-words for other text    | Any mail server              |
+| =*smtputf8-policy*= | CRLF         | UTF-8                                       | A server with =SMTPUTF8=     |
+| =*display-policy*=  | LF           | ASCII, with encoded-words for other text    | Files, logs and the REPL     |
+| =*policy*=          |              |                                             | The default for every function. Starts as =*smtp-policy*= |
+
+** make-policy
+#+BEGIN_NOTE Syntax
+~(make-policy &key (line-ending :crlf) (max-line-length 78) utf-8-p)~
+#+END_NOTE
+Returns a new =policy=.
+
+| Argument            | Meaning                                       | Default  |
+|---------------------+-----------------------------------------------+----------|
+| =:line-ending=      | =:crlf= or =:lf=                              | =:crlf=  |
+| =:max-line-length=  | Where header lines fold, from 20 to 998       | =78=     |
+| =:utf-8-p=          | Whether headers may contain UTF-8             | =nil=    |
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~policy~ | The class of a policy. |
+| ~(policy-line-ending policy)~ | Returns =:crlf= or =:lf=. |
+| ~(policy-max-line-length policy)~ | Returns the column where header lines fold. |
+| ~(policy-utf-8-p policy)~ | Returns true when headers may contain UTF-8. |
+| ~(policy-newline policy)~ | Returns the line ending as a string. |
+
+* Headers
+These functions write to a character stream and signal =header-invalid= for a name
+or value that can't be written.
+
+| Name | Description |
+|------+-------------|
+| ~(write-header stream name words policy)~ | Writes a header whose value is a list of words, folded between words. |
+| ~(write-unstructured-header stream name value policy)~ | Writes a header whose value is free text, such as =Subject=. |
+| ~(write-address-header stream name addresses policy)~ | Writes a header that lists addresses. |
+| ~(fold-header name words policy)~ | Returns the text that =write-header= writes, without the final line ending. |
+| ~(unstructured-words value policy)~ | Splits free text into words, encoding the ones that need it. |
+| ~(format-parameter name value policy)~ | Returns a header parameter, such as ~charset=utf-8~. Quotes or encodes the value when needed. |
+| ~(format-date universal-time)~ | Returns an RFC 5322 date in local time, such as ="Mon, 14 Dec 2026 12:31:00 +0900"=. |
+| ~(check-header-name name)~ | Returns =name=, or signals =header-invalid= unless it is printable ASCII without spaces or colons. |
+| ~(check-header-value name value)~ | Returns =value=, or signals =header-invalid= when it contains a line break or a NUL. |
+
+* MIME parts
+** text-part
+#+BEGIN_NOTE Syntax
+~(text-part text subtype policy)~
+#+END_NOTE
+Returns a =text/plain= or =text/html= part, as =subtype= says. Leaves short ASCII
+lines as they are. Encodes other text as quoted-printable or base64, whichever is
+shorter, or leaves it as UTF-8 when the policy allows that.
+
+** binary-part
+#+BEGIN_NOTE Syntax
+~(binary-part octets content-type policy &key parameters disposition filename content-id)~
+#+END_NOTE
+Returns a part that holds =octets= in base64.
+
+| Argument        | Meaning                                                 | Default |
+|-----------------+---------------------------------------------------------+---------|
+| =:parameters=   | Parameters for =Content-Type=, a list of ~(name . value)~ | =nil= |
+| =:disposition=  | ="inline"= or ="attachment"=                            | =nil=   |
+| =:filename=     | The file name                                           | =nil=   |
+| =:content-id=   | The Content-ID, without angle brackets                  | =nil=   |
+
+** multipart
+#+BEGIN_NOTE Syntax
+~(multipart subtype parts)~
+#+END_NOTE
+Returns a part that contains =parts=. Use ="mixed"= for a body with attachments,
+="alternative"= for versions of one text, and ="related"= for HTML with its
+images.
+
+** Other names
+| Name | Description |
+|------+-------------|
+| ~part~ | The class of a MIME part. |
+| ~(part-content-type part)~ | Returns the MIME type. |
+| ~(part-transfer-encoding part)~ | Returns the name of the encoding, or =nil= for a multipart. |
+| ~(part-parts part)~ | Returns the parts inside a multipart. |
+| ~(write-part part stream policy)~ | Writes the headers, an empty line and the body. |
+
+* Encoders
+| Name | Description |
+|------+-------------|
+| ~(encode-base64 octets &key (newline (string #\Newline)) (width 76))~ | Returns =octets= in base64, in lines of =:width= characters. |
+| ~(encode-quoted-printable text &key (newline (string #\Newline)))~ | Returns =text= in UTF-8 and quoted-printable, in lines of at most 76 characters. |
+| ~(encode-words text)~ | Returns =text= as a list of RFC 2047 encoded-words. Never splits a character between two of them. |
+| ~(encoded-word-needed-p word)~ | Returns true when =word= isn't ASCII, or looks like an encoded-word. |
+| ~(encode-parameter-value value)~ | Returns =value= in the RFC 2231 form that non-ASCII file names use. |
+| ~(ascii-p string)~ | Returns true when every character is ASCII. |
+| ~(normalize-newlines string)~ | Replaces every CRLF and every lone CR with an LF. |
+| ~(split-lines string)~ | Returns the lines of =string=, split at any line ending. |
+| ~(utf-8-octets string)~ | Encodes =string= as UTF-8. |
+| ~(random-token &optional (octets 12))~ | Returns random hexadecimal digits, two for each octet, from the operating system's random source. |
+
+* See also
+- [[how-to/accept-addresses-from-a-form][How-to: Accept addresses from a form]].
+- [[reference/messages][Reference: Messages]].

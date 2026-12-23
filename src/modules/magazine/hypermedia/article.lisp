@@ -150,21 +150,20 @@ each note where it is written."
                      (model:section-blocks section)))))
        (render-marks (evenp number))))))
 
-(defun render-toc-strip (article series)
-  "The contents strip that pins to the top of the window while reading. Each
-cell's number carries the count of sections, for layouts that show both."
+(defun render-toc-strip (sections title label &optional stamp)
+  "The contents strip that pins to the top of the window while reading:
+TITLE under LABEL, beside STAMP when there is one, then a cell for each of
+SECTIONS. Each cell's number carries the count of sections, for layouts that
+show both."
   (ah:</>
    (div :class "toc-dock" :aria-hidden "true"
      (nav :class "toc-strip"
        (a :class "toc-article" :href "#top" :tabindex "-1"
-         (when series (render-series-stamp (model:series-code series)))
+         stamp
          (span :class "toc-article-text"
-           (span :class "toc-article-label"
-             (if series
-                 (joined (model:series-code series) (part-fraction article series))
-                 (model:article-code article)))
-           (span :class "toc-article-title" (model:article-title article))))
-       (loop for section in (model:article-sections article)
+           (span :class "toc-article-label" label)
+           (span :class "toc-article-title" title)))
+       (loop for section in sections
              for n from 1
              collect (ah:</>
                       (a :class "toc-cell" :tabindex "-1"
@@ -173,7 +172,7 @@ cell's number carries the count of sections, for layouts that show both."
                         ;; Shown on hover where a cell has no room for it.
                         :title (model:section-title section)
                         (span :class "strip-n"
-                          :data-total (two-digits (length (model:article-sections article)))
+                          :data-total (two-digits (length sections))
                           (two-digits n))
                         (span :class "strip-t" (model:section-title section))
                         (span :class "strip-bar"))))))))
@@ -280,7 +279,14 @@ cell's number carries the count of sections, for layouts that show both."
                   collect (if evolving
                               (render-evolving-piece section)
                               (render-piece section number (length sections))))))
-        (when sections (render-toc-strip article in-series))
+        (when sections
+          (render-toc-strip sections (model:article-title article)
+                            (if in-series
+                                (joined (model:series-code in-series)
+                                        (part-fraction article in-series))
+                                (model:article-code article))
+                            (when in-series
+                              (render-series-stamp (model:series-code in-series)))))
         (if in-series
             (render-series-end article in-series)
             (render-keep-reading article articles series)))))))

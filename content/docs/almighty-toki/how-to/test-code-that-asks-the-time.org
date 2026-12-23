@@ -1,0 +1,84 @@
+#+TITLE: Test Code\\That Asks\\the Time
+#+SUBTITLE: Stop or move the clock, so that a test that depends on the date gives the same result every day.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: reference/durations-and-calendars explanation/moments-and-calendars
+
+* Stop the clock
+This function depends on the current day:
+
+#+BEGIN_SRC lisp
+(defun greeting ()
+  (if (at:weekend? (at:now)) "Have a good rest" "Have a good day"))
+#+END_SRC
+
+=with-frozen-time= sets the time for its body. =now=, =today= and everything
+that uses them see it:
+
+#+BEGIN_SRC lisp
+(list (at:with-frozen-time ((at:toki 2026 3 13)) (greeting))
+      (at:with-frozen-time ((at:toki 2026 3 14)) (greeting)))
+#+END_SRC
+
+#+RESULTS:
+("Have a good day" "Have a good rest")
+
+* Move the clock
+To test what happens later, use =with-time-travel=. =:freeze t= also stops the clock at
+the new time:
+
+#+BEGIN_SRC lisp
+(defun expired-p (made)
+  (at:before? (at:add made :days 30) (at:now)))
+
+(at:with-frozen-time ((at:toki 2026 3 14))
+  (let ((made (at:now)))
+    (list (at:with-time-travel (:days 29 :freeze t) (expired-p made))
+          (at:with-time-travel (:days 31 :freeze t) (expired-p made)))))
+#+END_SRC
+
+#+RESULTS:
+(NIL T)
+
+* Pass the time as an argument
+If a function takes the time as an argument, its test doesn't need a clock:
+
+#+BEGIN_SRC lisp
+(defun due-p (deadline &optional (now (at:now)))
+  (at:after? now deadline))
+
+(due-p (at:toki 2026 3 14) (at:toki 2026 3 15))
+#+END_SRC
+
+#+RESULTS:
+T
+
+* What goes wrong
+** Another thread sees the real time
+The clock is a special variable, bound in one thread. A thread that starts inside the
+body sees the real time:
+
+#+BEGIN_SRC lisp
+(at:with-frozen-time ((at:toki 2000 1 1))
+  (list (at:year (at:now))
+        (> (sb-thread:join-thread
+            (sb-thread:make-thread (lambda () (at:year (at:now)))))
+           2000)))
+#+END_SRC
+
+#+RESULTS:
+(2000 T)
+
+If you test a server through HTTP, bind the clock in the code that handles the request.
+
+** get-universal-time returns the real time
+almighty-toki doesn't change =get-universal-time= or =get-internal-real-time=. The code
+that you test must call =at:now=.
+
+* See also
+- [[reference/durations-and-calendars][Reference: Durations and calendars]].

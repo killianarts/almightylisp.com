@@ -1,0 +1,188 @@
+#+TITLE: Write Your\\First Message
+#+SUBTITLE: Start with one line of text, then add HTML, an image and an attachment, and read what almighty-email writes at each step.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/send-a-message reference/messages explanation/how-text-becomes-mail
+
+* What you will make
+A lunch invitation. It starts as one line of text, and ends with an HTML version,
+an inline image and an attached menu. This tutorial doesn't send anything, so
+experiment as much as you like.
+
+#+BEGIN_SRC lisp :needs "Quicklisp"
+(ql:quickload "almighty-email")
+#+END_SRC
+
+* Make a message
+#+BEGIN_SRC lisp
+(defvar *invitation*
+  (almighty-email:make-message
+   :from "Ada <ada@example.com>"
+   :to "Grace <grace@example.org>"
+   :subject "Lunch on Friday?"
+   :text "Shall we try the new café?"))
+#+END_SRC
+
+An address is a string, with or without a display name.
+
+* Read it
+=write-message= writes the message to a stream. The policy controls the
+format, and =*display-policy*= suits the REPL:
+
+#+BEGIN_SRC lisp :results output
+(defun show (message)
+  (almighty-email:write-message message *standard-output*
+                                :policy almighty-email:*display-policy*))
+
+(show *invitation*)
+#+END_SRC
+
+#+RESULTS:
+Date: Wed, 23 Dec 2026 02:33:03 +0900
+From: Ada <ada@example.com>
+To: Grace <grace@example.org>
+Subject: Lunch on Friday?
+Message-ID: <4b70c63219bf71d444f36d6625b5b75f@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+ 
+Shall we try the new caf=C3=A9?
+
+You supplied four values. almighty-email added the date, a unique ID, and headers
+that describe the encoding. The é in the body isn't ASCII, so it is encoded as
+~=C3=A9~. The recipient's mail program decodes it.
+
+* Add an HTML version
+Each argument of =make-message= has an accessor. Set the HTML:
+
+#+BEGIN_SRC lisp :results output
+(setf (almighty-email:message-html *invitation*)
+      "<p>Shall we try the <b>new café</b>?</p>")
+
+(show *invitation*)
+#+END_SRC
+
+#+RESULTS:
+Date: Wed, 23 Dec 2026 02:33:03 +0900
+From: Ada <ada@example.com>
+To: Grace <grace@example.org>
+Subject: Lunch on Friday?
+Message-ID: <4b70c63219bf71d444f36d6625b5b75f@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_d280df1c101834512a9754fe"
+ 
+--=_d280df1c101834512a9754fe
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+ 
+Shall we try the new caf=C3=A9?
+--=_d280df1c101834512a9754fe
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+ 
+<p>Shall we try the <b>new caf=C3=A9</b>?</p>
+--=_d280df1c101834512a9754fe--
+
+Now there are two bodies, with a boundary between them. The type
+=multipart/alternative= means that they are versions of the same message. The
+recipient's mail program displays the richest version it supports. Keep the text
+version for users and programs that don't display HTML.
+
+* Add an inline image
+=add-inline= takes a pathname or octets, and returns an ID. The HTML refers to the
+image by that ID. These eight octets stand in for a real image:
+
+#+BEGIN_SRC lisp :results output
+(let ((id (almighty-email:add-inline
+           *invitation*
+           (coerce #(137 80 78 71 13 10 26 10) '(vector (unsigned-byte 8)))
+           :filename "cafe.png")))
+  (setf (almighty-email:message-html *invitation*)
+        (format nil "<p>Shall we?</p><img src=\"cid:~a\" alt=\"The café\">" id)))
+
+(show *invitation*)
+#+END_SRC
+
+#+RESULTS:
+Date: Wed, 23 Dec 2026 02:33:03 +0900
+From: Ada <ada@example.com>
+To: Grace <grace@example.org>
+Subject: Lunch on Friday?
+Message-ID: <4b70c63219bf71d444f36d6625b5b75f@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_2b0ad34abc13c5c184ce1a38"
+ 
+--=_2b0ad34abc13c5c184ce1a38
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+ 
+Shall we try the new caf=C3=A9?
+--=_2b0ad34abc13c5c184ce1a38
+Content-Type: multipart/related; boundary="=_07f7e684f3d6fbfa7fedaac7"
+ 
+--=_07f7e684f3d6fbfa7fedaac7
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+ 
+<p>Shall we?</p><img src=3D"cid:f57f1e1c20814ef91e04d026@example.com" alt=
+=3D"The caf=C3=A9">
+--=_07f7e684f3d6fbfa7fedaac7
+Content-Type: image/png; name=cafe.png
+Content-Transfer-Encoding: base64
+Content-Disposition: inline; filename=cafe.png
+Content-ID: <f57f1e1c20814ef91e04d026@example.com>
+ 
+iVBORw0KGgo=
+--=_07f7e684f3d6fbfa7fedaac7--
+--=_2b0ad34abc13c5c184ce1a38--
+
+The HTML and its image are now in their own =multipart/related= part. The image's
+type, =image/png=, was guessed from its file name.
+
+* Attach a file
+=add-attachment= adds a file that the recipient can open or save. It takes a
+pathname, octets or, as here, a string:
+
+#+BEGIN_SRC lisp
+(almighty-email:add-attachment *invitation*
+                               (format nil "Soup~%Bread~%Tea~%")
+                               :filename "menu.txt")
+
+(mapcar #'almighty-email:attachment-filename
+        (almighty-email:message-attachments *invitation*))
+#+END_SRC
+
+#+RESULTS:
+("menu.txt")
+
+* Try to inject a header
+Suppose the subject comes from a web form, and an attacker submits a line break
+followed by another header:
+
+#+BEGIN_SRC lisp :results error
+(almighty-email:make-message
+ :from "ada@example.com" :to "grace@example.org"
+ :subject (format nil "Hello~%Bcc: everyone@example.net"))
+#+END_SRC
+
+#+RESULTS:
+HEADER-INVALID:
+Invalid Subject header: the value contains a line break
+
+almighty-email signals an error and doesn't make the message.
+
+* What you have learned
+You made a message, displayed it, added an HTML body, an inline image and an
+attachment, and saw header injection refused.
+
+From here:
+
+- [[how-to/send-a-message][How-to: Send a message]] sends it.
+- [[how-to/show-images-in-html][How-to: Show images in HTML]] uses real files.
+- [[explanation/how-text-becomes-mail][Explanation: How text becomes mail]] explains the parts you saw.

@@ -1,0 +1,94 @@
+#+TITLE: Describing\\Every Frame
+#+SUBTITLE: Why there are no widget objects, where the state is kept, and how a window that is described again in every frame can use no processor time when it is idle.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: tutorials/make-a-to-do-list reference/apps-and-windows
+
+* The problem of synchronized copies
+In most toolkits a button is an object. You make it, put it in a window, and tell
+it what to do when it is pressed. A label that shows a number is an object too,
+and it has a copy of the number. When the number changes, your code has to update the
+label.
+
+One label is easy. In a real program the same fact is shown in a list, a title and
+a badge, and is changed from a menu, a key and the network. In every
+combination, your code can miss an update. A large part of the work on such programs is
+keeping the copies synchronized.
+
+Immediate mode has only one copy. You don't change the window. Your function describes
+it from the current data, so the two can't disagree.
+
+* What a frame is
+When something happens, almighty-bolt calls your function. As it runs, each widget
+adds itself to a description of the screen, and returns what just happened to
+it. When the function is done, the description is laid out and drawn.
+
+So =(when (bolt:button "Count" :id :count-button) (incf count))= has two effects. It
+says there is a button here, and it asks whether that button was pressed. The code
+that reacts is where the button is, and it can see the same variables.
+
+* Where the rest of the state is kept
+Some state belongs to the window and not to your program: the position of the caret, the
+scroll position of a list, the field that has the keyboard focus. You don't want to
+manage those yourself. almighty-bolt keeps them from one frame to the next, under the
+widget's =:id=.
+
+That is why every widget must have one. Position isn't enough. If a line appears
+above a field while you type, the field is now third and not second, and your
+caret should stay in it. In a list, take the id from the item itself, so that
+the state follows the item when the list is sorted.
+
+This gives a clean division. Your program's data is in =session-let=, in plain variables.
+The library manages the state of the interaction.
+
+* Why it doesn't drain the battery
+The usual objection to immediate mode is the cost. If the program describes everything
+sixty times a second, the processor is never idle.
+
+That is true of a game, which draws frames continuously. In almighty-bolt, a frame needs a
+cause: a key, the pointer, or a change made at the REPL. If nothing
+happens, your function isn't called. An animation has to ask for its next frame,
+with =ask-for-frame=, and when it stops asking, the window is idle again.
+
+When a frame does run, most of it is the same as the last. If nothing that affects
+sizes has changed, the layout is used again. If nothing that is drawn has changed,
+nothing is drawn.
+
+* What a Lisp adds
+Compile a function in a running Lisp, and the next call uses the new one. In
+immediate mode the function is called for every frame, so the next frame is already
+the new program. It takes both an
+immediate mode library and a language that can redefine functions while they run.
+
+There is one difficulty. The outer function, which creates your variables, has to run
+again to use new code, and that would reset them. =session-let= solves this. It stores each
+variable by name, so a new version of your app finds the old values. If you edit a
+variable's initial value, that variable starts over, because you just specified what it
+should be.
+
+* One tree for screen readers, tests and agents
+A description of the screen is useful for more than drawing. It says that there
+is a button, what it is called, whether it can be pressed and where it is. That is
+what a screen reader needs. It is what a test needs, and an agent.
+
+In almighty-bolt they all read the same tree, made from the frame that was drawn.
+A test that presses "Save" is finding it in the way VoiceOver does. If the
+test can't find the button by its name, neither can someone who uses a screen reader.
+
+* Limits
+Some layouts are harder to write, because a function that runs from top to bottom doesn't
+know at the top what it will calculate at the bottom. =build-again= handles that case. It
+runs the frame a second time.
+
+Your function also runs often, so it must be fast. Read files and call servers in another
+thread, and store the result in a variable. If a frame takes one second, the window freezes
+for one second.
+
+* See also
+- [[tutorials/make-a-to-do-list][Tutorial: Make a to-do list]].
+- [[how-to/test-an-app][How-to: Test an app]].

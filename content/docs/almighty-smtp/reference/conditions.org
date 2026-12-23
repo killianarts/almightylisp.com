@@ -1,0 +1,75 @@
+#+TITLE: Conditions\\and Replies
+#+SUBTITLE: Every error that sending can signal, what each condition holds, and how to read a server's reply.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/find-out-who-was-refused explanation/what-happens-when-you-send
+
+* Conditions
+Every condition is a subclass of =smtp-error=, so one handler can catch them
+all.
+
+| Condition                 | Parent                  | Signaled when                                                |
+|---------------------------+-------------------------+--------------------------------------------------------------|
+| =smtp-error=              | =error=                 | Never directly. It is the parent of the others               |
+| =smtp-connection-error=   | =smtp-error=            | The connection fails, or the server closes it                |
+| =smtp-timeout=            | =smtp-connection-error= | The server doesn't answer within the timeout                 |
+| =smtp-tls-error=          | =smtp-error=            | The TLS handshake fails, or the certificate isn't trusted    |
+| =smtp-protocol-error=     | =smtp-error=            | The server sends something that isn't an SMTP reply          |
+| =smtp-reply-error=        | =smtp-error=            | The server refuses a command                                 |
+| =sender-refused=          | =smtp-reply-error=      | The server refuses the envelope sender                       |
+| =recipients-refused=      | =smtp-reply-error=      | The server refuses every recipient                           |
+| =message-refused=         | =smtp-reply-error=      | The server refuses the message itself                        |
+| =authentication-failed=   | =smtp-reply-error=      | The server rejects the credentials                           |
+| =starttls-unsupported=    | =smtp-error=            | =:security= is =:starttls= and the server doesn't offer it   |
+| =insecure-authentication= | =smtp-error=            | Credentials would be sent without TLS                        |
+| =mechanism-unsupported=   | =smtp-error=            | The client and the server share no login mechanism           |
+| =extension-unsupported=   | =smtp-error=            | The message needs =SMTPUTF8= or =8BITMIME=, and the server doesn't offer it |
+| =message-too-large=       | =smtp-error=            | The message is larger than the server's =SIZE= limit         |
+| =invalid-address=         | =smtp-error=            | An envelope address is malformed, or there are no recipients |
+
+* Condition readers
+
+| Name | Description |
+|------+-------------|
+| ~(smtp-error-host condition)~ | Returns the host, or =nil=. |
+| ~(smtp-connection-error-cause condition)~ | Returns the underlying condition or a message, or =nil=. |
+| ~(smtp-tls-error-cause condition)~ | Returns the underlying condition, or =nil=. |
+| ~(smtp-protocol-error-text condition)~ | Returns the text the server sent. |
+| ~(smtp-reply-error-command condition)~ | Returns the refused command, or =nil= for a refused connection. |
+| ~(smtp-reply-error-reply condition)~ | Returns the server's =reply=. |
+| ~(recipients-refused-recipients condition)~ | Returns a list of ~(address . reply)~. |
+| ~(mechanism-unsupported-mechanism condition)~ | Returns the requested mechanism, or =nil=. |
+| ~(mechanism-unsupported-offered condition)~ | Returns the names of the mechanisms the server offers. |
+| ~(extension-unsupported-extension condition)~ | Returns the name of the extension. |
+| ~(message-too-large-size condition)~ | Returns the size of the message in octets. |
+| ~(message-too-large-limit condition)~ | Returns the server's limit in octets. |
+| ~(invalid-address-address condition)~ | Returns the address. |
+| ~(invalid-address-reason condition)~ | Returns what is wrong with it, a string. |
+
+* Restarts
+
+| Name | Description |
+|------+-------------|
+| ~authenticate-anyway~ | Available for =insecure-authentication=. Sends the credentials without TLS. |
+
+* Replies
+A =reply= holds a three-digit code and one or more lines of text.
+
+| Name | Description |
+|------+-------------|
+| ~reply~ | The class of a server reply. |
+| ~(make-reply code lines)~ | Returns a new =reply=. |
+| ~(reply-code reply)~ | Returns the code, an integer. |
+| ~(reply-class reply)~ | Returns the first digit of the code: 2 is success, 3 asks for more input, 4 is a temporary failure and 5 is a permanent one. |
+| ~(reply-lines reply)~ | Returns the text as a list of lines. |
+| ~(reply-text reply)~ | Returns the text as one string, with newlines between lines. |
+| ~(positive-reply-p reply)~ | Returns true when the code starts with 2 or 3. |
+
+* See also
+- [[how-to/find-out-who-was-refused][How-to: Find out who was refused]].
+- [[reference/connections-and-sending][Reference: Connections and sending]].

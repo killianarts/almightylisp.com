@@ -1,0 +1,149 @@
+#+CODE: BT
+#+TITLE: almighty-bolt
+#+PROJECT: 2
+#+HEADLINE: A Window\\Is a Function
+#+SUBTITLE: Build desktop applications for macOS and Windows as one function that describes the screen. Compile it again, and the open window updates and keeps its state.
+#+SUMMARY: An immediate mode GUI library for Common Lisp, drawn on the GPU, with live reloading, screen reader support, an inspector and an MCP server.
+#+VERSION: 0.3.0
+#+STATUS: In active development
+#+PLATFORMS: macOS, Windows 11
+#+NEEDS: SBCL, cffi, a GPU
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-bolt
+#+ROADMAP: https://github.com/killianarts/almighty-bolt/blob/master/docs/roadmap.md
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+
+* What it is
+In almighty-bolt a program describes its whole window, every frame, by calling
+functions: a row, a label, a button. There are no widget objects to create,
+connect and synchronize with your data. Your data is in ordinary variables, and
+your function draws the window from them.
+
+This is called /immediate mode/. It is common in game tools. almighty-bolt uses it
+for desktop applications: text fields support input methods, screen readers can read
+every widget, and a window uses no processor time while nothing changes.
+
+* Install
+Clone it and fetch its Lisp dependencies with [[https://github.com/fosskers/vend][vend]]:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-bolt
+cd almighty-bolt
+make deps
+#+END_SRC
+
+Point ASDF at the folder, so that it finds the fetched libraries as well, and
+load it:
+
+#+BEGIN_SRC lisp :needs "a clone of the repository"
+(asdf:initialize-source-registry
+ '(:source-registry (:tree "/path/to/almighty-bolt/") :inherit-configuration))
+
+(asdf:load-system "almighty-bolt")
+#+END_SRC
+
+=make deps= runs =vend get=, which downloads the dependencies into the folder
+=vendored/=. =vend= hasn't been tested on Windows. If you are on Windows, run
+=make deps= on a Mac or Linux and copy the whole folder, including =vendored/=, to
+the Windows machine.
+
+* At a glance
+A whole application:
+
+# RUN: (load "windowless.lisp")
+#+BEGIN_SRC lisp :needs "a window"
+(defpackage :counter
+  (:use :cl)
+  (:local-nicknames (:bolt :almighty-bolt)))
+
+(in-package :counter)
+
+(defun make-counter ()
+  (bolt:session-let ((count 0))
+    (lambda ()
+      (bolt:padding (:all 24)
+        (bolt:row (:gap 16 :cross-align :center)
+          (bolt:label (princ-to-string count) :id :count :size 32)
+          (when (bolt:button "Count" :id :count-button)
+            (incf count)))))))
+
+(bolt:open-app 'make-counter :title "Counter" :width 360 :height 160)
+#+END_SRC
+
+=button= returns true in the frame it is clicked. Change a label and
+compile =make-counter=, and the open window shows the new label and keeps the count.
+
+* Key features
+- *Live reloading.* Compiling your function updates the open window. =session-let=
+  keeps your variables.
+- *Idle windows.* A window draws nothing while nothing changes.
+- *Widgets.* Text, choices, lists, trees, menus, dialogs, code and images, with rows,
+  columns, grids, splits and docks to arrange them.
+- *Text input.* Undo, the clipboard, and Japanese, Chinese and Korean input methods
+  work in every text field.
+- *Screen readers.* VoiceOver on macOS and Narrator on Windows can read and operate
+  every widget.
+- *Themes.* A theme derives its colors from three that you choose. It can follow the
+  system's dark or light appearance.
+- *Custom drawing.* A canvas gives you the pointer, the keyboard and a display list.
+- *An inspector.* Open it in any app you are developing with Command-Option-I, or
+  Control-Shift-I on Windows.
+- *Testing.* Tests and agents operate an app by the names of its widgets, from Lisp or
+  through an MCP server.
+
+Its limits: it runs on SBCL only. It is tested on Apple
+silicon Macs, and on Windows 11 for ARM64 in a virtual machine; the x64 version
+has been tried under Windows' emulation, and not yet on an x64 PC. Linux isn't
+supported yet. The version is below 1.0, so names may change.
+
+* Roadmap
+The [[https://github.com/killianarts/almighty-bolt/blob/master/docs/roadmap.md][roadmap]] is in the repository. In short:
+
+- *Next.* Control over a window's title, its size limits and full screen.
+- *Later.* Vector icons, italic and rich text, tables, pickers for dates and
+  colors, animation helpers, application bundles for macOS, a web view, and
+  Linux.
+- *The studio.* One application that brings together the theme designer, the
+  GUI designer and the inspector, which are all in the repository already.
+
+They are plans, and the order isn't a schedule.
+
+* Beside other Common Lisp libraries
+
+| Library       | What it is                              | How you write a window                          | Runs on                              |
+|---------------+-----------------------------------------+-------------------------------------------------+--------------------------------------|
+| almighty-bolt | An immediate mode GUI library           | A function called every frame                   | macOS, Windows 11                    |
+| McCLIM        | An implementation of the CLIM standard  | Frames, panes, commands and presentations       | Systems with an X server             |
+| cl-cffi-gtk   | A binding to GTK 3                      | GTK's widgets and signals, from Lisp            | Where GTK 3 runs                     |
+| Alloy         | A user interface toolkit and protocol   | Objects for layout, focus and data              | Where its renderers do               |
+| Trial         | A game engine                           | Scenes and entities                             | Desktop systems, for games           |
+
+- Choose *McCLIM* when users select objects and apply commands to them. Its
+  presentations link what is on the screen to the Lisp object it represents, on
+  several Lisps.
+- Choose *cl-cffi-gtk* for GTK's own widgets on a Linux desktop.
+- Choose *Alloy* when you want a toolkit that fits into your own renderer. It comes
+  from the developers of Trial.
+- Choose *Trial* for a game. It is a game engine and not a GUI library.
+- Choose *almighty-bolt* for a desktop application on macOS or Windows that you want
+  to change while it runs.
+
+* Beside other languages
+
+| Library                 | Model                                      | Draws with             | Reload while running        |
+|-------------------------+--------------------------------------------+------------------------+-----------------------------|
+| almighty-bolt           | Immediate, and skips frames with no change | Metal, Direct3D 11     | Any function, state kept    |
+| Dear ImGui (C++)        | Immediate                                  | The host program's renderer | Up to the host program |
+| egui (Rust)             | Immediate                                  | wgpu or OpenGL         | By other tools              |
+| GPUI (Rust)             | Immediate and retained together            | Metal, Vulkan, Direct3D | By other tools             |
+| Flutter (Dart)          | A tree of widgets, rebuilt on change       | Its own engine         | Hot reload, state kept      |
+
+If you know egui, this is familiar: =if ui.button("Count").clicked()=
+becomes =(when (bolt:button "Count" :id :count-button) ...)=. The =:id= is
+required because the text cursor, tests and screen readers use it to find the same
+widget in the next frame.
+
+Dear ImGui is an excellent choice for tools inside a game or an engine. Flutter also
+runs on phones and on the web, which almighty-bolt doesn't, and its hot reload is the
+closest to what Lisp does. In almighty-bolt, you reload by compiling a function, so
+there is no separate reload mode.

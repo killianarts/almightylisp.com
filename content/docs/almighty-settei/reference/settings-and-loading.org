@@ -1,0 +1,296 @@
+#+TITLE: Settings\\and Loading
+#+SUBTITLE: Defining settings, giving them values, loading and checking them, reading and changing them, and the conditions signaled when something is wrong.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/change-settings-by-environment explanation/where-a-value-comes-from
+
+* Overview
+Every name is exported from =almighty-settei=, nickname =settei=.
+
+| To                               | Use                                                              |
+|----------------------------------+------------------------------------------------------------------|
+| Define a setting                 | =define-setting=, =per-environment=                              |
+| Give the project's values        | =configure=, =add-project-values=                                |
+| Read and check every setting     | =load-settings=, =reload-settings=                               |
+| Read, set and unset one setting  | =setting=, ~(setf setting)~, =setting-unset=                     |
+| Change settings temporarily      | =with-settings=                                                  |
+| Test the environment             | =current-environment=, =development-p=, =test-p=, =production-p= |
+| List settings                    | =print-settings=, =settings-report=, =redact=                    |
+
+* Defining settings
+** define-setting
+#+BEGIN_NOTE Syntax
+~(define-setting name kind &body options)~
+#+END_NOTE
+Defines the setting =name=, a keyword written =module/name=. =kind= is a
+setting class, listed in [[reference/kinds-and-registry][Kinds and the registry]]. The options may start with a
+documentation string.
+
+| Option         | Meaning                                                                      | Default              |
+|----------------+------------------------------------------------------------------------------+----------------------|
+| =:default=     | A value, a function of the configuration, or a =per-environment=             | =nil=                |
+| =:environment= | The environment variable that sets it, or a list in order of precedence      | Made from the name   |
+| =:secret=      | True to read it only from the environment, and mask it in listings           | =nil=                |
+| =:required-in= | An environment, or a list of them, where it must have a value                | =nil=                |
+| =:validator=   | A function of the value and the configuration that returns =nil= to accept it, or a message | =nil= |
+| =:label=       | The human-readable name                                                      | Made from the name   |
+| =:group=       | The heading it is listed under                                               | The module           |
+| =:type=        | For =setting=: a type specifier                                              | =t=                  |
+| =:minimum=     | For =integer-setting=: the least value                                       | =nil=                |
+| =:maximum=     | For =integer-setting=: the greatest value                                    | =nil=                |
+| =:options=     | For =choice-setting=: a list, or a function of the configuration             | =nil=                |
+
+Defining a setting again replaces the definition. Its value is read again,
+unless you set it in this session.
+
+** per-environment
+#+BEGIN_NOTE Syntax
+~(per-environment &rest values &key &allow-other-keys)~
+#+END_NOTE
+Returns a value that depends on the environment. =values= is a plist of
+environments and values, and =:otherwise= covers the environments you don't
+name. Use it as a =:default=, or as a value in =configure=.
+
+** define-environment-setting
+#+BEGIN_NOTE Syntax
+~(define-environment-setting name &body options)~
+#+END_NOTE
+Makes =name= the setting that holds the environment, in place of
+=:settei/environment=. Takes the options of =define-setting=. A framework uses
+it to choose its own name and variable.
+
+** define-builtin-setting
+#+BEGIN_NOTE Syntax
+~(define-builtin-setting name kind &body options)~
+#+END_NOTE
+Works as =define-setting= does, and also adds the setting to every registry that
+=make-registry= makes from then on.
+
+* The project's values
+** configure
+#+BEGIN_NOTE Syntax
+~(configure &body specification)~
+#+END_NOTE
+Gives settings the project's values. =specification= mixes two forms:
+
+- A full name and a value: =:server/port 8000=.
+- A group, which is a module followed by short names and values: =(:server :port 8000)=.
+
+Values are evaluated. A value may be a =per-environment=, or a function of the
+configuration that is called when the settings are loaded. The settings don't
+have to be defined yet. Signals =secret-configured= for a secret.
+
+** add-project-values
+#+BEGIN_NOTE Syntax
+~(add-project-values names-and-values)~
+#+END_NOTE
+The function behind =configure=, for values computed at run time.
+=names-and-values= is a list in the same two forms. If settings are loaded, the
+new values take effect at once. Signals =secret-configured= for a secret.
+Returns the names.
+
+* Loading
+** load-settings
+#+BEGIN_NOTE Syntax
+~(load-settings &key environment dotenv getenv overrides)~
+#+END_NOTE
+Reads and checks every setting, installs the result as the program's
+configuration, and returns it.
+
+| Argument       | Meaning                                                   | Default                         |
+|----------------+-----------------------------------------------------------+---------------------------------|
+| =:environment= | The environment to use when no source sets it             | =*default-environment*=         |
+| =:dotenv=      | The path of a =.env= file, an alist of variables, or =nil= | =.env= in the current directory |
+| =:getenv=      | A function that takes the name of an environment variable | =uiop:getenv=                   |
+| =:overrides=   | A plist of names and values for this run                  | =nil=                           |
+
+Signals =settings-invalid= when any setting is wrong. The =continue= restart
+replaces each refused value with the setting's default.
+
+** reload-settings
+#+BEGIN_NOTE Syntax
+~(reload-settings &rest arguments &key &allow-other-keys)~
+#+END_NOTE
+Reads the environment variables and the =.env= file again. Keeps the current
+environment and the values set in this session. =arguments= are those of
+=load-settings=, and override what is kept.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~(settings-loaded-p)~ | Returns true once =load-settings= has succeeded. |
+| ~(forget-settings)~ | Discards the loaded settings. |
+| ~(parse-dotenv text)~ | Parses the contents of a =.env= file. Returns an alist of names and values. |
+| ~(read-dotenv path)~ | Reads a =.env= file. Returns an alist, or =nil= when there is no file. |
+
+* Reading and changing
+** setting
+#+BEGIN_NOTE Syntax
+~(setting name &optional (configuration (current-configuration)))~
+#+END_NOTE
+Returns the value of the setting. Signals =setting-unknown= when it isn't
+defined, and =setting-invalid= when its value is refused.
+
+~(setf (setting name) value)~ checks =value= and sets it for this run. If the
+value changed, it calls the setting's listeners. Reading or setting an undefined
+keyword causes a warning at compile time.
+
+** setting-source
+#+BEGIN_NOTE Syntax
+~(setting-source name &optional (configuration (current-configuration)))~
+#+END_NOTE
+Returns where the value came from: =:session=, =:environment=, =:dotenv=,
+=:project=, =:environment-default=, =:computed= or =:default=.
+
+** setting-unset
+#+BEGIN_NOTE Syntax
+~(setting-unset name &optional (configuration (current-configuration)))~
+#+END_NOTE
+Discards the value set in this session. Returns the value from the setting's
+other sources.
+
+** with-settings
+#+BEGIN_NOTE Syntax
+~(with-settings (&rest names-and-values) &body body)~
+#+END_NOTE
+Runs =body= with the given values, in the current thread only. Other threads,
+such as a server's request threads, keep the program's settings. Listeners
+aren't called.
+
+** on-setting-change
+#+BEGIN_NOTE Syntax
+~(on-setting-change name function)~
+#+END_NOTE
+Calls =function= with the old value and the new one each time the setting's value
+changes, whether it was set, unset or reloaded. Adding the same function twice
+has no effect. Returns =function=.
+
+** remove-setting-listener
+#+BEGIN_NOTE Syntax
+~(remove-setting-listener name function)~
+#+END_NOTE
+Stops calling =function= for the setting. Returns =function=.
+
+* The environment
+Each function takes an optional configuration, which defaults to
+=(current-configuration)=.
+
+| Name | Description |
+|------+-------------|
+| ~(current-environment)~ | Returns =:development=, =:test= or =:production=. |
+| ~(development-p)~ | Returns true in =:development=. |
+| ~(test-p)~ | Returns true in =:test=. |
+| ~(production-p)~ | Returns true in =:production=. |
+
+* Listing settings
+** print-settings
+#+BEGIN_NOTE Syntax
+~(print-settings &key (stream *standard-output*) configuration changed)~
+#+END_NOTE
+Prints the settings by group. Each line has a name, a value, its source and its
+environment variables, followed by the first paragraph of the documentation.
+With =:changed t=, prints only the settings that aren't at their defaults.
+
+** settings-report
+#+BEGIN_NOTE Syntax
+~(settings-report &key configuration changed)~
+#+END_NOTE
+Returns the same information as a list of plists:
+
+| Key              | Value                                                 |
+|------------------+-------------------------------------------------------|
+| =:name=          | The setting's name                                    |
+| =:label=         | Its human-readable name                               |
+| =:group=         | Its group                                             |
+| =:value=         | Its value as a string, masked for a secret            |
+| =:source=        | Where the value came from                             |
+| =:variables=     | Its environment variables                             |
+| =:documentation= | Its documentation string                              |
+| =:secret=        | True for a secret                                     |
+| =:problem=       | Why the value was refused, or =nil=                   |
+
+** redact
+#+BEGIN_NOTE Syntax
+~(redact text &optional (configuration *configuration*))~
+#+END_NOTE
+Returns =text= with the value of every secret replaced by =*mask*=. Secrets
+shorter than four characters are not replaced, because they would match ordinary
+text.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~(secret-values &optional (configuration *configuration*))~ | Returns the values of the secrets that are set, as strings. |
+| ~(describe-source source &optional variable)~ | Returns a human-readable description of a source, such as ="PORT in .env"=. |
+
+* Variables
+
+| Name | Description | Default |
+|------+-------------+---------|
+| ~*default-environment*~ | The environment when no source sets it. | =:development=, or =:production= in a program started from a saved image |
+| ~*dotenv-environments*~ | The environments that read the =.env= file. The environment setting itself is read from the file in all of them. | =(:development)= |
+| ~*environment-setting*~ | The name of the setting that holds the environment. | =:settei/environment= |
+| ~*environment-variable-prefix*~ | A prefix for variable names made from setting names. ="SHISO_"= turns =:server/port= into =SHISO_SERVER_PORT=. | =""= |
+| ~*mask*~ | The string shown in place of a secret. | ="••••"= |
+| ~*configuration*~ | The program's loaded settings. =with-settings= binds a changed copy. | =nil= until settings are loaded |
+
+* Conditions
+
+| Condition                 | Parent          | Signaled when                                                  |
+|---------------------------+-----------------+----------------------------------------------------------------|
+| =settei-error=            | =error=         | Never directly. It is the parent of the errors below           |
+| =settings-invalid=        | =settei-error=  | =load-settings= finds settings that are wrong                  |
+| =setting-invalid=         | =settei-error=  | One value is refused                                           |
+| =setting-unknown=         | =settei-error=  | No setting has the name                                        |
+| =secret-configured=       | =settei-error=  | =configure= is given a value for a secret                      |
+| =settings-not-loaded=     | =settei-error=  | A setting is read before =load-settings=, outside development  |
+| =unknown-setting-warning= | =style-warning= | Compiled code names a setting that isn't defined               |
+
+** Readers
+
+| Name | Description |
+|------+-------------|
+| ~(settei-error-message condition)~ | Returns the message, a string. |
+| ~(settings-invalid-problems condition)~ | Returns a list of =problem= objects. |
+| ~(settings-invalid-environment condition)~ | Returns the environment being loaded. |
+| ~(setting-invalid-name condition)~ | Returns the name of the setting. |
+| ~(setting-invalid-value condition)~ | Returns the refused value. |
+| ~(setting-invalid-source condition)~ | Returns the source of the value. |
+| ~(setting-invalid-variable condition)~ | Returns the environment variable, or =nil=. |
+| ~(setting-unknown-name condition)~ | Returns the unknown setting name. |
+| ~(secret-configured-name condition)~ | Returns the name of the secret. |
+| ~(unknown-setting-warning-name condition)~ | Returns the unknown setting name. |
+
+** Problems
+
+| Name | Description |
+|------+-------------|
+| ~problem~ | The class of an entry in =settings-invalid-problems=. |
+| ~(make-problem name message)~ | Returns a new =problem=. |
+| ~(problem-name problem)~ | Returns the name of the setting. |
+| ~(problem-message problem)~ | Returns what is wrong with it, a string. |
+
+** use-condition-class
+#+BEGIN_NOTE Syntax
+~(use-condition-class name class)~
+#+END_NOTE
+Makes the library signal =class= wherever it would signal the condition =name=.
+=class= must be a subclass of =name=. A framework uses it to signal conditions
+under its own names.
+
+** condition-class
+#+BEGIN_NOTE Syntax
+~(condition-class name)~
+#+END_NOTE
+Returns the class that is signaled for the condition =name=.
+
+* See also
+- [[how-to/keep-secrets-out-of-your-code][How-to: Keep secrets out of your code]].
+- [[explanation/where-a-value-comes-from][Explanation: Where a value comes from]].

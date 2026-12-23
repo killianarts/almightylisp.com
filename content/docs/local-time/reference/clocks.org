@@ -4,6 +4,7 @@
 #+DATE: 2026-10-12
 #+TOPIC: Lisp
 #+TYPE: Reference
+#+NUMBER: 1
 #+LIBRARY: local-time
 #+VERIFIED: local-time 1.0.6, SBCL 2.6.3
 
@@ -101,5 +102,5 @@ today => timestamp
   bound around a Lack application sets the times in its log.
 
 * See also
-- How-to: Test with a fixed clock.
-- Explanation: How a timestamp is stored.
+- [[how-to/test-with-a-fixed-clock][How-to: Test with a fixed clock]].
+- [[explanation/how-a-timestamp-is-stored][Explanation: How a timestamp is stored]].

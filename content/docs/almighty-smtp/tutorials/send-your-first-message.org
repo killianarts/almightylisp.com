@@ -1,0 +1,184 @@
+#+TITLE: Send Your\\First Message
+#+SUBTITLE: Run a small mail server in your own Lisp, send it a message, and watch both sides of the conversation.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/connect-to-a-mail-service reference/connections-and-sending explanation/what-happens-when-you-send
+
+* What you will do
+You will send a message with almighty-smtp and see everything that passes
+between it and the server. No mail account is needed, because the server is
+thirty lines of Lisp that you start yourself. It accepts every message and
+delivers none, so you can't send anything to anyone by accident.
+
+Load the library:
+
+#+BEGIN_SRC lisp :needs "Quicklisp"
+(ql:quickload "almighty-smtp")
+#+END_SRC
+
+* Start a practice server
+Paste this into your REPL. You don't need to understand it yet:
+
+#+BEGIN_SRC lisp
+(defvar *inbox* nil)
+
+(defun answer (stream line)
+  (write-sequence (babel:string-to-octets line) stream)
+  (write-sequence #(13 10) stream)
+  (force-output stream))
+
+(defun talk (stream)
+  (flet ((hear () (almighty-smtp:read-line-octets stream)))
+    (answer stream "220 practice.test ready")
+    (loop for line = (hear)
+          for verb = (subseq line 0 4)
+          do (cond ((string= verb "DATA")
+                    (answer stream "354 go on")
+                    (push (loop for text = (hear)
+                                until (string= text ".")
+                                collect text)
+                          *inbox*)
+                    (answer stream "250 queued"))
+                   ((string= verb "QUIT")
+                    (return (answer stream "221 bye")))
+                   (t (answer stream "250 ok"))))))
+
+(defun start-practice-server (port)
+  (let ((listener (usocket:socket-listen "127.0.0.1" port
+                                         :reuse-address t
+                                         :element-type '(unsigned-byte 8))))
+    (bt2:make-thread
+     (lambda ()
+       (loop (let ((socket (usocket:socket-accept listener)))
+               (ignore-errors (talk (usocket:socket-stream socket)))
+               (usocket:socket-close socket)))))))
+#+END_SRC
+
+Then start it on port 2525:
+
+#+BEGIN_SRC lisp :results output
+(start-practice-server 2525)
+#+END_SRC
+
+* Write a message
+A message is text: some headers, an empty line, and the body.
+
+#+BEGIN_SRC lisp :results output
+(defvar *message*
+  (format nil "From: Ada <ada@example.com>~%~
+               To: Grace <grace@example.org>~%~
+               Subject: Hello~%~
+               ~%~
+               Hi Grace,~%~
+               this came from Lisp.~%"))
+
+(write-string *message*)
+#+END_SRC
+
+#+RESULTS:
+From: Ada <ada@example.com>
+To: Grace <grace@example.org>
+Subject: Hello
+ 
+Hi Grace,
+this came from Lisp.
+
+* Send it
+=with-connection= connects, runs its body, and closes the connection:
+
+#+BEGIN_SRC lisp
+(almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                       :security :none)
+  (almighty-smtp:send-message connection
+                              "ada@example.com"
+                              '("grace@example.org")
+                              *message*))
+#+END_SRC
+
+#+RESULTS:
+NIL
+#<ALMIGHTY-SMTP/WIRE:REPLY 250 queued>
+
+=:security :none= turns TLS off, which is right for a server on your own
+machine. The first value is =nil=: no recipient was refused. The second is
+the server's last reply.
+
+Look in the inbox:
+
+#+BEGIN_SRC lisp
+(first *inbox*)
+#+END_SRC
+
+#+RESULTS:
+("From: Ada <ada@example.com>" "To: Grace <grace@example.org>"
+ "Subject: Hello" "" "Hi Grace," "this came from Lisp.")
+
+* Watch the conversation
+Bind =*transcript*= to a stream, and almighty-smtp writes every line to it.
+=C:= is you, the client, and =S:= is the server:
+
+#+BEGIN_SRC lisp :results output
+(let ((almighty-smtp:*transcript* *standard-output*))
+  (almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                         :security :none
+                                                         :local-hostname "laptop.test")
+    (almighty-smtp:send-message connection
+                                "ada@example.com"
+                                '("grace@example.org")
+                                *message*)))
+#+END_SRC
+
+#+RESULTS:
+S: 220 practice.test ready
+C: EHLO laptop.test
+S: 250 ok
+C: MAIL FROM:<ada@example.com>
+S: 250 ok
+C: RCPT TO:<grace@example.org>
+S: 250 ok
+C: DATA
+S: 354 go on
+C: <114 octets>
+S: 250 queued
+C: QUIT
+S: 221 bye
+
+The client identifies itself, names the sender and the recipient, and then sends
+the text.
+
+Look at =MAIL FROM= and =RCPT TO=. They come from the arguments of
+=send-message=, not from the headers in the text. A mail server delivers
+to the addresses in =RCPT TO=, whatever the headers say.
+
+* Send two on one connection
+Connecting is the slow part, so send everything you have before you close:
+
+#+BEGIN_SRC lisp
+(almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                       :security :none)
+  (dolist (address '("grace@example.org" "alan@example.org"))
+    (almighty-smtp:send-message connection "ada@example.com" (list address)
+                                *message*)))
+
+(length *inbox*)
+#+END_SRC
+
+#+RESULTS:
+4
+
+* What you have learned
+You opened a connection, sent a message, read the transcript, and sent two
+messages on one connection.
+
+From here:
+
+- [[how-to/connect-to-a-mail-service][How-to: Connect to a mail service]] sends real mail, with TLS and a password.
+- [[how-to/find-out-who-was-refused][How-to: Find out who was refused]] handles addresses that don't work.
+- [[almighty-email/tutorials/write-your-first-message][almighty-email: Write your first message]] writes messages with accents,
+  HTML and attachments for you.
+- [[explanation/what-happens-when-you-send][Explanation: What happens when you send]] covers each step and the reasons for it.

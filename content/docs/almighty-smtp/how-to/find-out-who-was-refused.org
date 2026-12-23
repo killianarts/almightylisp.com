@@ -1,0 +1,123 @@
+#+TITLE: Find Out\\Who Was\\Refused
+#+SUBTITLE: List the recipients a server refused, tell a permanent failure from a temporary one, and decide which messages to retry.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: reference/conditions explanation/what-happens-when-you-send
+
+* List the refused recipients
+When a server refuses some recipients and accepts others, it delivers to the ones
+it accepted. =send-message= returns the refused ones, each with the server's
+reply:
+
+# RUN: (load "practice-server.lisp") (start-practice-server 2525)
+#+BEGIN_SRC lisp
+(defparameter *message* (format nil "Subject: Hello~%~%Hi.~%"))
+
+(defun send-to (&rest recipients)
+  (almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                         :security :none)
+    (almighty-smtp:send-message connection "ada@example.com" recipients
+                                *message*)))
+
+(loop for (address . reply) in (send-to "grace@example.org" "gone@example.org")
+      collect (list address
+                    (almighty-smtp:reply-code reply)
+                    (almighty-smtp:reply-text reply)))
+#+END_SRC
+
+#+RESULTS:
+(("gone@example.org" 550 "5.1.1 no such mailbox"))
+
+These results come from a local test server on port 2525. It refuses =gone@= with a
+550, refuses =busy@= with a 451, limits messages to 20,000 octets, and accepts
+everything else. A real server gives the same kinds of reply for its own
+reasons.
+
+* Handle a message with no accepted recipients
+When the server refuses every recipient, =send-message= signals
+=recipients-refused=. The condition holds the same list:
+
+#+BEGIN_SRC lisp
+(handler-case (send-to "gone@example.org")
+  (almighty-smtp:recipients-refused (condition)
+    (mapcar #'car (almighty-smtp:recipients-refused-recipients condition))))
+#+END_SRC
+
+#+RESULTS:
+("gone@example.org")
+
+* Decide whether to retry
+=reply-class= returns the first digit of a reply's code. A 4xx code is a temporary
+failure, and a 5xx code is permanent:
+
+#+BEGIN_SRC lisp
+(defun advice (reply)
+  (case (almighty-smtp:reply-class reply)
+    (4 :try-again-later)
+    (5 :give-up)))
+
+(loop for address in '("busy@example.org" "gone@example.org")
+      collect (handler-case (send-to address)
+                (almighty-smtp:smtp-reply-error (condition)
+                  (advice (almighty-smtp:smtp-reply-error-reply condition)))))
+#+END_SRC
+
+#+RESULTS:
+(:TRY-AGAIN-LATER :GIVE-UP)
+
+A connection that fails or times out is also worth retrying. This function covers
+both cases:
+
+#+BEGIN_SRC lisp
+(defun retry-p (condition)
+  (typecase condition
+    (almighty-smtp:smtp-reply-error
+     (= 4 (almighty-smtp:reply-class
+           (almighty-smtp:smtp-reply-error-reply condition))))
+    (almighty-smtp:smtp-connection-error t)))
+
+(handler-case
+    (almighty-smtp:open-connection "localhost" :port 2526 :security :none)
+  (almighty-smtp:smtp-error (condition)
+    (list (type-of condition) (retry-p condition))))
+#+END_SRC
+
+#+RESULTS:
+(ALMIGHTY-SMTP/CONDITIONS:SMTP-CONNECTION-ERROR T)
+
+Nothing listens on port 2526. =smtp-timeout= is a subclass of
+=smtp-connection-error=, so =retry-p= covers it too.
+
+* What goes wrong
+** An accepted message bounces later
+An empty first value means that the server accepted the message, not that it was
+delivered. If a later server can't deliver it, a bounce goes to the envelope
+sender. Use a sender address that someone reads.
+
+** A retry delivers the message twice
+If the connection fails after the text was sent, the server may or may not have
+the message, and a retry can deliver it twice. Give each message its own
+=Message-ID= and keep it for the retry, so mail programs can detect the
+duplicate.
+
+** The message is too large
+A server can advertise its size limit in its reply to =EHLO=. almighty-smtp
+compares each message with that limit locally, before it sends anything:
+
+#+BEGIN_SRC lisp :results error
+(let ((*message* (make-string 30000 :initial-element #\a)))
+  (send-to "grace@example.org"))
+#+END_SRC
+
+#+RESULTS:
+MESSAGE-TOO-LARGE:
+The message is 30,005 bytes; the SMTP server localhost accepts at most 20,000.
+
+* See also
+- [[reference/conditions][Reference: Conditions and replies]] lists every condition.
+- [[explanation/what-happens-when-you-send][Explanation: What happens when you send]].

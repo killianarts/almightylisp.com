@@ -1,0 +1,266 @@
+#+TITLE: Build a\\Page from\\Parts
+#+SUBTITLE: Build a small café menu, first with plain tags, and then with reusable components.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: how-to/accept-extra-attributes reference/elements-and-components explanation/elements-before-strings
+
+* What you will build
+A menu page for a café, with a layout, a card for each drink, and price objects that
+render themselves. You will write three components and see the HTML that each one
+produces.
+
+#+BEGIN_SRC lisp
+(asdf:load-system "almighty-html")
+#+END_SRC
+
+Make a package for it. Import the names you will use most:
+
+#+BEGIN_SRC lisp
+(defpackage :cafe
+  (:use :cl)
+  (:import-from :almighty-html #:</> #:define-component #:clsx
+                #:render-to-stream #:render-almighty-object))
+
+(in-package :cafe)
+#+END_SRC
+
+* Write some HTML
+Inside =</>=, a list that starts with a tag's name is an element. Keywords
+are its attributes, and the remaining forms are its children:
+
+#+BEGIN_SRC lisp :results output
+(defun show (element)
+  (render-to-stream element *standard-output* :pretty t))
+
+(show (</>
+        (div :class "drink"
+          (h2 "Sencha")
+          (p "Green tea, steamed & rolled."))))
+#+END_SRC
+
+#+RESULTS:
+<div class="drink">
+  <h2>Sencha</h2>
+  <p>Green tea, steamed &amp; rolled.</p>
+</div>
+
+The =&= became =&amp;=. almighty-html escapes all text by default.
+
+* Use Lisp inside it
+Anything that isn't a tag is ordinary Lisp. To make elements inside it, write
+=</>= again:
+
+#+BEGIN_SRC lisp :results output
+(defparameter *drinks* '(("Sencha" 400) ("Hojicha" 420) ("Mocha" 550)))
+
+(show (</>
+        (ul
+          (loop for (name price) in *drinks*
+                collect (</> (li name (when (> price 500) (</> (em "large")))))))))
+#+END_SRC
+
+#+RESULTS:
+<ul>
+  <li>Sencha</li>
+  <li>Hojicha</li>
+  <li>
+    Mocha
+    <em>large</em>
+  </li>
+</ul>
+
+=loop= returned a list of elements, and a list is a valid child. Where =when=
+returned =nil=, nothing was written.
+
+* Make a component
+A component is a function that returns elements, and you use it like a tag.
+Its attributes arrive as =&key= arguments:
+
+#+BEGIN_SRC lisp :results output
+(define-component drink-card (&key name price)
+  (</>
+    (article :class (clsx "drink" (when (> price 500) "large"))
+      (h2 name)
+      (p (format nil "~d yen" price)))))
+
+(show (</> (drink-card :name "Mocha" :price 550)))
+#+END_SRC
+
+#+RESULTS:
+<article class="drink large">
+  <h2>Mocha</h2>
+  <p>550 yen</p>
+</article>
+
+=clsx= joins the class names that aren't =nil=.
+
+* Pass children to a component
+Forms in a component's body arrive as =children=:
+
+#+BEGIN_SRC lisp :results output
+(define-component menu-section (&key title children)
+  (</>
+    (section
+      (h1 title)
+      children)))
+
+(show (</>
+        (menu-section :title "Tea"
+          (drink-card :name "Sencha" :price 400)
+          (drink-card :name "Hojicha" :price 420))))
+#+END_SRC
+
+#+RESULTS:
+<section>
+  <h1>Tea</h1>
+  <article class="drink">
+    <h2>Sencha</h2>
+    <p>400 yen</p>
+  </article>
+  <article class="drink">
+    <h2>Hojicha</h2>
+    <p>420 yen</p>
+  </article>
+</section>
+
+* Make the whole page
+A layout is a component too. The =html= tag writes the doctype itself:
+
+#+BEGIN_SRC lisp :results output
+(define-component cafe-page (&key title children)
+  (</>
+    (html :lang "en"
+      (head
+        (meta :charset "utf-8")
+        (title title))
+      (body
+        (main children)))))
+
+(show (</>
+        (cafe-page :title "Menu"
+          (menu-section :title "Everything"
+            (loop for (name price) in *drinks*
+                  collect (</> (drink-card :name name :price price)))))))
+#+END_SRC
+
+#+RESULTS:
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Menu</title>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>Everything</h1>
+        <article class="drink">
+          <h2>Sencha</h2>
+          <p>400 yen</p>
+        </article>
+        <article class="drink">
+          <h2>Hojicha</h2>
+          <p>420 yen</p>
+        </article>
+        <article class="drink large">
+          <h2>Mocha</h2>
+          <p>550 yen</p>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>
+
+* Render your own objects
+So far a price is a number. Define a class for it, and a method that says how a price
+renders on every page:
+
+#+BEGIN_SRC lisp :results output
+(defclass price ()
+  ((yen :initarg :yen :reader yen)))
+
+(defmethod render-almighty-object ((price price))
+  (</> (span :class "price" (format nil "¥~:d" (yen price)))))
+
+(show (</> (p "Mocha, " (make-instance 'price :yen 1550))))
+#+END_SRC
+
+#+RESULTS:
+<p>
+  Mocha,
+  <span class="price">¥1,550</span>
+</p>
+
+* Finish the menu
+Now use =price= in the menu. Define =drink-card= again, so that it takes a =price=
+object and passes it straight to the page. =menu-section= and =cafe-page= don't
+change:
+
+#+BEGIN_SRC lisp :results output
+(define-component drink-card (&key name price)
+  (</>
+    (article :class (clsx "drink" (when (> (yen price) 500) "large"))
+      (h2 name)
+      (p price))))
+
+(show (</>
+        (cafe-page :title "Menu"
+          (menu-section :title "Everything"
+            (loop for (name yen) in *drinks*
+                  collect (</> (drink-card
+                                :name name
+                                :price (make-instance 'price :yen yen))))))))
+#+END_SRC
+
+#+RESULTS:
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Menu</title>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>Everything</h1>
+        <article class="drink">
+          <h2>Sencha</h2>
+          <p>
+            <span class="price">¥400</span>
+          </p>
+        </article>
+        <article class="drink">
+          <h2>Hojicha</h2>
+          <p>
+            <span class="price">¥420</span>
+          </p>
+        </article>
+        <article class="drink large">
+          <h2>Mocha</h2>
+          <p>
+            <span class="price">¥550</span>
+          </p>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>
+
+That is the finished menu: a layout, a section, a card for each drink, and prices
+that render themselves.
+
+* What you have learned
+You wrote elements with =</>=, combined them with Lisp code, made components with
+attributes and children, and rendered your own class.
+
+From here:
+
+- [[how-to/accept-extra-attributes][How-to: Accept extra attributes]] lets callers add an =id= or an htmx
+  attribute to your components.
+- [[how-to/convert-html-to-lisp][How-to: Convert HTML to Lisp]] starts from a page you already have.
+- [[explanation/elements-before-strings][Explanation: Elements before strings]] describes what =</>= returns, and why.

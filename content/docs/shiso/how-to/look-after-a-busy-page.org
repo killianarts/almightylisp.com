@@ -1,0 +1,161 @@
+#+TITLE: Look After\\a Busy Page
+#+SUBTITLE: Cache a page in browsers and in a CDN, purge it when it changes, and limit how often each client can send requests.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: reference/mail-files-caching-and-languages reference/accounts-errors-and-limits
+
+# RUN: (load "visitor.lisp")
+# RUN: (setf *package* (eval (quote (defpackage :guestbook (:use :cl) (:local-nicknames (:s :shiso))))))
+# RUN: (s:configure (:database :name ":memory:"))
+* Cache a page
+In the code on this page, =s= is a nickname for =shiso=. Rate limits came after 1.0.0 was tagged and are in
+the repository.
+
+A cache policy says who can store a page, and for how long. Give the policy a name, and use the name in
+your routes. This example also defines a rate limit, for later on this page:
+
+#+BEGIN_SRC lisp
+(s:define-cache-policy :page
+  (:public :max-age 60 :cdn-max-age 86400 :tags ("entries")))
+
+(s:define-rate-limit :signing
+  (:limit 2 :per :minute :methods :post
+   :message "You have sent too many entries. Try again in a minute."))
+
+(defun index ()
+  (s:http-response "The guestbook"))
+
+(defun sign ()
+  (s:http-response "Thank you!"))
+
+(s:define-module guestbook
+  (:urls (:GET  "/"     #'index "index" :cache :page)
+         (:POST "/sign" #'sign  "sign"  :rate-limit :signing)))
+
+(s:define-application app ()
+  (:modules ("/guests" guestbook :sessions nil)))
+
+(s:start app :port 8080)
+#+END_SRC
+
+=:sessions nil= gives these pages no session, so they set no cookie and need no CSRF token.
+Browsers can use their copy of the page for a minute, and a CDN for a day:
+
+#+BEGIN_SRC sh :results output
+curl -si http://127.0.0.1:8080/guests | grep -i cache
+#+END_SRC
+
+#+RESULTS:
+Cache-Tag: entries
+Cdn-Cache-Control: max-age=86400
+Cache-Control: public, max-age=60
+
+A route without =:cache= sends none of these headers.
+
+* Purge the page when it changes
+The CDN would serve an old copy for up to a day after a change. To prevent that, give the model the
+same tag as the policy:
+
+#+BEGIN_SRC lisp
+(s:define-model entry
+    ((name    :field-type :char :max-length 40)
+     (message :field-type :text))
+  (:purges "entries"))
+#+END_SRC
+
+Now, when a changeset saves an entry or you delete one in the admin, Shiso purges every page with that
+tag from the CDN. To purge them yourself:
+
+#+BEGIN_SRC lisp :needs "a CDN"
+(s:purge-cdn :tags '("entries"))
+#+END_SRC
+
+Shiso supports Cloudflare. Set the provider and your zone, and put the API token in the
+environment:
+
+#+BEGIN_SRC lisp :needs "a Cloudflare zone"
+(s:configure
+  (:cdn :provider :cloudflare :zone-id "your-zone-id"))
+#+END_SRC
+
+#+BEGIN_SRC sh
+SHISO_CDN_API_TOKEN=... ./guestbook
+#+END_SRC
+
+With no provider set, Shiso sends nothing and logs what it would have purged.
+
+* Limit requests
+=:signing= above allows two =POST= requests per minute from one address. The third gets a 429:
+
+#+BEGIN_SRC sh :results output
+for n in 1 2 3; do
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8080/guests/sign
+done
+#+END_SRC
+
+#+RESULTS:
+200
+200
+429
+
+The third response has a =Retry-After= header, and its page shows your =:message=.
+
+To count by something other than the address, use =:by=:
+
+| =:by=      | Counts requests for each                                        |
+|------------+-----------------------------------------------------------------|
+| =:ip=      | Client address. This is the default                             |
+| =:user=    | Signed-in user                                                  |
+| =:session= | Session                                                         |
+| a function | Value that it returns. A request with =nil= isn't counted       |
+
+* Limit an action in your code
+To limit an action that isn't a route, count it with a key of your own:
+
+#+BEGIN_SRC lisp
+(defun invite (user-id)
+  (s:enforce-rate-limit (format nil "invite:~a" user-id)
+                        :limit 20 :per :day))
+
+(invite 7)
+#+END_SRC
+
+#+RESULTS:
+19
+
+=enforce-rate-limit= returns how many are left. Past the limit, it signals =too-many-requests=, which
+sends the same 429 page.
+
+* What goes wrong
+** A visitor sees another user's page
+Every visitor gets the same copy of a =:public= page. If the page shows who is signed in, make it
+=:private=, or load that part with a separate request.
+
+Shiso protects you from one form of this mistake. It sends a response that sets a cookie as
+=private, no-store=, whatever its policy says, and logs a warning.
+
+** The CDN serves an old page after a deploy
+Shiso purges tags when records change, and a deploy doesn't change any. Run this after the new program
+starts:
+
+#+BEGIN_SRC sh
+./guestbook purge-cache --everything
+#+END_SRC
+
+** All visitors share one limit
+Behind a proxy, every request comes from the proxy's address. List the proxy in the setting
+=:server/trusted-proxies=.
+
+** Clients can exceed the limit
+Each program keeps its counts in its own memory. If you run two behind a load balancer, each allows the
+full number.
+
+* See also
+- [[reference/mail-files-caching-and-languages][Reference: Mail, files, caching and languages]].
+- [[reference/accounts-errors-and-limits][Reference: Accounts, errors and limits]].
+# RUN: (s:stop)

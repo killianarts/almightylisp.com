@@ -1,0 +1,105 @@
+#+TITLE: Send Many\\Messages
+#+SUBTITLE: Reuse one connection for a batch, continue after a refused message, and check a connection that has been idle.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: reference/connections-and-sending explanation/what-happens-when-you-send
+
+* Reuse one connection for the batch
+Open one connection, and send each recipient a separate message:
+
+# RUN: (load "practice-server.lisp") (start-practice-server 2525)
+#+BEGIN_SRC lisp
+(defun notice-for (address)
+  (format nil "From: ada@example.com~%To: ~a~%Subject: Notice~%~%Hello.~%"
+          address))
+
+(defun send-notices (addresses)
+  (almighty-smtp:with-connection (connection "localhost" :port 2525
+                                                         :security :none)
+    (loop for address in addresses
+          collect (cons address
+                        (handler-case
+                            (progn
+                              (almighty-smtp:send-message
+                               connection "ada@example.com" (list address)
+                               (notice-for address))
+                              :sent)
+                          (almighty-smtp:smtp-reply-error (condition)
+                            (almighty-smtp:reply-text
+                             (almighty-smtp:smtp-reply-error-reply condition))))))))
+
+(send-notices '("grace@example.org" "gone@example.org" "alan@example.org"))
+#+END_SRC
+
+#+RESULTS:
+(("grace@example.org" . :SENT)
+ ("gone@example.org" . "5.1.1 no such mailbox")
+ ("alan@example.org" . :SENT))
+
+These results come from a local test server that refuses =gone@= and accepts
+everything else. The second message was refused, and the third was sent on the same
+connection. After a refusal, almighty-smtp sends =RSET= to clear the message
+that failed.
+
+The handler catches only =smtp-reply-error=. A broken connection signals
+=smtp-connection-error=, which ends the loop. The remaining messages would fail
+too.
+
+* Keep a connection open in a worker
+In a background worker, open the connection with =open-connection=, and close it
+when you are done:
+
+#+BEGIN_SRC lisp
+(defvar *connection* nil)
+
+(defun connection ()
+  (unless (and *connection*
+               (almighty-smtp:connection-alive-p *connection*))
+    (setf *connection*
+          (almighty-smtp:open-connection "localhost" :port 2525
+                                                     :security :none)))
+  *connection*)
+
+(almighty-smtp:send-message (connection) "ada@example.com"
+                            '("grace@example.org")
+                            (notice-for "grace@example.org"))
+#+END_SRC
+
+#+RESULTS:
+NIL
+#<ALMIGHTY-SMTP/WIRE:REPLY 250 2.0.0 queued>
+
+Servers disconnect idle clients. =connection-alive-p= checks with a =NOOP=, so
+call it before you use a connection that has been idle. When the worker stops,
+close the connection:
+
+#+BEGIN_SRC lisp
+(almighty-smtp:close-connection *connection*)
+
+(almighty-smtp:connection-open-p *connection*)
+#+END_SRC
+
+#+RESULTS:
+NIL
+
+* What goes wrong
+** Two threads share a connection
+Their commands interleave, and each thread reads the other's replies. Give each
+thread its own connection, or send everything from one thread.
+
+** Recipients see each other's addresses
+If the =To= header lists every recipient, each of them sees the others. Send each
+recipient a separate message, as above. For a few blind copies, put the addresses
+in the list of recipients and leave them out of the headers.
+
+** The service limits how much you send
+Mail services limit messages per connection and per hour, and send a 4xx reply when
+you reach a limit. [[how-to/find-out-who-was-refused][Find out who was refused]] shows how to detect one.
+
+* See also
+- [[reference/connections-and-sending][Reference: Connections and sending]].

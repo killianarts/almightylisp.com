@@ -1,0 +1,137 @@
+#+TITLE: Make a\\Setting of a\\New Kind
+#+SUBTITLE: Check a value with your own function, or define a kind that parses its own text, such as a duration written as 90s or 5m.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 3
+#+LIBRARY: almighty-settei
+#+VERIFIED: almighty-settei 0.1.0, SBCL 2.6.10
+#+RELATED: reference/kinds-and-registry explanation/where-a-value-comes-from
+
+* Check a value with a function
+When a built-in kind parses the text and you only need another check, use
+=:validator=. It is called with the value and the configuration. It returns
+=nil= to accept the value, or a message that completes a sentence starting with
+the value:
+
+#+BEGIN_SRC lisp :results error
+(settei:define-setting :server/port settei:integer-setting
+  "The port to listen on."
+  :default 8080
+  :validator (lambda (port configuration)
+               (declare (ignore configuration))
+               (when (oddp port) "is odd, and our proxy wants an even port")))
+
+(settei:load-settings :environment :development
+                      :dotenv '(("SERVER_PORT" . "8081")))
+#+END_SRC
+
+#+RESULTS:
+SETTINGS-INVALID:
+1 setting is wrong for development:
+ 
+  :server/port  "8081" from SERVER_PORT in .env is odd, and our proxy wants an even port
+
+* Accept any Lisp type
+The class =setting= takes a =:type= and checks it with =typep=. It can't
+parse text, so use it for values given in code:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :site/ratio settei:setting
+  "Width over height."
+  :type '(rational 0)
+  :default 16/9)
+
+(settei:load-settings :environment :development :dotenv nil)
+
+(setf (settei:setting :site/ratio) 4/3)
+#+END_SRC
+
+#+RESULTS:
+4/3
+
+* Define a kind that parses its own text
+Subclass =setting=, and write a =coerce-value= method that turns text into the
+value. Call =reject= for anything it can't parse:
+
+#+BEGIN_SRC lisp
+(defclass duration-setting (settei:setting) ()
+  (:documentation "A number of seconds, written as 90, 90s, 5m or 2h."))
+
+(defmethod settei:coerce-value ((setting duration-setting) value configuration)
+  (declare (ignore configuration))
+  (flet ((no () (settei:reject setting value "is not a duration, such as 90s or 5m")))
+    (typecase value
+      ((or null (integer 0)) value)
+      (string
+       (multiple-value-bind (count end) (parse-integer value :junk-allowed t)
+         (let ((unit (assoc (subseq value end)
+                            '(("" . 1) ("s" . 1) ("m" . 60) ("h" . 3600))
+                            :test #'string-equal)))
+           (if (and count (>= count 0) unit)
+               (* count (cdr unit))
+               (no)))))
+      (t (no)))))
+#+END_SRC
+
+Use it as you would a built-in kind:
+
+#+BEGIN_SRC lisp
+(settei:define-setting :cache/lifetime duration-setting
+  "How long a page is kept."
+  :default 60)
+
+(settei:load-settings :environment :development
+                      :dotenv '(("CACHE_LIFETIME" . "5m")))
+
+(settei:setting :cache/lifetime)
+#+END_SRC
+
+#+RESULTS:
+300
+
+A negative duration is refused, whether it is text or a number:
+
+#+BEGIN_SRC lisp :results error
+(settei:load-settings :environment :development
+                      :dotenv '(("CACHE_LIFETIME" . "-5m")))
+#+END_SRC
+
+#+RESULTS:
+SETTINGS-INVALID:
+1 setting is wrong for development:
+ 
+  :cache/lifetime  "-5m" from CACHE_LIFETIME in .env is not a duration, such as 90s or 5m
+
+* Choose how it is shown
+=render-value= writes the value for =print-settings=:
+
+#+BEGIN_SRC lisp :results output
+(defmethod settei:render-value ((setting duration-setting) value)
+  (if value (format nil "~d seconds" value) "(not set)"))
+
+(settei:print-settings :changed t)
+#+END_SRC
+
+#+RESULTS:
+Environment: development
+ 
+cache
+  :cache/lifetime  300 seconds  .env  CACHE_LIFETIME
+                   How long a page is kept.
+
+* What goes wrong
+** The method refuses nil
+=nil= means "not set" for every kind except booleans. A =coerce-value= method
+that refuses =nil= makes every setting of that kind required everywhere. Accept
+=nil=, and use =:required-in= to require a value.
+
+** The method gets values as well as text
+=coerce-value= is called for text from the environment, and also for a value
+from =setf=, =configure= or =:default=. Handle both, as the =typecase= above
+does.
+
+* See also
+- [[reference/kinds-and-registry][Reference: Kinds and the registry]] lists the kinds and the three generic
+  functions.

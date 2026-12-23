@@ -1,0 +1,238 @@
+#+TITLE: Make a\\Guestbook
+#+SUBTITLE: Build a small site with a database and a form, and change it from the REPL while it runs.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Tutorial
+#+NUMBER: 1
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: how-to/let-people-sign-in reference/models-and-changesets explanation/what-happens-to-a-request
+
+* What you will build
+A page where visitors leave their name and a message. You will start the server in the
+first step and keep it running until the end.
+
+You need Shiso loaded, as its [[/projects/shiso][project page]] shows. Write the code in one file,
+=guestbook.lisp=, and compile each form as you add it. When a later step defines =index= or the
+module again, replace the earlier definition in the file. Begin with a package:
+
+#+BEGIN_SRC lisp
+(defpackage :guestbook
+  (:use :cl)
+  (:local-nicknames (:s :shiso)
+                    (:ah :almighty-html)))
+
+(in-package :guestbook)
+#+END_SRC
+
+* Answer a request
+A /controller/ is a function that returns a response. A /module/ gives it a path, and
+an /application/ mounts the module:
+
+#+BEGIN_SRC lisp
+(defun index ()
+  (s:http-response "Welcome to the guestbook."))
+
+(s:define-module guestbook
+  (:urls (:GET "/" #'index "index")))
+
+(s:define-application app ()
+  (:modules ("" guestbook)))
+#+END_SRC
+
+The module stores the controller's name and looks up its function for each request, so it
+always calls the newest version.
+
+Keep the database in memory for now, and start the server:
+
+#+BEGIN_SRC lisp
+(s:configure (:database :name ":memory:"))
+
+(s:start app :port 8080)
+#+END_SRC
+
+Open =http://127.0.0.1:8080/=, or request the page from a shell:
+
+#+BEGIN_SRC sh :results output
+curl -s http://127.0.0.1:8080/
+#+END_SRC
+
+#+RESULTS:
+Welcome to the guestbook.
+
+* Send a page
+Define a component for the page, and replace =index= with a version that uses it. Compile both, and
+keep the server running:
+
+#+BEGIN_SRC lisp
+(ah:define-component ac-page (&key title children)
+  (ah:</>
+   (html :lang "en"
+     (head (meta :charset "utf-8")
+           (title title))
+     (body (h1 title)
+           children))))
+
+(defun index ()
+  (s:http-response
+   (ah:render-to-string
+    (ah:</> (ac-page :title "Guestbook"
+              (p "Nobody has written yet."))))))
+#+END_SRC
+
+#+BEGIN_SRC sh :results output
+curl -s http://127.0.0.1:8080/
+#+END_SRC
+
+#+RESULTS:
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Guestbook</title></head><body><h1>Guestbook</h1><p>Nobody has written yet.</p></body></html>
+
+Reload the page in the browser. It shows the new version, without a restart.
+
+* Store the entries
+A /model/ describes a database table and its columns:
+
+#+BEGIN_SRC lisp
+(s:define-model entry
+    ((name    :field-type :char :max-length 40)
+     (message :field-type :text)))
+#+END_SRC
+
+The server creates missing tables when it starts. Yours is already running, so create
+this one now:
+
+#+BEGIN_SRC lisp :results output
+(s:migrate 'entry)
+#+END_SRC
+
+#+RESULTS:
+entry (table entry):
+  CREATE TABLE entry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name VARCHAR(40) NOT NULL,
+      message TEXT NOT NULL,
+      created_at TIMESTAMP,
+      updated_at TIMESTAMP
+  );
+Migrated 1 table.
+
+Add an entry from the REPL:
+
+#+BEGIN_SRC lisp
+(mito:create-dao 'entry :name "Ada" :message "Hello from the REPL!")
+
+(mapcar 'entry-name (mito:select-dao 'entry))
+#+END_SRC
+
+#+RESULTS:
+("Ada")
+
+=define-model= created =entry-name=, and a reader like it for every field.
+
+* Show the form
+A /changeset/ is a form without its HTML. It describes the fields, checks what the user
+submits and saves it. This one takes its fields from the model:
+
+#+BEGIN_SRC lisp
+(s:define-changeset entry-form ()
+  (:model entry))
+#+END_SRC
+
+Now the page needs a form. =field-context= returns everything that the HTML of a field
+needs:
+
+#+BEGIN_SRC lisp
+(ah:define-component ac-field (&key changeset name)
+  (let ((field (s:field-context changeset name)))
+    (ah:</>
+     (p (label (getf field :label) " "
+          (input :name (getf field :name-string)
+                 :value (getf field :value)))
+        (loop for problem in (getf field :errors)
+              collect (ah:</> (strong " " problem)))))))
+
+(defun guestbook-page (changeset)
+  (ah:render-to-string
+   (ah:</>
+    (ac-page :title "Guestbook"
+      (loop for entry in (mito:select-dao 'entry)
+            collect (ah:</> (p (b (entry-name entry)) ": "
+                               (entry-message entry))))
+      (form :method "POST" :action "/"
+        (s:ac-csrf-input)
+        (ac-field :changeset changeset :name 'name)
+        (ac-field :changeset changeset :name 'message)
+        (button "Sign"))))))
+#+END_SRC
+
+=ac-csrf-input= is a hidden field that shows the form came from your own page. Shiso
+refuses a form without it.
+
+* Handle the form
+=index= shows an empty form, and =sign= handles a submitted one. Replace =index= and the module in your
+file with these:
+
+#+BEGIN_SRC lisp
+(defun index ()
+  (s:http-response (guestbook-page (s:cast 'entry-form))))
+
+(defun sign ()
+  (let ((changeset (s:cast 'entry-form :data (s:request-params))))
+    (cond ((s:validate-changeset changeset)
+           (s:save-changeset changeset)
+           (s:redirect-response (s:url "guestbook:index")))
+          (t
+           (s:http-response (guestbook-page changeset) :code 422)))))
+
+(s:define-module guestbook
+  (:urls (:GET  "/" #'index "index")
+         (:POST "/" #'sign  "sign")))
+#+END_SRC
+
+If the form is valid, =sign= saves the entry and sends the browser back to the page. If not,
+it shows the page again with the same changeset, which contains what the visitor typed and the
+errors.
+
+Open the page and sign it with the name =Grace= and the message =What a lovely book.= Then type a
+name, leave the message empty and submit the form again:
+
+# RUN: (load "visitor.lisp")
+# RUN: (cl-user::post "/" "name" "Grace" "message" "What a lovely book.")
+# RUN: (defvar *refused* (cl-user::post "/" "name" "Alan" "message" ""))
+# RUN: (unless (and (search "This field is required." *refused*) (search "value=\"Alan\"" *refused*)) (error "not refused: ~a" *refused*))
+#+BEGIN_SRC text
+Message [          ]  This field is required.
+#+END_SRC
+
+The name is still in its field.
+
+* Read the entries from the REPL
+The site and the REPL are the same program, so you can read the entries that visitors made. If you
+signed as Grace, that entry comes after Ada's:
+
+#+BEGIN_SRC lisp
+(loop for entry in (mito:select-dao 'entry)
+      collect (list (entry-name entry) (entry-message entry)))
+#+END_SRC
+
+#+RESULTS:
+(("Ada" "Hello from the REPL!") ("Grace" "What a lovely book."))
+
+* Stop
+#+BEGIN_SRC lisp
+(s:stop)
+#+END_SRC
+
+The entries were in memory, so they are gone. To keep them, give the database a file,
+="guestbook.db"=, and start again.
+
+* What you have learned
+You defined a controller, a module and an application, and then a model, a changeset and a
+page. You did it all while the site was running.
+
+From here:
+
+- [[how-to/let-people-sign-in][How-to: Let people sign in]] adds accounts and the admin.
+- [[how-to/update-open-pages][How-to: Update open pages]] shows a new entry immediately on every open page.
+- [[explanation/what-happens-to-a-request][Explanation: What happens to a request]] explains what happens between =curl= and =index=.

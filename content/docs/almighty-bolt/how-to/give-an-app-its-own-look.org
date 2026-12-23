@@ -1,0 +1,108 @@
+#+TITLE: Give an App\\Its Own Look
+#+SUBTITLE: Make a theme from three colors, change it while the window is open, and check that it is readable in dark and light.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: almighty-bolt
+#+VERIFIED: almighty-bolt 0.3.0, SBCL 2.6.10
+#+RELATED: reference/apps-and-windows explanation/describing-every-frame
+
+* Define a theme
+In the code on this page, =bolt= is a nickname for =almighty-bolt=.
+
+Choose a background, a text color and an accent. almighty-bolt derives the other colors
+from them:
+
+# RUN: (setf *package* (eval '(defpackage :app (:use :cl) (:local-nicknames (:bolt :almighty-bolt)))))
+#+BEGIN_SRC lisp
+(bolt:define-theme :sea (:base :dark)
+  :background "#0b1f2a"
+  :text "#e6f1f2"
+  :accent "#20a090"
+  :radius 4)
+
+(mapcar (lambda (color)
+          (bolt:color-hex (bolt:theme-color color (bolt:find-theme :sea))))
+        '(:accent :button-hover :dim-text :field-border))
+#+END_SRC
+
+#+RESULTS:
+("#20a090" "#3bab9d" "#839298" "#4d5e66")
+
+The last three were derived. To choose one yourself, add it to the theme.
+
+* Use the theme
+Put =with-theme= around the whole app, or around part of it:
+
+#+BEGIN_SRC lisp
+(defun make-app ()
+  (lambda ()
+    (bolt:with-theme (:sea)
+      (bolt:padding (:all 24)
+        (bolt:button "Dive" :id :dive)))))
+#+END_SRC
+
+When you compile the =define-theme= form again with another color, open windows update
+immediately.
+
+* Follow the system's appearance
+Without a theme, a window is dark or light to match the system. To do the same with your
+own themes, check =appearance=:
+
+#+BEGIN_SRC lisp
+(bolt:define-theme :sea-light (:base :light)
+  :accent "#20a090")
+
+(defun make-app ()
+  (lambda ()
+    (bolt:with-theme ((if (eq (bolt:appearance) :dark) :sea :sea-light))
+      (bolt:padding (:all 24)
+        (bolt:button "Dive" :id :dive)))))
+#+END_SRC
+
+* Use the theme's colors
+In a =:color= option, name a color of the theme, so that it changes with the theme:
+
+#+BEGIN_SRC lisp :needs "a window"
+(bolt:panel (:all 12 :color '(:accent :alpha 0.2))
+  (bolt:label "Saved" :id :saved :color :accent))
+#+END_SRC
+
+* Check the contrast
+=contrast-ratio= compares two colors. The WCAG guideline for normal text is 4.5 or more:
+
+#+BEGIN_SRC lisp
+(flet ((contrast (theme a b)
+         (let ((theme (bolt:find-theme theme)))
+           (round (bolt:contrast-ratio (bolt:theme-color a theme)
+                                       (bolt:theme-color b theme))))))
+  (list (contrast :sea :text :background)
+        (contrast :sea :button-text :button)))
+#+END_SRC
+
+#+RESULTS:
+(15 6)
+
+* Use the theme designer
+The repository includes a theme designer, built with almighty-bolt. It previews every
+widget in your theme and writes the =define-theme= form for you:
+
+#+BEGIN_SRC lisp :needs "a window"
+(asdf:load-system "almighty-bolt-theme-designer")
+
+(uiop:symbol-call :almighty-bolt-theme-designer :open-designer)
+#+END_SRC
+
+* What goes wrong
+** The text on a button is hard to read
+The second number above is too low. Make the accent darker or lighter, or set
+=:button-text= in the theme.
+
+** Part of the window keeps the old colors
+Tooltips and toasts use the window's theme. Make =with-theme= the outermost form of the
+app, so that it applies to the whole window.
+
+* See also
+- [[reference/apps-and-windows][Reference: Apps, windows and themes]].

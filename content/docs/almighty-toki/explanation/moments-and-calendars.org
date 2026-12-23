@@ -1,0 +1,118 @@
+#+TITLE: Moments and\\Calendars
+#+SUBTITLE: A moment is the same everywhere, but a date depends on the place. Most mistakes with time come from confusing the two. This is how almighty-toki keeps them apart.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Explanation
+#+NUMBER: 1
+#+LIBRARY: almighty-toki
+#+VERIFIED: almighty-toki 0.0.1, SBCL 2.6.10
+#+RELATED: tutorials/plan-a-course reference/dates-and-times
+
+* A moment has no zone
+A rocket launches once. It is Saturday morning in Tokyo and Friday evening in New York,
+but it is the same launch. A =toki= represents the launch, and not the time on either
+clock.
+
+So a =toki= doesn't store a zone, even when you gave one to make it:
+
+#+BEGIN_SRC lisp
+(at:same? (at:toki 2026 3 14 :hour 9 :timezone "Asia/Tokyo")
+          (at:toki 2026 3 13 :hour 20 :timezone "America/New_York"))
+#+END_SRC
+
+#+RESULTS:
+T
+
+=toki= uses the zone to find the moment, and then discards it. You need a zone again only
+to turn the moment into a date and time, and by then it is often a different user's zone.
+That is why functions that return a day or an hour take =:timezone=, and why comparing
+two moments never needs one.
+
+* A calendar needs a place
+"Tomorrow", "this month" and "Monday" are calendar terms, and a calendar depends on a
+place. When you don't name one, almighty-toki uses UTC.
+
+It could use the machine's zone, as many libraries do. But then a program can be right on
+the laptop where it was written and wrong on a server in another zone, and the mistake
+shows only around midnight. With UTC, the result is the same everywhere. If a zone is
+missing, you notice early and add it.
+
+* What a month is
+Add a month to January 31. There is no February 31, so the result has to be another day:
+
+#+BEGIN_SRC lisp
+(let ((date (at:toki 2026 1 31)))
+  (list (at:to-date (at:add date :months 1))
+        (at:to-date (at:add (at:add date :months 1) :months 1))
+        (at:to-date (at:add date :months 2))))
+#+END_SRC
+
+#+RESULTS:
+("2026-02-28" "2026-03-28" "2026-03-31")
+
+The result is the last day of the month. Compare the other two results: adding one month
+twice isn't the same as adding two months, because the first step lost the 31. No library
+can avoid this, because months have different lengths.
+
+=time-loop= also takes one step after another, so it loses the 31 as well. For the last
+day of each month, step from the first and ask for the end:
+
+#+BEGIN_SRC lisp
+(at:time-loop for month from (at:toki 2026 1 1) to (at:toki 2026 5 1) by :month
+              collect (at:to-date (at:end-of month :month)))
+#+END_SRC
+
+#+RESULTS:
+("2026-01-31" "2026-02-28" "2026-03-31" "2026-04-30")
+
+* What a duration is
+A duration is a set of amounts: months, days, hours and so on. It keeps the amounts you
+gave. Ninety minutes stays ninety minutes, and doesn't become an hour and a half:
+
+#+BEGIN_SRC lisp
+(let ((film (at:duration :minutes 90)))
+  (list film (at:in-hours film) (at:in-seconds film)))
+#+END_SRC
+
+#+RESULTS:
+(#<ALMIGHTY-TOKI/DURATION:DURATION 90 minutes> 1 5400)
+
+When you add a duration of one month to a date, it is a calendar month. When you convert
+it to seconds, it is an average month:
+
+#+BEGIN_SRC lisp
+(let ((month (at:duration :months 1)))
+  (list (at:to-date (at:toki+ (at:toki 2026 2 1) month))
+        (at:in-seconds month)))
+#+END_SRC
+
+#+RESULTS:
+("2026-03-01" 2629800)
+
+The average month is a twelfth of 365.25 days. That is fine for "about two months", but
+wrong for calculating rent. Between two dates, =toki-= counts only days and smaller units,
+which are exact.
+
+* After the table ends
+Zone data is a table of the moments when clocks change. The table ends at some year, but
+daylight saving continues after it. The zone files also contain a rule for later years,
+and almighty-toki follows it:
+
+#+BEGIN_SRC lisp
+(at:with-timezone ("America/New_York")
+  (list (at:dst? (at:toki 2060 1 1))
+        (at:dst? (at:toki 2060 7 1))))
+#+END_SRC
+
+#+RESULTS:
+(NIL T)
+
+Governments change these rules, sometimes at short notice. For an appointment years away,
+store the local time and the name of the zone, and calculate the moment closer to the
+date.
+
+* See also
+- [[tutorials/plan-a-course][Tutorial: Plan a course]].
+- [[how-to/work-with-time-zones][How-to: Work with time zones]].
+- [[local-time/explanation/how-a-timestamp-is-stored][local-time: How a timestamp is stored]] describes the storage format.

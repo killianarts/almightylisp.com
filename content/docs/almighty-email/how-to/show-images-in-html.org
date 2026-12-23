@@ -1,0 +1,89 @@
+#+TITLE: Show Images\\in HTML
+#+SUBTITLE: Send a logo or a chart inside the message, so that it displays without a request to a web server.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: How-to
+#+NUMBER: 2
+#+LIBRARY: almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+#+RELATED: reference/messages explanation/how-text-becomes-mail
+
+* Add the image, then write the HTML
+=add-inline= returns the image's Content-ID. The HTML refers to it as =cid:=
+and the ID, so make the message first and set its HTML second:
+
+# RUN: (defvar *logo* (merge-pathnames "docs-logo.png" (uiop:temporary-directory)))
+# RUN: (with-open-file (o *logo* :direction :output :if-exists :supersede :element-type '(unsigned-byte 8)) (write-sequence #(137 80 78 71 13 10 26 10) o))
+#+BEGIN_SRC lisp
+(defun receipt (to logo)
+  (let* ((message (almighty-email:make-message
+                   :from "shop@example.com" :to to
+                   :subject "Your receipt"
+                   :text "Thank you for your order."))
+         (id (almighty-email:add-inline message logo)))
+    (setf (almighty-email:message-html message)
+          (format nil "<img src=\"cid:~a\" alt=\"The shop\" width=\"120\">~
+                       <p>Thank you for your order.</p>"
+                  id))
+    message))
+
+(almighty-email:message-html (receipt "grace@example.org" *logo*))
+#+END_SRC
+
+#+RESULTS:
+"<img src=\"cid:2fe36580a2caac929220ff4a@example.com\" alt=\"The shop\" width=\"120\"><p>Thank you for your order.</p>"
+
+=*logo*= is the pathname of a PNG file. The file is read when you call
+=add-inline=, and its MIME type is guessed from its name.
+
+* Use an image you made in memory
+Pass the octets with a =:filename= or a =:content-type=, so the MIME type is
+known:
+
+#+BEGIN_SRC lisp
+(let ((message (almighty-email:make-message :from "shop@example.com"
+                                            :to "grace@example.org"))
+      (octets (coerce #(137 80 78 71) '(vector (unsigned-byte 8)))))
+  (almighty-email:add-inline message octets :content-type "image/png")
+  (almighty-email:attachment-content-type
+   (first (almighty-email:message-inline-parts message))))
+#+END_SRC
+
+#+RESULTS:
+"image/png"
+
+* What goes wrong
+** The image shows as an attachment
+Mail programs list an inline part that the HTML doesn't use. Check that the
+=src= has =cid:= and the whole ID, and no angle brackets.
+
+** There is no HTML
+An inline part needs HTML that displays it:
+
+#+BEGIN_SRC lisp :results error
+(let ((message (almighty-email:make-message :from "shop@example.com"
+                                            :to "grace@example.org"
+                                            :text "Look!")))
+  (almighty-email:add-inline message *logo*)
+  (almighty-email:message-string message))
+#+END_SRC
+
+#+RESULTS:
+MESSAGE-INVALID:
+The message can't be written: it has inline parts and no HTML to show them
+
+To send an image with a plain text message, use =add-attachment=.
+
+** The octets are refused
+A literal such as =#(1 2 3)= is a general vector. =add-inline= and
+=add-attachment= need a vector of =(unsigned-byte 8)=, so =coerce= it, as above. A
+buffer that you filled from a binary stream already has the right type.
+
+** The message is large
+Every recipient receives every image, and base64 makes each one a third larger. Put
+a large image on a web server and link to it.
+
+* See also
+- [[reference/messages][Reference: Messages]] has =add-inline= and =add-attachment=.
+- [[how-to/send-a-message][How-to: Send a message]].

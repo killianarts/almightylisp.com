@@ -1,0 +1,121 @@
+#+CODE: EM
+#+TITLE: almighty-email
+#+PROJECT: 5
+#+HEADLINE: Write a Letter\\Any Server\\Can Read
+#+SUBTITLE: Give it addresses, a subject, a body and some files. almighty-email writes the message a mail server expects, in any language, and prevents header injection.
+#+SUMMARY: Builds email messages in Common Lisp: text and HTML, attachments, inline images, any script in any header, and no header injection.
+#+VERSION: 0.1.0
+#+STATUS: First release
+#+PLATFORMS: SBCL
+#+NEEDS: babel, idna, ironclad
+#+LICENSE: MIT
+#+SOURCE: https://github.com/killianarts/almighty-email
+#+VERIFIED: almighty-email 0.1.0, SBCL 2.6.10
+
+* What it is
+An email is text in a format that has grown over several decades. The rules say
+how to write a Japanese subject in ASCII, where a long line may break, and how to
+put a file inside a message. almighty-email follows those rules, so you only
+supply the content.
+
+It builds messages but doesn't send them. Send them with [[/projects/almighty-smtp][almighty-smtp]], or any
+program that takes a message as text. In [[/projects/shiso][Shiso]], =shiso:send-mail= uses both.
+
+* Install
+Clone the repository where ASDF looks for systems:
+
+#+BEGIN_SRC sh
+git clone https://github.com/killianarts/almighty-email ~/common-lisp/almighty-email
+#+END_SRC
+
+Its dependencies, =babel=, =cl-base64=, =idna=, =trivial-mimes= and
+=ironclad=, are all in Quicklisp, so let Quicklisp load it:
+
+#+BEGIN_SRC lisp :needs "Quicklisp"
+(ql:quickload "almighty-email")
+#+END_SRC
+
+* At a glance
+#+BEGIN_SRC lisp :results output
+(defvar *message*
+  (almighty-email:make-message
+   :from "Shiso <noreply@example.jp>"
+   :to "山田太郎 <taro@example.jp>"
+   :bcc "archive@example.jp"
+   :subject "ご注文ありがとうございます"
+   :text "Your order is on its way."))
+
+(almighty-email:write-message *message* *standard-output*
+                              :policy almighty-email:*display-policy*)
+#+END_SRC
+
+#+RESULTS:
+Date: Wed, 23 Dec 2026 02:33:01 +0900
+From: Shiso <noreply@example.jp>
+To: =?utf-8?b?5bGx55Sw5aSq6YOO?= <taro@example.jp>
+Subject: =?utf-8?b?44GU5rOo5paH44GC44KK44GM44Go44GG44GU44GW44GE44G+44GZ?=
+Message-ID: <780c3aada59f9d11e76dbcbd1d7f7110@example.jp>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+ 
+Your order is on its way.
+
+The blind copy isn't in any header. It is only in the list of addresses for the
+server:
+
+#+BEGIN_SRC lisp
+(almighty-email:envelope-recipients *message*)
+#+END_SRC
+
+#+RESULTS:
+("taro@example.jp" "archive@example.jp")
+
+* Key features
+- *Text and HTML bodies.* Send either or both. Each uses the shortest safe
+  encoding.
+- *Attachments.* Attach a file, a string or octets. The MIME type is guessed from
+  the file name.
+- *Inline images.* The HTML can display images from inside the message, without a
+  web server.
+- *Any language.* Subjects, names, file names and domains can use any script.
+- *No header injection.* A line break in a subject, a name, a header or a file
+  name signals an error before anything is written.
+- *Checked addresses.* Malformed addresses are caught when you make the message.
+- *Three policies.* Write the same message for a mail server, for a server that
+  accepts UTF-8 headers, or for your screen.
+
+Its limits: it doesn't read messages, sign them with DKIM or encrypt them.
+Addresses can't contain comments, groups or quoted local parts, which the standard
+allows but are rare.
+
+* Beside other Common Lisp libraries
+
+| Library        | Builds                        | Reads messages | Sends      |
+|----------------+-------------------------------+----------------+------------|
+| almighty-email | Text, HTML, attachments, inline images | No    | No         |
+| cl-smtp        | Text, HTML, attachments       | No             | Yes        |
+| cl-mime        | MIME parts, from objects you make | Yes        | No         |
+| mel-base       | MIME parts                    | Yes            | Yes        |
+
+- Choose *cl-smtp* when the message is simple and you send it at once.
+- Choose *cl-mime* when you need to parse mail, or to build MIME parts of any
+  structure yourself. The 40ants fork is the maintained one.
+- Choose *mel-base* for a mail client, with folders, POP3 and IMAP.
+- Choose *almighty-email* when a program generates the messages: receipts, password
+  resets and reports, in any language, with attachments and images, and with
+  user input in the subject.
+
+* Beside other languages
+
+| Library              | Shape                             | Sends too            |
+|----------------------+-----------------------------------+----------------------|
+| almighty-email       | One function, and two to add files | No: almighty-smtp   |
+| email (Python)       | A message object, with policies   | No: =smtplib=        |
+| Nodemailer (Node.js) | One object of options             | Yes                  |
+| lettre (Rust)        | A typed builder                   | Yes                  |
+
+Python's =email= package is the closest. It also has policies, which write one
+message in different ways for different destinations. In Rust, lettre's builder is
+typed, so the compiler catches some mistakes. In almighty-email they are
+conditions, signaled when you make the message at the REPL.

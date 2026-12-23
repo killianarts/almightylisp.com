@@ -1,0 +1,179 @@
+#+TITLE: Connections\\and Sending
+#+SUBTITLE: Opening a connection and every option it takes, sending messages, and the lower-level protocol functions.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-smtp
+#+VERIFIED: almighty-smtp 0.1.0, SBCL 2.6.10
+#+RELATED: how-to/connect-to-a-mail-service explanation/what-happens-when-you-send
+
+* Connecting
+** open-connection
+#+BEGIN_NOTE Syntax
+~(open-connection host &key port (security :starttls) (verify t) ca-file local-hostname credentials allow-insecure-auth (connect-timeout 10) (timeout 60) (data-timeout 600))~
+#+END_NOTE
+Connects, sends =EHLO=, starts TLS and logs in. Returns an =smtp-connection=
+that is ready for =send-message=.
+
+| Argument               | Meaning                                                              | Default                |
+|------------------------+----------------------------------------------------------------------+------------------------|
+| =:port=                | The port                                                             | 587, 465 or 25, by =:security= |
+| =:security=            | =:starttls=, =:tls= or =:none=                                       | =:starttls=            |
+| =:verify=              | Whether to check the certificate and the host name in it             | =t=                    |
+| =:ca-file=             | A PEM file of certificates to trust in place of the system's         | =nil=                  |
+| =:local-hostname=      | The name to send in =EHLO=                                           | This machine's name    |
+| =:credentials=         | ~(user password)~, or ~(mechanism user password)~, where the mechanism is =:plain=, =:login= or =:xoauth2= | =nil=, for no login |
+| =:allow-insecure-auth= | Whether to send credentials without TLS                              | =nil=                  |
+| =:connect-timeout=     | Seconds to wait for a connection                                     | =10=                   |
+| =:timeout=             | Seconds to wait for each reply                                       | =60=                   |
+| =:data-timeout=        | Seconds to send a message and receive the reply                      | =600=                  |
+
+Signals =smtp-connection-error=, =smtp-timeout=, =smtp-tls-error=,
+=starttls-unsupported=, =insecure-authentication=, =mechanism-unsupported= or
+=authentication-failed=. Outside SBCL, only =:connect-timeout= has an effect.
+
+** with-connection
+#+BEGIN_NOTE Syntax
+~(with-connection (var host &rest options) &body body)~
+#+END_NOTE
+Opens a connection with the =options= of =open-connection=, runs =body= with
+=var= bound to it, and closes it.
+
+** close-connection
+#+BEGIN_NOTE Syntax
+~(close-connection connection)~
+#+END_NOTE
+Sends =QUIT= and closes the connection. Never signals an error. Returns =nil=.
+
+** connection-alive-p
+#+BEGIN_NOTE Syntax
+~(connection-alive-p connection)~
+#+END_NOTE
+Sends =NOOP=. Returns true when the server answers. Call it before you reuse an
+idle connection.
+
+** reset-connection
+#+BEGIN_NOTE Syntax
+~(reset-connection connection)~
+#+END_NOTE
+Sends =RSET=, which cancels a message in progress.
+
+* Sending
+** send-message
+#+BEGIN_NOTE Syntax
+~(send-message connection from recipients message &key smtputf8)~
+#+END_NOTE
+Sends one message over an open connection.
+
+| Argument      | Meaning                                                                   | Default |
+|---------------+---------------------------------------------------------------------------+---------|
+| =from=        | The envelope sender. ~""~ sends a bounce                                  |         |
+| =recipients=  | A list of addresses, without display names                                |         |
+| =message=     | A string or octets: headers, an empty line and the body, with any line endings |    |
+| =:smtputf8=   | Whether to request =SMTPUTF8=, for headers in UTF-8. A non-ASCII address requests it automatically | =nil= |
+
+Returns two values: the refused recipients, as a list of ~(address . reply)~,
+and the server's last =reply=. Signals =recipients-refused= when the server
+refuses all of them. Also signals =sender-refused=, =message-refused=,
+=message-too-large=, =extension-unsupported= and =invalid-address=.
+
+* Inspecting a connection
+** connection-extension
+#+BEGIN_NOTE Syntax
+~(connection-extension connection name)~
+#+END_NOTE
+Looks up the extension =name=, such as ="SIZE"=, in any case. Returns two
+values: its parameters, a list of strings, and whether the server offers it. An
+extension without parameters gives =nil= and =t=, so test the second value.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~smtp-connection~ | The class of a connection. |
+| ~(connection-host connection)~ | Returns the host. |
+| ~(connection-port connection)~ | Returns the port. |
+| ~(connection-security connection)~ | Returns =:starttls=, =:tls= or =:none=. |
+| ~(connection-tls-p connection)~ | Returns true once TLS has started. |
+| ~(connection-open-p connection)~ | Returns true until the connection is closed. |
+| ~(connection-greeting connection)~ | Returns the server's first =reply=. |
+| ~(connection-extensions connection)~ | Returns the server's extensions, a list of ~(name . parameters)~. |
+| ~(connection-local-hostname connection)~ | Returns the name sent in =EHLO=. |
+| ~(connection-timeout connection)~ | Returns the seconds allowed for each reply. |
+| ~(connection-data-timeout connection)~ | Returns the seconds allowed for a message. |
+
+* Credentials
+
+| Name | Description |
+|------+-------------|
+| ~credentials~ | The class of a user name with a password or access token. |
+| ~(parse-credentials spec)~ | Converts a =:credentials= list into =credentials=. |
+| ~(credentials-mechanism credentials)~ | Returns =:plain=, =:login=, =:xoauth2=, or =nil= for automatic choice. |
+| ~(credentials-user credentials)~ | Returns the user name. |
+| ~(credentials-secret credentials)~ | Returns the password or token. |
+| ~(choose-mechanism credentials offered)~ | Returns the mechanism to use, given the names the server offers. Prefers =:plain= to =:login=. Signals =mechanism-unsupported= when none fits. |
+| ~(plain-response credentials)~ | Returns the =AUTH PLAIN= response: a NUL, the user, a NUL and the password, in base64. |
+| ~(xoauth2-response credentials)~ | Returns the =AUTH XOAUTH2= response: ~user=USER^Aauth=Bearer TOKEN^A^A~ in base64, where ~^A~ is octet 1. |
+| ~(base64-utf-8 string)~ | Encodes =string= as UTF-8 and then base64. |
+| ~(decode-base64-utf-8 string)~ | Decodes the result of =base64-utf-8=. Returns =nil= when =string= isn't base64. |
+
+* Variables
+
+| Name | Description | Default |
+|------+-------------+---------|
+| ~*transcript*~ | A character stream that receives every line, marked =C:= for the client or =S:= for the server. Credentials are never written to it. | =nil= |
+| ~*maximum-line-length*~ | The longest reply line to accept, in octets. | =8192= |
+
+* The protocol
+These functions send commands that the library doesn't wrap.
+
+** command
+#+BEGIN_NOTE Syntax
+~(command connection line &key (expect '(250)) (condition 'smtp-reply-error) (show line))~
+#+END_NOTE
+Sends =line= and returns the =reply=. When the reply's code isn't in =:expect=,
+signals =:condition=, a subclass of =smtp-reply-error=. =:show= replaces =line=
+in transcripts and errors, to hide a secret.
+
+** exchange
+#+BEGIN_NOTE Syntax
+~(exchange connection line &key (show line))~
+#+END_NOTE
+Sends =line= and returns the =reply=, whatever its code.
+
+** parse-reply-line
+#+BEGIN_NOTE Syntax
+~(parse-reply-line line)~
+#+END_NOTE
+Parses one line of a reply. Returns three values: the code, true when more lines
+follow, and the text. Signals =smtp-protocol-error= when =line= isn't a reply
+line.
+
+** call-with-timeout
+#+BEGIN_NOTE Syntax
+~(call-with-timeout seconds function &key host)~
+#+END_NOTE
+Calls =function= and returns its values. When the call takes longer than
+=seconds=, signals =smtp-timeout= with =:host= as its host. =nil= for =seconds=
+means no limit. The limit works on SBCL only.
+
+** Other names
+
+| Name | Description |
+|------+-------------|
+| ~(with-timeout (seconds &key host) &body body)~ | Runs =body= under =call-with-timeout=. |
+| ~(exchange-octets connection octets)~ | Sends =octets= unchanged and returns the =reply=. Waits up to the data timeout. |
+| ~(read-reply stream)~ | Reads every line of a reply and returns a =reply=. |
+| ~(read-line-octets stream)~ | Reads one line and returns it as a string, without its line ending. |
+| ~(write-line-octets stream line &key (show line))~ | Writes =line= as UTF-8, followed by CRLF. |
+| ~(prepare-data message)~ | Returns the octets to send after =DATA=: CRLF line endings, doubled leading periods and the final period. |
+| ~(message-octets message)~ | Encodes a string as UTF-8. Returns octets unchanged. |
+| ~(check-envelope-address address &key allow-empty)~ | Returns =address=, or signals =invalid-address= when it can't appear in =MAIL FROM= or =RCPT TO=. |
+| ~(ascii-string-p string)~ | Returns true when every character is ASCII. |
+| ~(eight-bit-p octets)~ | Returns true when any octet is above 127. |
+
+* See also
+- [[reference/conditions][Reference: Conditions and replies]].
+- [[how-to/connect-to-a-mail-service][How-to: Connect to a mail service]].

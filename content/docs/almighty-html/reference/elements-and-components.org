@@ -1,0 +1,159 @@
+#+TITLE: Elements and\\Components
+#+SUBTITLE: The =</>= macro, components, rendering, the helpers for props and classes, and every built-in tag.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 1
+#+LIBRARY: almighty-html
+#+VERIFIED: almighty-html 2.0.0, SBCL 2.6.10
+#+RELATED: how-to/accept-extra-attributes explanation/elements-before-strings
+
+* Elements
+** </>
+#+BEGIN_NOTE Syntax
+~(</> &body forms)~
+#+END_NOTE
+Returns an element for a form that starts with the name of a tag or a component.
+Several forms return a fragment.
+
+| Form inside =</>=             | Meaning                                                  |
+|-------------------------------+----------------------------------------------------------|
+| ~(tag :name value … child …)~ | An element with attributes and children                  |
+| ~(tag plist child …)~         | An element with the attributes in a non-empty =plist=    |
+| ~:@ plist~                    | Among the attributes: inserts those of =plist=. Later attributes replace earlier ones |
+| Any other form                | Lisp code whose value is a child                         |
+
+| Attribute value | Output                               |
+|-----------------+--------------------------------------|
+| =t=             | The attribute's name alone           |
+| =nil=           | Nothing                              |
+| A string        | The string, escaped and quoted       |
+| Anything else   | Its =princ= form, escaped and quoted |
+
+| Child               | Output                                        |
+|---------------------+-----------------------------------------------|
+| =nil=               | Nothing                                       |
+| A string            | The string, escaped                           |
+| A number            | Its digits                                    |
+| A list              | Each member in order                          |
+| An element          | Its HTML                                      |
+| Any other object    | The result of =render-almighty-object=        |
+
+** Special tags
+| Tag      | Output                                                              |
+|----------+---------------------------------------------------------------------|
+| =<>=     | Its children, without a surrounding tag                             |
+| =raw!=   | Its children, without escaping                                      |
+| =<!--=   | An HTML comment. Its children are written without escaping          |
+| =html=   | ~<!DOCTYPE html>~, followed by the =html= element                   |
+
+** Void tags
+These tags have no end tag, and any children are ignored: =area=, =base=, =br=,
+=col=, =embed=, =hr=, =img=, =input=, =link=, =meta=, =param=, =source=, =track=
+and =wbr=.
+
+* Components
+** define-component
+#+BEGIN_NOTE Syntax
+~(define-component name props &body body)~
+#+END_NOTE
+Defines a component that you use like a tag inside =</>=. =props= is an empty
+lambda list, or one that uses =&key=, =&rest= or both. When the component has
+children, they are passed as =:children=, in a flat list. =body= returns an
+element, a string, a list or =nil=. A component takes precedence over a built-in
+tag with the same name.
+
+** *component-prefix*
+A string that every component name must start with, or =nil= to allow any name.
+The default is =nil=. =define-component= signals an error for a name without the
+prefix.
+
+** register-web-components
+#+BEGIN_NOTE Syntax
+~(register-web-components &rest names)~
+#+END_NOTE
+Makes each of =names= a tag inside =</>=, for custom elements such as
+=my-element=. The names aren't evaluated.
+
+** clear-web-components
+#+BEGIN_NOTE Syntax
+~(clear-web-components)~
+#+END_NOTE
+Removes every registered web component.
+
+* Rendering
+** render-to-string
+#+BEGIN_NOTE Syntax
+~(render-to-string node &key pretty)~
+#+END_NOTE
+Returns the HTML of =node= as a string. =node= is anything that can be a child.
+With =:pretty t=, indents the output. Indentation adds whitespace between
+elements. The default is =nil=.
+
+** render-to-stream
+#+BEGIN_NOTE Syntax
+~(render-to-stream node stream &key pretty)~
+#+END_NOTE
+Writes the HTML of =node= to =stream=, with the same options. Returns no values.
+
+** render-almighty-object
+#+BEGIN_NOTE Syntax
+~(render-almighty-object object)~
+#+END_NOTE
+Generic function. Specialize it on your own class to define how its objects
+render. Return an element, a string or =nil=. The default method returns the
+=princ= form of =object=.
+
+** *collapse-attribute-whitespace*
+When true, each run of spaces, tabs and newlines in an attribute value becomes one
+space. The default is =t=.
+
+* Helpers
+** clsx
+#+BEGIN_NOTE Syntax
+~(clsx &rest args)~
+#+END_NOTE
+Returns a string of class names separated by spaces. Flattens lists, and skips
+=nil= and empty strings.
+
+** merge-props
+#+BEGIN_NOTE Syntax
+~(merge-props &rest plists)~
+#+END_NOTE
+Returns a new plist that combines =plists= from left to right. A later value
+replaces an earlier one.
+
+** without-props
+#+BEGIN_NOTE Syntax
+~(without-props plist &rest keys)~
+#+END_NOTE
+Returns a new plist without =keys=.
+
+** convert-html-to-almighty
+#+BEGIN_NOTE Syntax
+~(convert-html-to-almighty source &optional output-path (indent 2))~
+#+END_NOTE
+Converts HTML to almighty-html forms. =source= is the path of an HTML file, or a
+document from =parse-html=. Returns the forms as a string. With =output-path=,
+writes them to that file and returns the path. =indent= is the number of spaces
+for each level, or =nil= for one line. See [[reference/html-parser][The HTML parser]] for its limits.
+
+* Notes
+- *Common Lisp names.* Inside =</>=, the names =map=, =time=, =set= and =search=
+  are tags. To call the Common Lisp functions, compute the value outside =</>=, for
+  example in a =let=.
+- *Mixed-case names.* Tag and attribute names are written in lowercase. Use bars to
+  keep the case, as in =:|viewBox|=.
+- *Definition order.* =</>= finds components at compile time. Define a component
+  before the code that uses it is compiled.
+
+* HTML tags
+~a~ ~abbr~ ~address~ ~area~ ~article~ ~aside~ ~audio~ ~b~ ~base~ ~bdi~ ~bdo~ ~blockquote~ ~body~ ~br~ ~button~ ~canvas~ ~caption~ ~cite~ ~code~ ~col~ ~colgroup~ ~data~ ~datalist~ ~dd~ ~del~ ~details~ ~dfn~ ~dialog~ ~div~ ~dl~ ~dt~ ~em~ ~embed~ ~fieldset~ ~figcaption~ ~figure~ ~footer~ ~form~ ~h1~ ~h2~ ~h3~ ~h4~ ~h5~ ~h6~ ~head~ ~header~ ~hgroup~ ~hr~ ~html~ ~i~ ~iframe~ ~img~ ~input~ ~ins~ ~kbd~ ~label~ ~legend~ ~li~ ~link~ ~main~ ~map~ ~mark~ ~math~ ~menu~ ~meta~ ~meter~ ~nav~ ~noscript~ ~object~ ~ol~ ~optgroup~ ~option~ ~output~ ~p~ ~param~ ~picture~ ~pre~ ~progress~ ~q~ ~rb~ ~rp~ ~rt~ ~rtc~ ~ruby~ ~s~ ~samp~ ~script~ ~search~ ~section~ ~select~ ~slot~ ~small~ ~source~ ~span~ ~strong~ ~style~ ~sub~ ~summary~ ~sup~ ~table~ ~tbody~ ~td~ ~template~ ~textarea~ ~tfoot~ ~th~ ~thead~ ~time~ ~title~ ~tr~ ~track~ ~u~ ~ul~ ~var~ ~video~ ~wbr~
+
+* SVG tags
+~animate~ ~animatemotion~ ~animatetransform~ ~circle~ ~clippath~ ~cursor~ ~defs~ ~desc~ ~discard~ ~ellipse~ ~feblend~ ~fecolormatrix~ ~fecomponenttransfer~ ~fecomposite~ ~feconvolvematrix~ ~fediffuselighting~ ~fedisplacementmap~ ~fedistantlight~ ~fedropshadow~ ~feflood~ ~fefunca~ ~fefuncb~ ~fefuncg~ ~fefuncr~ ~fegaussianblur~ ~feimage~ ~femerge~ ~femergenode~ ~femorphology~ ~feoffset~ ~fepointlight~ ~fespecularlighting~ ~fespotlight~ ~fetile~ ~feturbulence~ ~filter~ ~foreignobject~ ~g~ ~hatch~ ~hatchpath~ ~image~ ~line~ ~lineargradient~ ~marker~ ~mask~ ~mesh~ ~meshgradient~ ~metadata~ ~mpath~ ~path~ ~pattern~ ~polygon~ ~polyline~ ~radialgradient~ ~rect~ ~set~ ~solidcolor~ ~stop~ ~svg~ ~switch~ ~symbol~ ~text~ ~textpath~ ~tspan~ ~use~ ~view~
+
+* See also
+- [[how-to/accept-extra-attributes][How-to: Accept extra attributes]].
+- [[reference/html-parser][Reference: The HTML parser]].

@@ -1,0 +1,220 @@
+#+TITLE: Settings
+#+SUBTITLE: Every setting Shiso has, its environment variable and its value in development, and the functions that read them.
+#+AUTHOR: Micah Killian
+#+DATE: 2026-12-22
+#+TOPIC: Lisp
+#+TYPE: Reference
+#+NUMBER: 2
+#+LIBRARY: shiso
+#+VERIFIED: shiso 1.0.0+, SBCL 2.6.10
+#+RELATED: reference/apps-and-requests explanation/what-happens-to-a-request
+
+* Shiso's settings
+Set values in =configure=, and set values that differ between machines in environment variables. For how settings work,
+see [[/projects/almighty-settei][almighty-settei]].
+
+These settings came after 1.0.0 was tagged and are in the repository: =:shiso/allowed-hosts=, =:server/trusted-proxies=,
+=:server/client-ip-header=, and those whose names begin with =:session/=, =:auth/= or =:rate-limit/=.
+
+** The site
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:shiso/environment= | =SHISO_ENV= | =:development= | The kind of machine: =:development=, =:test= or =:production=. Other defaults depend on it. It is =:production= in a built program |
+| =:shiso/site-origin= | =SHISO_SITE_ORIGIN= | ="http://localhost:5000"= | The scheme and host of the public site, for absolute URLs. Required in production |
+| =:shiso/allowed-hosts= | =SHISO_ALLOWED_HOSTS= | The site's host, and any port of =localhost=, =127.0.0.1= and =[::1]= | The hosts that an absolute URL can take from a request. For another host, Shiso uses =:shiso/site-origin= |
+
+** The server
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:server/host= | =SHISO_SERVER_HOST=, =HOST= | ="127.0.0.1"= | The address to listen on. ="0.0.0.0"= is every address of the machine |
+| =:server/port= | =SHISO_SERVER_PORT=, =PORT= | =5000= | The port to listen on |
+| =:server/debugp= | =SHISO_SERVER_DEBUGP=, =DEBUGP= | =t= | Debug mode. It is =nil= outside development |
+| =:server/backend= | =SHISO_SERVER_BACKEND= | =:hunchentoot= | The web server: =:hunchentoot= or =:woo=. It is =:woo= outside development |
+| =:server/repl-debugger= | =SHISO_SERVER_REPL_DEBUGGER= | =nil= | In debug mode, whether an unexpected error opens the debugger in SLY or SLIME |
+| =:server/trusted-proxies= | =SHISO_SERVER_TRUSTED_PROXIES= | Not set | The addresses or networks of your proxies, such as ="10.0.0.0/8"=. Shiso believes forwarding headers only from these |
+| =:server/client-ip-header= | =SHISO_SERVER_CLIENT_IP_HEADER= | ="x-forwarded-for"= | The header in which a trusted proxy sends the client's address |
+| =:server/timing-header= | =SHISO_SERVER_TIMING_HEADER= | =:total= | What the =Server-Timing= header shows: =:total=, =:full= or =:off= |
+| =:server/access-log= | =SHISO_SERVER_ACCESS_LOG= | =:logfmt= | The format of the access log: =:logfmt=, =:json= or =:off= |
+| =:server/slow-request-ms= | =SHISO_SERVER_SLOW_REQUEST_MS= | =500= | Log the SQL of requests that take at least this many milliseconds. =0= turns this off |
+
+** Sessions
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:session/idle-timeout= | =SHISO_SESSION_IDLE_TIMEOUT= | =1209600= | How many seconds a session lasts without a request. The default is 14 days. =0= is no limit |
+| =:session/absolute-timeout= | =SHISO_SESSION_ABSOLUTE_TIMEOUT= | =2592000= | How many seconds a session lasts in all. The default is 30 days. =0= is no limit |
+| =:session/cookie-secure= | =SHISO_SESSION_COOKIE_SECURE= | =nil= | Whether browsers send the session cookie only over HTTPS. The default is true when =:shiso/site-origin= starts with =https://= |
+
+** Signing in
+A window is a number of seconds. =900= is 15 minutes. A limit of =0= is no limit.
+
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:auth/login-account-limit= | =SHISO_AUTH_LOGIN_ACCOUNT_LIMIT= | =5= | Failed sign-ins allowed from one client's address for one email address |
+| =:auth/login-account-total-limit= | =SHISO_AUTH_LOGIN_ACCOUNT_TOTAL_LIMIT= | =30= | Failed sign-ins allowed for one email address from all clients |
+| =:auth/login-account-window= | =SHISO_AUTH_LOGIN_ACCOUNT_WINDOW= | =900= | The window for the two limits above |
+| =:auth/login-ip-limit= | =SHISO_AUTH_LOGIN_IP_LIMIT= | =20= | Failed sign-ins allowed from one client's address for all email addresses |
+| =:auth/login-ip-window= | =SHISO_AUTH_LOGIN_IP_WINDOW= | =900= | The window for that limit |
+| =:auth/password-memory= | =SHISO_AUTH_PASSWORD_MEMORY= | =19456= | The memory for hashing a password, in KiB |
+| =:auth/password-iterations= | =SHISO_AUTH_PASSWORD_ITERATIONS= | =2= | The number of passes for hashing a password |
+
+** Rate limits
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:rate-limit/enabled= | =SHISO_RATE_LIMIT_ENABLED= | =t= | Whether rate limits are active, including those for failed sign-ins |
+| =:rate-limit/max-entries= | =SHISO_RATE_LIMIT_MAX_ENTRIES= | =100000= | The maximum number of counts to keep in memory |
+
+** The database
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:database/driver= | =SHISO_DATABASE_DRIVER= | =:sqlite3= | =:sqlite3=, =:postgres= or =:mysql= |
+| =:database/name= | =SHISO_DATABASE_NAME=, =DATABASE_PATH= | ="db/development.db"= | The name of the database. For SQLite, its file. Required in production |
+| =:database/host= | =SHISO_DATABASE_HOST= | Not set | The host of PostgreSQL or MySQL |
+| =:database/port= | =SHISO_DATABASE_PORT= | Not set | Its port |
+| =:database/user= | =SHISO_DATABASE_USER= | Not set | The user name |
+| =:database/password= | =SHISO_DATABASE_PASSWORD= | Secret | The password |
+| =:database/sqlite-pragmas= | =SHISO_DATABASE_SQLITE_PRAGMAS= | ~("journal_mode=WAL" "synchronous=NORMAL" "busy_timeout=5000" "temp_store=MEMORY")~ | The =PRAGMA= statements to run on each SQLite connection. A new value replaces all four |
+
+** Static files and uploads
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:static/manifest= | =SHISO_STATIC_MANIFEST= | Not set | The list of hashed files that =collect-static= writes. The default is =static/staticfiles.json= |
+| =:uploads/backend= | =SHISO_UPLOADS_BACKEND= | =:local= | Where to store uploads: =:local= or =:memory=. It is =:memory= in tests |
+| =:uploads/root= | =SHISO_UPLOADS_ROOT=, =MEDIA_ROOT= | ~#P"media/"~ | The directory for uploads |
+| =:uploads/url-prefix= | =SHISO_UPLOADS_URL_PREFIX= | ="/media/"= | The start of an upload's URL: a path, or a URL such as =https://cdn.example.com/media/= |
+| =:uploads/max-request-bytes= | =SHISO_UPLOADS_MAX_REQUEST_BYTES= | =10485760= | The maximum size of a request. Larger ones get a 413 |
+
+** CDNs
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:cdn/provider= | =SHISO_CDN_PROVIDER= | =:none= | =:cloudflare=, or =:none= to only log purges |
+| =:cdn/zone-id= | =SHISO_CDN_ZONE_ID= | Not set | The Zone ID in Cloudflare |
+| =:cdn/api-token= | =SHISO_CDN_API_TOKEN= | Secret | A Cloudflare API token with the Cache Purge permission |
+
+** Streams
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:sse/ping-seconds= | =SHISO_SSE_PING_SECONDS= | =15= | How often to send a comment on every open stream, in seconds |
+| =:sse/max-queued-events= | =SHISO_SSE_MAX_QUEUED_EVENTS= | =64= | The maximum number of events waiting for one client. A slower client is disconnected |
+| =:sse/compression= | =SHISO_SSE_COMPRESSION= | =:off= | =:auto=, =:zstd=, =:brotli= or =:off= |
+| =:sse/compression-window-bits= | =SHISO_SSE_COMPRESSION_WINDOW_BITS= | =15= | The size of a stream's compression window, as a power of two |
+| =:sse/compression-min-bytes= | =SHISO_SSE_COMPRESSION_MIN_BYTES= | =256= | The smallest complete response to compress |
+
+** Mail
+| Setting | Environment variable | In development | Meaning |
+|---+---+---+---|
+| =:email/backend= | =SHISO_EMAIL_BACKEND= | =:console= | =:console=, =:file=, =:memory=, =:smtp= or =:queue=. It is =:queue= in production and =:memory= in tests |
+| =:email/default-from= | =SHISO_EMAIL_DEFAULT_FROM= | Not set | The sender of an email that doesn't name one |
+| =:email/host= | =SHISO_EMAIL_HOST= | Not set | The mail server |
+| =:email/port= | =SHISO_EMAIL_PORT= | =587= | Its port. The default is =465= for =:tls= and =25= for =:none= |
+| =:email/security= | =SHISO_EMAIL_SECURITY= | =:starttls= | =:starttls=, =:tls= or =:none= |
+| =:email/user= | =SHISO_EMAIL_USER= | Not set | The user name for the mail server |
+| =:email/password= | =SHISO_EMAIL_PASSWORD= | Secret | The password for the mail server |
+| =:email/timeout= | =SHISO_EMAIL_TIMEOUT= | =20= | How many seconds to wait for each reply |
+| =:email/verify-certificate= | =SHISO_EMAIL_VERIFY_CERTIFICATE= | =t= | Whether to check the server's certificate |
+| =:email/ca-file= | =SHISO_EMAIL_CA_FILE= | Not set | A PEM file of certificates to trust, for a private certificate authority |
+| =:email/allow-insecure-auth= | =SHISO_EMAIL_ALLOW_INSECURE_AUTH= | =nil= | Whether to sign in to the mail server without TLS |
+| =:email/file-path= | =SHISO_EMAIL_FILE_PATH= | ~#P"tmp/email/"~ | The directory for the backend =:file= |
+| =:email/queue-database= | =SHISO_EMAIL_QUEUE_DATABASE= | ~#P"db/email.db"~ | The SQLite file for the backend =:queue=. It can't be the application's database |
+| =:email/max-attempts= | =SHISO_EMAIL_MAX_ATTEMPTS= | =10= | How many times to try to send a message |
+| =:email/keep-sent-days= | =SHISO_EMAIL_KEEP_SENT_DAYS= | =7= | How many days to keep sent messages in the queue |
+
+* Functions
+The package =shiso= exports these names. Most of them are almighty-settei's, and
+[[almighty-settei/reference/settings-and-loading][its reference]] describes them fully.
+
+** configure
+#+BEGIN_NOTE Syntax
+~(configure &body settings)~
+#+END_NOTE
+Sets the project's values. Write the full name of a setting and its value, or a list of a module and the short names of its
+settings:
+
+#+BEGIN_SRC lisp
+(shiso:configure
+  (:server :host "0.0.0.0" :port 5000)
+  :shiso/site-origin "https://example.com")
+#+END_SRC
+
+A value is evaluated. It can also be a =per-environment= form or a function of the configuration. =load-settings= reports
+unknown names, and secrets, which belong in the environment.
+
+** define-setting
+#+BEGIN_NOTE Syntax
+~(define-setting name class [documentation] &key default environment secret required-in validator label group …)~
+#+END_NOTE
+Defines a setting. =name= is a keyword such as =:shop/currency=. =class= is one of the setting classes below.
+
+| Option | Meaning |
+|---+---|
+| =:default= | A value, a =per-environment= form or a function of the configuration |
+| =:environment= | The name of the environment variable, or a list of names. The default is made from the setting's name |
+| =:secret= | True to read the value only from the environment and hide it when shown |
+| =:required-in= | The environments in which it must have a value |
+| =:validator= | A function of the value and the configuration. It returns =nil=, or text that says what is wrong |
+| =:label=, =:group= | Text for a page that lists the settings |
+| =:type= | A Lisp type, for the class =setting= |
+| =:minimum=, =:maximum= | The limits, for =integer-setting= |
+| =:options= | The choices, for =choice-setting=: a list or a function of the configuration |
+
+| Class             | Value                            |
+|-------------------+----------------------------------|
+| =boolean-setting= | True or false                    |
+| =integer-setting= | An integer                       |
+| =string-setting=  | A string                         |
+| =pathname-setting= | A pathname                      |
+| =choice-setting=  | One of its =:options=            |
+| =list-setting=    | A list of strings                |
+
+** Reading and loading
+| Name | Description |
+|------+-------------|
+| ~(setting name &optional configuration)~ | Returns the value of a setting. You can =setf= it to change the value until the program ends. |
+| ~(setting-unset name &optional configuration)~ | Removes a value set that way. |
+| ~(setting-source name &optional configuration)~ | Returns where the value came from: =:session=, =:environment=, =:dotenv=, =:project=, =:environment-default=, =:computed= or =:default=. |
+| ~(per-environment &key development test production otherwise)~ | A default that depends on the environment. |
+| ~(load-settings &key environment dotenv getenv overrides)~ | Reads and checks every setting. =start= calls it. |
+| ~(reload-settings &rest arguments)~ | Reads them again in the same environment. |
+| ~(settings-loaded-p)~ | Returns true when they are loaded. |
+| ~(with-settings (name value…) &body body)~ | Runs =body= with other values, in the current thread. |
+| ~(current-environment &optional configuration)~ | Returns =:development=, =:test= or =:production=. |
+| ~(development-p &optional configuration)~ | Returns true in development. |
+| ~(test-p &optional configuration)~ | Returns true in tests. |
+| ~(production-p &optional configuration)~ | Returns true in production. |
+| ~(on-setting-change name function)~ | Calls =function= with the old and new values when a setting changes. |
+| ~(remove-setting-listener name function)~ | Stops calling it. |
+
+** Listing settings
+| Name | Description |
+|------+-------------|
+| ~(print-settings &key stream configuration changed)~ | Prints every setting with its value, source and description. With =:changed t=, prints only those that aren't at their defaults. |
+| ~(settings-report &key configuration changed)~ | Returns the same information as a list of property lists. |
+| ~(list-settings &optional registry)~ | Returns every setting. |
+| ~(find-setting name &key (errorp t) registry)~ | Returns one setting. |
+| ~(setting-name setting)~ | Returns its name. |
+| ~(setting-documentation setting)~ | Returns its description, or =nil=. |
+| ~(render-value setting value)~ | Returns a value as text for a list of settings. |
+| ~(redact text &optional configuration)~ | Returns =text= with the values of secrets hidden. |
+| ~(site-origin-host origin)~ | Returns the host and port of an origin. In the package =shiso/settings= only. |
+
+** Kinds of settings of your own
+Define a subclass of =setting= and methods on these functions:
+
+| Name | Description |
+|------+-------------|
+| ~(coerce-value setting value configuration)~ | Returns =value= as the setting's type. It can be a string from the environment. |
+| ~(check-value setting value configuration)~ | Refuses an unacceptable value by calling =reject=. |
+| ~(reject setting value control &rest arguments)~ | Signals =setting-invalid= with a message. |
+
+** Conditions
+
+| Condition                 | Signaled when                                                | Readers                                                                   |
+|---------------------------+--------------------------------------------------------------+---------------------------------------------------------------------------|
+| =settings-invalid=        | =load-settings= finds problems                               | =settings-invalid-problems=                                               |
+| =setting-invalid=         | A setting refuses a value                                    | =setting-invalid-name=, =setting-invalid-value=, =setting-invalid-source= |
+| =setting-unknown=         | No setting has that name                                     | =setting-unknown-name=                                                    |
+| =settings-not-loaded=     | A setting is read before the settings are loaded             |                                                                           |
+| =secret-configured=       | =configure= gives a value for a secret                       |                                                                           |
+| =unknown-setting-warning= | The compiler finds a name that no setting has. It is a warning |                                                                         |
+
+=settings-invalid-problems= returns a list of problems. =problem-name= returns the name of a problem's setting, and
+=problem-message= returns what is wrong.
