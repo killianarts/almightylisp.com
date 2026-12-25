@@ -1,0 +1,193 @@
+#+TITLE: How to serve static files
+#+OPTIONS: toc:2 num:nil
+
+Shiso ships a static-file middleware that handles =/static/*= without
+configuration. There are two layouts: per-module in development, a
+single tree after =collect-static= in production.
+
+* Layouts
+
+** Development — per-module =static/= directories
+
+#+begin_example
+myapp/
+└── src/modules/
+    └── blog/
+        ├── blog.asd
+        ├── controllers.lisp
+        ├── routes.lisp
+        └── static/
+            ├── blog.css
+            └── img/cover.jpg
+#+end_example
+
+The module's =static/= directory is detected at compile time and
+registered with the module instance. A request to
+=/static/blog/blog.css= is served from there. On a machine without that
+directory, Shiso looks for the same path under the current directory,
+relative to the project's root.
+
+** Production — one =static/= dir at the project root
+
+#+begin_example
+myapp/
+├── static/
+│   ├── blog/
+│   │   ├── blog.css
+│   │   └── img/cover.jpg
+│   └── pages/
+│       └── home.css
+└── src/modules/
+    └── blog/
+        └── static/blog.css        ; still present in the source tree
+#+end_example
+
+The runtime checks the project-wide =static/= directory first, then
+falls back to module directories. After =collect-static=, the project
+directory contains everything; you can ship a tarball with just it
+and =static/= will satisfy every request.
+
+* Build URLs with =shiso:static=
+
+#+begin_src lisp
+(shiso:static "blog/cover.jpg")
+;; => "/static/blog/cover.jpg"
+#+end_src
+
+This is the analog of Django's =\{% static %\}= tag. Use it in your
+controllers/components instead of hard-coding =/static/=, so a
+future deployment that mounts assets under a CDN domain only needs
+one change.
+
+For an absolute URL (full =https://host/static/…=) use:
+
+#+begin_src lisp
+(shiso:absolute-url (shiso:static "blog/cover.jpg"))
+;; => "https://blog.example.com/static/blog/cover.jpg"
+#+end_src
+
+* Running =collect-static=
+
+From a REPL with your app loaded:
+
+#+begin_src lisp
+(shiso:collect-static)
+;; static files are copied to ./static/
+
+(shiso:collect-static :hash t)
+;; also writes stem.<hash>.ext siblings + staticfiles.json
+#+end_src
+
+The default target is =./static/= under the current working
+directory. Override:
+
+#+begin_src lisp
+(shiso:collect-static :target #P"/var/www/myapp/static/" :hash t)
+#+end_src
+
+The function walks every registered module, copies the contents of
+each module's =static/= directory into =<target>/<module-name>/=,
+and prints one line per module copied. With =:hash t= it also emits
+a fingerprint for each file (see [[*Cache-busting with =cached-static=][cache-busting]]).
+
+Run =collect-static= as part of your deploy script — after building
+the binary and before booting it.
+
+* Cache-busting with =cached-static=
+
+Browsers may invent a freshness lifetime for assets that only send
+=Last-Modified= (RFC 9111 §4.2.2). That leaves returning visitors
+with **new HTML and days-old CSS**. Use =shiso:cached-static= when
+you need the URL to change when the file changes.
+
+** Development (no manifest)
+
+#+begin_src lisp
+(shiso:cached-static "blog/blog.css")
+;; => "/static/blog/blog.css?v=3912345678"
+#+end_src
+
+The query string is the file's mtime. Editing the file in place
+makes the next page render a new URL so the browser refetches.
+
+** Production (after hashed collect-static)
+
+#+begin_src lisp
+(shiso:collect-static :hash t)
+;; copies unhashed + hashed siblings, writes static/staticfiles.json
+
+(shiso:cached-static "blog/blog.css")
+;; => "/static/blog/blog.a3f19c2b4d5e.css"
+#+end_src
+
+The hashed file is a real file on disk under the collected tree —
+required when a reverse proxy serves =/static= without Lisp. Leave
+=shiso:static= as-is for callers that do not need busting; both keep
+working.
+
+Unknown paths fall back to the unversioned URL and warn once; they
+never signal an error. After re-running =collect-static= in a live
+image, call =(shiso/static:reload-manifest)= so =cached-static= sees
+the new map.
+
+** What this does / does not do
+
+- =:hash t= keeps unhashed names (literal paths still work) and
+  *accumulates* old hashed siblings (safe for rolling deploys).
+- Nested CSS =url()= references are **not** rewritten. If your CSS
+  loads fonts or images via =url(...)=, those stay unhashed for now;
+  either in-line them, host them with long-cache unversioned
+  =no-cache=, or wait for a later release.
+- If your deploy Makefile reimplements =collect-static= (e.g. a shell
+  =tar= mirror so the build never boots Lisp), that path must also
+  write hashed siblings and =staticfiles.json= or the app and the
+  files on disk will disagree. Prefer calling =(shiso:collect-static
+  :hash t)= from the build.
+
+Reverse-proxy =Cache-Control= for hashed vs unversioned paths is
+documented in [[file:deploy.org][how-to: deploy]].
+
+* Paths outside =static/=
+
+The middleware serves only files inside the =static/= directories. It
+ignores a request path that has a =..=, =.= or empty segment, a
+backslash, or a segment that starts with =~=.
+
+* MIME types and caching
+
+The handler uses Lack's =lack-app-file= internally, which picks
+content types from filename extensions.
+
+It also sends =Cache-Control=. A content-hashed name, such as
+=blog.a3f19c2b4d5e.css=, gets =public, max-age=31536000, immutable=. Any
+other name gets =no-cache=, so the browser checks it with
+=Last-Modified= before it reuses the file. A =304= answer repeats the
+header.
+
+When a reverse proxy serves =/static/= itself, give it the same rules
+(see [[file:deploy.org][how-to: deploy]]).
+
+* Sample structure for a project static dir
+
+#+begin_example
+static/
+├── pages/
+│   └── home.css
+├── blog/
+│   ├── blog.css
+│   └── img/cover.jpg
+└── shared/
+    ├── reset.css
+    └── fonts/Inter.woff2
+#+end_example
+
+The =shared/= directory there is a /project-wide/ folder (not
+associated with any module). The static handler serves
+=/static/shared/reset.css= directly because the file exists in the
+project-wide tree.
+
+* See also
+
+- [[file:mount-a-module-under-a-prefix.org][How to mount a module under a URL prefix]]
+- [[file:../reference/utils.org][Reference: utils — =static=, =absolute-url=]]
+- [[file:cache-pages-and-purge-cdn.org][How to cache pages and purge the CDN]]

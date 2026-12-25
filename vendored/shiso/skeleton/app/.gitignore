@@ -1,0 +1,5 @@
+/<% @var application-name %>
+*.fasl
+/vendored/
+.DS_Store
+.env

@@ -1,0 +1,119 @@
+#+title: almighty-email
+
+Email messages for Common Lisp. You give the addresses, a subject, a text
+or HTML body and attachments. almighty-email writes the message a mail
+server expects: encoded, folded, and safe from header injection.
+
+almighty-email builds messages; it doesn't send them. To send one, use
+almighty-smtp.
+
+almighty-email and almighty-smtp are made to work together in [[https://github.com/killianarts/shiso][Shiso]], a
+web framework for Common Lisp. In a Shiso application, send email with
+=shiso:send-mail=. It builds and sends each message for you, and in
+production it queues them first. You can also use almighty-email on its own,
+in any Lisp program.
+
+#+begin_src lisp
+(let ((message (almighty-email:make-message
+                :from "Shiso <noreply@example.jp>"
+                :to "Yamada Taro <taro@example.jp>"
+                :bcc "archive@example.jp"
+                :subject "パスワードの再設定"
+                :text "Open this link to reset your password: …"
+                :html "<p>Open <a href=\"…\">this link</a> to reset your password.</p>")))
+  (almighty-email:add-attachment message #p"/path/to/terms.pdf")
+  (almighty-smtp:with-connection (connection "smtp.example.com"
+                                   :credentials '("noreply@example.jp" "app-password"))
+    (almighty-smtp:send-message connection
+                                (almighty-email:envelope-sender message)
+                                (almighty-email:envelope-recipients message)
+                                (almighty-email:message-octets message))))
+#+end_src
+
+* Making a message
+
+=make-message= takes =:from=, =:to=, =:cc=, =:bcc=, =:reply-to=,
+=:subject=, =:text=, =:html=, =:headers=, =:date= and =:message-id=.
+
+- An address is a string, such as ="Yamada Taro <taro@example.jp>"=, or an
+  object from =make-address= or =parse-address=.
+- =:to=, =:cc=, =:bcc= and =:reply-to= also take a string of addresses
+  separated by commas, or a list.
+- Give =:text=, =:html=, or both. With both, mail programs show the one they
+  prefer.
+- =:headers= adds headers, as a list of =(name . value)=. Headers the
+  message writes itself, such as =To= or =Content-Type=, are refused there.
+
+Bcc addresses are in =envelope-recipients=, and in no header.
+
+* Attachments and inline images
+
+=add-attachment= attaches an octet vector, a string or a file. Its MIME
+type is guessed from the file name unless you give =:content-type=.
+
+=add-inline= adds a part for the HTML to show, such as a logo. It returns a
+Content-ID; refer to it in the HTML as =cid:=.
+
+#+begin_src lisp
+(let ((id (almighty-email:add-inline message #p"logo.png")))
+  (setf (almighty-email:message-html message)
+        (format nil "<img src=\"cid:~a\" alt=\"Logo\">" id)))
+#+end_src
+
+* Writing a message
+
+=message-octets= returns the message as UTF-8 octets, ready for an SMTP
+client. =message-string= returns a string, and =write-message= writes to a
+stream.
+
+Each takes a =:policy=:
+
+| Policy              | Line endings | Headers                                       |
+|---------------------+--------------+-----------------------------------------------|
+| =*smtp-policy*=     | CRLF         | ASCII; other text as RFC 2047 encoded-words   |
+| =*smtputf8-policy*= | CRLF         | Raw UTF-8; send with SMTPUTF8                 |
+| =*display-policy*=  | LF           | ASCII, for files, logs and the REPL           |
+
+=*policy*= is the default, =*smtp-policy*=. With =*smtputf8-policy*=,
+pass =:smtputf8 t= to =almighty-smtp:send-message=.
+
+Under an ASCII policy, a domain that isn't ASCII is written in IDNA
+(punycode). A local part that isn't ASCII can only go with
+=*smtputf8-policy*=.
+
+* How text is encoded
+
+- Bodies are UTF-8. Pure ASCII with short lines goes as it is (=7bit=).
+  Other text goes as quoted-printable or base64, whichever is shorter.
+  Under =*smtputf8-policy*=, it goes as =8bit=.
+- Subjects and display names that aren't ASCII become RFC 2047
+  encoded-words. A character is never split between two words.
+- File names that aren't ASCII use RFC 2231 (=filename*==).
+- Header lines fold at 78 characters.
+
+* Safety
+
+A line break in a header could add headers of its own, such as =Bcc=.
+almighty-email refuses one anywhere: in a subject, a display name, an
+extra header or a file name. It signals =header-invalid= or
+=address-invalid= before writing anything.
+
+* Conditions
+
+Every condition is an =email-error=: =header-invalid=, =address-invalid=
+or =message-invalid=.
+
+* Addresses it doesn't parse
+
+The parser takes the forms people type and programs write. It doesn't take
+comments, group syntax or quoted local parts, which RFC 5322 also allows.
+
+* Tests
+
+#+begin_src lisp
+(asdf:test-system "almighty-email")
+#+end_src
+
+* License
+
+MIT. See =LICENSE=.

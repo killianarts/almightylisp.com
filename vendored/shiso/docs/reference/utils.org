@@ -1,0 +1,259 @@
+#+TITLE: Reference: utils
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/utils= (re-exported from =shiso=). Small helpers that
+controllers use constantly.
+
+* =*request*=  /parameter/
+
+The current Lack request object, bound for the duration of each
+controller call by the dispatcher. Outside a request it's =NIL=.
+
+#+begin_src lisp
+(lack/request:request-method shiso:*request*)           ; :GET, :POST, …
+(lack/request:request-path-info shiso:*request*)        ; "/polls/3"
+(lack/request:request-query-parameters shiso:*request*) ; alist of strings
+(lack/request:request-body-parameters shiso:*request*)  ; alist of strings
+(lack/request:request-env shiso:*request*)              ; the raw Clack env plist
+#+end_src
+
+* =http-response=  /function/
+
+#+begin_src lisp
+(shiso:http-response BODY &key (code 200) (headers nil) (cache nil)) => clack-response
+#+end_src
+
+Build a Clack-shaped response: =(STATUS HEADERS (BODY))=. =BODY= is
+a string. =HEADERS= is a plist appended to the default
+=:content-type "text/html; charset=utf-8"=. =CACHE= is a cache policy
+for this response alone; it replaces the route's and the module's. See
+[[file:caching.org][reference: caching]].
+
+#+begin_src lisp
+(shiso:http-response "Hello")
+;; => (200 (:content-type "text/html; charset=utf-8") ("Hello"))
+
+(shiso:http-response "Gone" :code 410)
+;; => (410 (:content-type "text/html; charset=utf-8") ("Gone"))
+
+(shiso:http-response "{}" :headers '(:content-type "application/json"))
+;; => (200 (:content-type "text/html; charset=utf-8"
+;;          :content-type "application/json") ("{}"))
+#+end_src
+
+Note the duplicate =:content-type= in the third example — the
+default is appended, then your override. Most HTTP stacks honour the
+last value (yours), but if you're picky about wire format,
+construct the response list by hand.
+
+* =text-response= / =json-response= / =html-fragment-response=  /functions/
+
+#+begin_src lisp
+(shiso:text-response BODY &key (code 200) (headers nil)) => clack-response
+(shiso:json-response BODY &key (code 200) (headers nil)) => clack-response
+(shiso:html-fragment-response BODY &key (code 200) (headers nil)) => clack-response
+#+end_src
+
+Build a response with a fixed content type. =BODY= is a string, and
+=HEADERS= is a plist of further headers.
+
+| =text-response=          | =text/plain; charset=utf-8=       |
+| =json-response=          | =application/json; charset=utf-8= |
+| =html-fragment-response= | =text/html; charset=utf-8=        |
+
+#+begin_src lisp
+(shiso:json-response "[]" :headers '(:x-total "0"))
+;; => (200 (:content-type "application/json; charset=utf-8" :x-total "0") ("[]"))
+#+end_src
+
+* =xml-response=  /function/
+
+#+begin_src lisp
+(shiso:xml-response BODY &key (code 200) (headers nil)) => clack-response
+#+end_src
+
+Build a response of XML. =BODY= is a string, sent as
+=application/xml; charset=utf-8=.
+
+#+begin_src lisp
+(shiso:xml-response "<?xml version=\"1.0\"?><feed/>")
+;; => (200 (:content-type "application/xml; charset=utf-8")
+;;      ("<?xml version=\"1.0\"?><feed/>"))
+#+end_src
+
+* =redirect-response=  /function/
+
+#+begin_src lisp
+(shiso:redirect-response URL &key (code 302)) => clack-response
+#+end_src
+
+Build a redirect. Local path =Location= values are *canonicalized*:
+trailing slashes are stripped (except bare =/=) so a 302 cannot
+re-introduce a slash that =define-application='s trailing-slash 301
+just removed (infinite redirect loop).
+
+#+begin_src lisp
+(shiso:redirect-response "/dashboard")
+;; => (302 (:location "/dashboard") (""))
+
+(shiso:redirect-response "/staff/")
+;; => (302 (:location "/staff") (""))
+#+end_src
+
+Use 301 (=:code 301=) for permanent redirects. Absolute =http(s)://=
+URLs are left unchanged.
+
+* =canonicalize-path= / =canonicalize-redirect-url=  /functions/
+
+#+begin_src lisp
+(shiso:canonicalize-path "/staff/")              ; => "/staff"
+(shiso:canonicalize-redirect-url "/staff/?x=1")  ; => "/staff?x=1"
+#+end_src
+
+Helpers used by =redirect-response= and the trailing-slash middleware.
+Prefer letting those entry points normalize for you.
+
+* =url=  /function/
+
+See [[file:routing.org][reference: routing]] — =url= reverses a named route to a URL
+string. Reproduced here because it's used everywhere:
+
+#+begin_src lisp
+(shiso:url "polls:detail" :id "42")   ; => "/polls/42"
+#+end_src
+
+* =current-path=  /function/
+
+#+begin_src lisp
+(shiso:current-path) => string
+#+end_src
+
+Full request path including the module mount prefix (=:script-name= +
+=:path-info=), with no trailing slash. Prefer this over raw
+=path-info= for nav active state: after a mount at =/staff=, the
+module sees =path-info= =="/"= while =(shiso:current-path)= returns
+="/staff"=.
+
+* =static=  /function/
+
+#+begin_src lisp
+(shiso:static PATH) => "/static/<path>"
+#+end_src
+
+Build a static-file URL. Always prefer this over hard-coding
+=/static/= so a future change to the asset prefix is one edit.
+
+#+begin_src lisp
+(shiso:static "blog/cover.jpg")     ; => "/static/blog/cover.jpg"
+#+end_src
+
+* =cached-static=  /function/
+
+#+begin_src lisp
+(shiso:cached-static PATH) => "/static/<path>" | "/static/<hashed>" | "/static/<path>?v=<mtime>"
+#+end_src
+
+Like =static=, but returns a URL that changes when the asset
+changes. Use this for CSS/JS (and other long-lived files) so
+browsers do not serve stale copies against new HTML.
+
+| Situation | Result |
+|-----------|--------|
+| =static/staticfiles.json= present and PATH is listed | =/static/<hashed path>= |
+| Manifest present, PATH missing | =/static/<path>= + one-time warning |
+| No manifest, file found | =/static/<path>?v=<mtime>= |
+| No manifest, file missing | =/static/<path>= + one-time warning |
+
+Production workflow: =(shiso:collect-static :hash t)= writes hashed
+files and the manifest. Development needs no setup — mtime query
+strings are enough. See [[../how-to/serve-static-files.org][how-to: serve static files]].
+
+Reload after a live =collect-static=:
+
+#+begin_src lisp
+(shiso/static:reload-manifest)
+#+end_src
+
+* =absolute-url=  /function/
+
+#+begin_src lisp
+(shiso:absolute-url PATH) => "<scheme>://<host><path>"
+#+end_src
+
+=absolute-url= puts =shiso:site-origin= in front of =PATH=. That is
+=:shiso/site-origin=, unless the request is for another host in
+=:shiso/allowed-hosts=. Then it is that host, with the request's scheme.
+
+#+begin_src lisp
+;; With :shiso/site-origin "https://example.com"
+(shiso:absolute-url (shiso:static "og-image.png"))
+;; => "https://example.com/static/og-image.png"
+#+end_src
+
+A client can write anything in the =Host= header. Shiso ignores a host
+that =:shiso/allowed-hosts= doesn't list, so a forged header can't put
+another site in your links.
+
+** =:shiso/allowed-hosts=  /setting/
+
+A list of hosts, such as =("example.com" "staging.example.com")=.
+
+- By default, it holds the host of =:shiso/site-origin=. In development,
+  it also holds =localhost=, =127.0.0.1= and =[::1]=, with any port.
+- An entry may have a port. An entry that ends in =:*= allows any port.
+- From the environment, separate the entries with commas:
+  =SHISO_ALLOWED_HOSTS=example.com,staging.example.com=.
+
+For these other hosts, Shiso reads =X-Forwarded-Proto= only from a proxy
+in =:server/trusted-proxies=. Of several values, it takes the first. See
+[[file:../how-to/deploy.org][how-to: deploy]].
+
+* =safe-next-url=  /function/
+
+#+begin_src lisp
+(shiso:safe-next-url RAW) => string-or-nil
+#+end_src
+
+Return =RAW= when it is a path on your site, or =NIL=. Call it before you
+redirect to an address that came from a request.
+
+#+begin_src lisp
+(shiso:safe-next-url "/staff")        ; => "/staff"
+(shiso:safe-next-url "//evil.com")    ; => NIL
+(shiso:safe-next-url "/\\evil.com")   ; => NIL
+#+end_src
+
+* =post-request-p=  /function/
+
+#+begin_src lisp
+(shiso:post-request-p) => boolean
+#+end_src
+
+Shorthand for =(eq :POST (lack/request:request-method shiso:*request*))=.
+Common in controllers that handle both GET (render form) and POST
+(submit form) on the same route.
+
+* =parse-body-params=  /function/
+
+#+begin_src lisp
+(shiso:parse-body-params) => alist
+#+end_src
+
+Parse the current request's body as URL-encoded form data and return
+an alist of =(KEYWORD . STRING)=. Lack returns body params as
+=(string . string)=; this function re-keys them.
+
+A field whose name isn't already a keyword in your program keeps its
+string key. A client could otherwise fill memory with new keywords. A
+keyword that your code mentions, such as =:title=, always works.
+
+#+begin_src lisp
+;; POST body: title=hello&body=world
+(shiso:parse-body-params)
+;; => ((:TITLE . "hello") (:BODY . "world"))
+#+end_src
+
+* See also
+
+- [[file:routing.org][Reference: routing]] — the =url= helper and module mounts.
+- [[file:auth.org][Reference: auth]] — current-user, session helpers.

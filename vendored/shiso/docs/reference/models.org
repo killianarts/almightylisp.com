@@ -1,0 +1,505 @@
+#+TITLE: Reference: models
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/models= (re-exported from =shiso= for =define-model=).
+
+* =define-model=  /macro/
+
+#+begin_src lisp
+(shiso:define-model NAME SLOTS &body OPTIONS)
+#+end_src
+
+Define a Mito-backed model class and register it in
+=shiso/models:*model-registry*=.
+
+** Slot definitions
+
+Each entry in =SLOTS= is =(SLOT-NAME &rest PLIST)=. The plist may
+mix two groups of keys:
+
+- *Shiso keys* (extracted into the registry, stripped before the
+  slot reaches =mito:deftable=): =:field-type=, =:foreign-key=,
+  =:verbose-name=, =:help-text=, =:validators=, =:choices=,
+  =:blankp=, =:editablep=, =:widget=.
+- *Mito/CLOS keys* (passed through to =deftable= verbatim):
+  =:col-type=, =:initform=, =:initarg=, =:accessor=, =:reader=,
+  =:writer=, =:inflate=, =:deflate=, =:references=, =:ghost=,
+  =:documentation=, =:allocation=, =:type=.
+
+=:default= is an alias for =:initform=.
+
+You rarely need to write =:accessor= by hand. Mito's =dao-table-class=
+auto-derives readers and writers using a =<MODEL-NAME>-= conc-name
+(see [[*Accessors are auto-derived][Accessors are auto-derived]] below).
+
+** Class-level options
+
+=OPTIONS= follows the slot list. Two flavours:
+
+- =(:module MODULE-NAME)= — declared but currently inert. Reserved
+  for a future "associate this model with a routing module" feature.
+- =(:purges TAG...)= — CDN cache tags, as strings. Shiso purges them
+  after =save-changeset= saves a record and after the admin deletes
+  one. See [[file:caching.org][reference: caching]].
+- Everything else is forwarded verbatim to =mito:deftable=. That
+  includes =(:table-name STRING)=, =(:unique-keys SLOT…)=,
+  =(:keys …)=, =(:primary-key SLOT)=, =(:auto-pk BOOL)=,
+  =(:record-timestamps BOOL)=, =(:conc-name SYMBOL)=.
+
+Example:
+
+#+begin_src lisp
+(shiso:define-model account
+    ((email :field-type :email)
+     (password-hash :field-type :text :editablep nil)
+     (is-active :field-type :boolean :default t))
+  (:table-name "accounts")
+  (:unique-keys email))
+#+end_src
+
+** Class registration
+
+The expansion produces:
+
+#+begin_src lisp
+(progn
+  (mito:deftable NAME () (mito-slots) mito-options…)
+  (shiso/models/registry:register-model
+     'NAME (find-class 'NAME)
+     (list slot-metadata …))
+  'NAME)
+#+end_src
+
+Three important consequences:
+
+- The class name is the symbol you wrote, in your package — exactly
+  as with =defclass=. Export it and pass it directly to
+  =make-instance=, =mito:select-dao=, =mito:find-dao=, etc.
+- Model names must be unique across the whole application,
+  regardless of package: the registry indexes models by name string
+  so the admin can resolve URL fragments. Registering a second model
+  with the same name from a different package signals a continuable
+  error.
+- Slot symbols stay in /your/ package — that's where they were read.
+  Accessors (auto-derived or hand-written) also land in your package.
+
+See [[../explanation/model-metadata.org][explanation: model metadata]] for the full path.
+
+** Accessors are auto-derived
+
+When a slot has no explicit =:reader=/=:writer=/=:accessor=, Mito's
+metaclass interns one in the current package using the class's
+conc-name. For =(define-model account ((email …)))= in package
+=myapp/models= you get:
+
+| Function                 | Lives in            |
+|--------------------------+---------------------|
+| =myapp/models:account-email= | =myapp/models=     |
+| =(setf myapp/models:account-email)= | =myapp/models= |
+
+Export the names you want callers to use. To opt out, supply an
+explicit =:accessor= / =:reader= / =:writer=. To change the prefix,
+supply =(:conc-name MY-PREFIX-)= as a class option.
+
+* Field types
+
+Registered via =define-field-type=. The built-ins:
+
+| Keyword     | Mito col-type     | Auto-applied                                                |
+|-------------+-------------------+-------------------------------------------------------------|
+| =:char=     | =(:varchar N)=    | =:initarg :NAME=, =max-length= validator                    |
+| =:text=     | =:text=           | =:initarg :NAME=, =:widget :textarea=                       |
+| =:integer=  | =:integer=        | =:initarg :NAME=                                            |
+| =:boolean=  | =:boolean=        | =:initarg :NAME=, =:widget :checkbox=                       |
+| =:choice=   | =(:varchar 50)=   | =:initarg :NAME=                                            |
+| =:email=    | =(:varchar 254)=  | =:initarg :NAME=, =valid-email= validator, =:widget :email= |
+| =:slug=     | =(:varchar 200)=  | =:initarg :NAME=, =matches-pattern "^[a-z0-9-]+$"=          |
+| =:url=      | =(:varchar 2000)= | =:initarg :NAME=, =matches-pattern "^https?://"=, =:widget :url= |
+| =:datetime= | =:timestamptz=    | =:initarg :NAME=, =:widget :datetime-local=                 |
+| =:date=     | =:date=           | =:initarg :NAME=, =:widget :date=                           |
+| =:decimal=  | =(:numeric (P S))=  | =:initarg :NAME= (requires =:precision=, =:scale=)          |
+| =:file=     | =(:varchar N)=    | =:initarg :NAME=, =:widget :file=, =:upload-to PREFIX=      |
+
+User-provided slot options /win/ over the field-type defaults,
+except =:validators=, where the defaults are /prepended/ to your
+list so both run. A validator with its own =:message= can replace a
+default instead. See [[file:validators.org][Reference: validators]].
+
+=define-model= signals an error for validators that can't work, such as a
+=max-length= larger than the column. See
+[[file:validators.org][contradictions]].
+
+Your own field types don't need to return =:initarg=. A slot gets
+=:initarg :NAME= unless the field type or the slot gives one.
+
+** File fields (=:file=)
+
+A =:file= field keeps the /storage key/ of an uploaded file, not the
+file. The key is a short string, so the column is =(:varchar 500)=. Use
+=:max-length= to change the 500.
+
+#+begin_src lisp
+(shiso:define-model profile
+  ((avatar :field-type (or :file :null) :blankp t
+           :upload-to "avatars"
+           :validators ((shiso:valid-image)))))
+#+end_src
+
+=:upload-to= is the key prefix, and =shiso:field-upload-to= reads it. The
+validators check an =uploaded-file=, such as =max-file-size= and
+=valid-image=. A length validator on a file field is a contradiction.
+
+A changeset made from the model reads, stores and clears the file. See
+[[file:changesets.org][Reference: changesets]] and [[file:uploads.org][Reference: uploads]].
+
+** Foreign keys (=:foreign-key=)
+
+A slot with =:foreign-key "target-model"= becomes a plain integer
+FK column. The target is a /string/ resolved lazily through
+=shiso/models:*model-registry*=:
+
+#+begin_src lisp
+(article :foreign-key "article")
+;; → :col-type :integer :initarg :article :foreign-key "article"
+#+end_src
+
+- =:col-type= defaults to =:integer=. Override with another type
+  (=:bigint=, =:uuid=, etc.) by writing =:col-type= explicitly.
+- The target name is captured in slot metadata. Read it back with
+  =shiso/models:field-foreign-key=. Resolve it to a class with
+  =(shiso/models:model-class (shiso/models:field-foreign-key f))= or
+  =(shiso/models:get-model-name "article")=.
+- Combine with =(or X :null)= for nullable FKs:
+  =(parent :foreign-key "category" :field-type (or :integer :null))=.
+
+The target model does not need to be defined before the FK slot is
+declared — resolution is deferred until you actually read it.
+
+A changeset made from the model turns the slot into a =:foreign-key= field.
+It shows a =<select>= of the target's records, and accepts only the id of a
+record that exists. See [[file:changesets.org][Reference: changesets]]. The admin shows the
+slot as the record's label, and offers it as a filter. See
+[[file:admin.org][Reference: admin]].
+
+** Record labels (=record-label=)
+
+=shiso:record-label= is a generic function that names a record for people. A
+foreign-key =<select>= uses it for each option, and the admin uses it
+wherever a record stands for itself.
+
+#+begin_src lisp
+(shiso:record-label RECORD) => string
+#+end_src
+
+The default method returns the value of the first editable text field
+that is not empty. It looks at the fields in the order that you declared
+them. It skips passwords, files, hidden fields, choices and foreign keys.
+When no field qualifies, it returns the model name and id, such as
+="Author #3"=.
+
+Define a method on your model class to choose another label:
+
+#+begin_src lisp
+(defmethod shiso:record-label ((author author))
+  (format nil "~A (~A)" (author-name author) (author-country author)))
+#+end_src
+
+** Nullable columns
+
+Wrap the field type in =(or … :null)= to make the underlying column
+nullable. Either order works.
+
+#+begin_src lisp
+(last-login-at :field-type (or :datetime :null))
+(deleted-at   :field-type (or :null :datetime))
+#+end_src
+
+The wrap is recognised in two cases:
+
+1. /Registered field type/ — the inner type expands normally
+   (defaults, widget, initarg, validators all preserved), then the
+   resulting =:col-type= is wrapped in =(or … :null)=:
+
+   #+begin_src lisp
+   (image-url :field-type (or :url :null))
+   ;; →  :col-type (or (:varchar 2000) :null)
+   ;;    :widget :url
+   ;;    :initarg :image-url
+   ;;    :validators ((matches-pattern "^https?://"))
+   #+end_src
+
+2. /Raw Mito col-type/ — passed through and wrapped, with an
+   auto-derived =:initarg=:
+
+   #+begin_src lisp
+   (deleted-at :field-type (or :timestamptz :null))
+   ;; →  :col-type (or :timestamptz :null) :initarg :deleted-at
+   #+end_src
+
+Note: nullable here refers to the /database column/. To make a
+field optional at form-validation time as well, also set
+=:blankp t=.
+
+* =define-field-type=  /macro/
+
+#+begin_src lisp
+(shiso/models:define-field-type NAME (SLOT-NAME &key …PARAMS) &body BODY)
+#+end_src
+
+Register a field-type expander. =BODY= must return a plist of
+default slot options.
+
+#+begin_src lisp
+(shiso/models:define-field-type :phone (name &key region)
+  (list :col-type '(:varchar 32)
+        :initarg (intern (symbol-name name) :keyword)
+        :validators `((my-validators:phone ,region))))
+#+end_src
+
+Then in a model: =(mobile :field-type :phone :region :us)=.
+
+* =expand-field-type=  /function/
+
+#+begin_src lisp
+(shiso/models:expand-field-type SLOT-DEF) => expanded-slot-def
+#+end_src
+
+Apply the field-type expansion to a single slot definition,
+including the =(or … :null)= rewrite. Used by =define-model=
+internally; available for tooling.
+
+* =*field-types*=  /parameter/
+
+Hash table from field-type keyword to =(EXPANDER . CONSUMED-KEYS)=.
+Inspectable for debugging.
+
+* Model registry
+
+** =*model-registry*=  /parameter/
+
+Hash table from model name symbol → =model-metadata=. Inspectable:
+
+#+begin_src lisp
+(hash-table-count shiso/models:*model-registry*)
+;; => 2
+#+end_src
+
+** =register-model=  /function/
+
+#+begin_src lisp
+(shiso/models:register-model NAME CLASS FIELDS)
+#+end_src
+
+Mostly internal — called by =define-model='s expansion. Signals a
+continuable error if a /different/ symbol with the same name string
+is already registered (model names are application-global). It signals
+=validator-contradiction= for validators that contradict a field, and
+then registers nothing.
+
+** =get-model-name=  /function/
+
+#+begin_src lisp
+(shiso/models:get-model-name NAME-STRING-OR-SYMBOL) => name-symbol-or-nil
+#+end_src
+
+Resolve a name to the canonical model name symbol — the one
+=define-model= was written with. Used by the admin for URL-to-class
+lookups.
+
+* Introspection
+
+All five accept a symbol from any package or a string.
+
+** =all-models=
+
+#+begin_src lisp
+(shiso/models:all-models) => (name-symbol …)
+#+end_src
+
+Each symbol names its class, so the symbols can be passed directly
+to =mito:ensure-table-exists= and friends.
+
+** =model-class=
+
+#+begin_src lisp
+(shiso/models:model-class NAME) => class-object-or-nil
+#+end_src
+
+The CLOS/Mito class. Useful when the name arrives as a string (URL
+segment) or as a symbol from an unrelated package; if you hold the
+model's own (exported) symbol, you can pass that to Mito directly
+instead.
+
+** =model-fields=
+
+#+begin_src lisp
+(shiso/models:model-fields NAME) => list-of-slot-metadata
+#+end_src
+
+In declaration order. Each element is a =slot-metadata= struct.
+
+** =model-field=
+
+#+begin_src lisp
+(shiso/models:model-field NAME SLOT-NAME) => slot-metadata-or-nil
+#+end_src
+
+Lookup by slot name (string-compare on symbol name, so package-agnostic).
+
+** Field readers
+
+For a =slot-metadata=:
+
+| Reader                | Returns                                          |
+|-----------------------+--------------------------------------------------|
+| =field-name=          | The slot-name symbol                             |
+| =field-col-type=      | The =:col-type= as written                       |
+| =field-verbose-name=  | The label (auto-derived from name if not given)  |
+| =field-help-text=     | The help string or =NIL=                         |
+| =field-validators=    | List of validator designators                    |
+| =field-choices=       | The choices alist or =NIL=                       |
+| =field-blankp=        | =T= = blank allowed; =NIL= = required (default)  |
+| =field-editablep=     | =NIL= = excluded from forms                      |
+| =field-widget=        | Widget keyword override or =NIL=                 |
+| =field-foreign-key=   | Target-model name string, or =NIL=               |
+| =field-upload-to=     | Key prefix of a =:file= field, or =NIL=          |
+
+=field-verbose-name= is the one that auto-derives. Other readers
+return =NIL= when nothing was provided.
+
+* =slot-metadata= and =model-metadata=  /structs/
+
+Both are =defstruct=. Constructors =make-slot-metadata= and
+=make-model-metadata= take keyword args matching the slot names.
+You won't typically build these by hand — =define-model= does.
+
+* Worked examples
+
+** An =account= model (authentication)
+
+=shiso/auth= registers its own =user= model, and model names are unique
+across an application. Give yours another name. This one has the same
+shape:
+
+#+begin_src lisp
+(in-package #:myapp/accounts)
+
+(shiso:define-model account
+    ((email :field-type :email
+            :verbose-name "Email"
+            :help-text "Used as the login identifier.")
+     (password-hash :field-type :text
+                    :verbose-name "Password hash"
+                    :editablep nil)
+     (is-active :field-type :boolean
+                :default t
+                :verbose-name "Active")
+     (is-staff :field-type :boolean
+               :default nil
+               :verbose-name "Staff"
+               :help-text "Staff users may access the admin.")
+     (last-login-at :field-type (or :datetime :null)
+                    :editablep nil
+                    :verbose-name "Last login"))
+  (:table-name "accounts")
+  (:unique-keys email))
+#+end_src
+
+Worth noting:
+
+- =:field-type :email= gives a 254-char varchar plus an email-format
+  validator and =widget :email= for forms.
+- =password-hash= is =:editablep nil= so admin/forms never offer it as
+  an input.
+- =last-login-at= is nullable via =(or :datetime :null)= — it's not
+  set until the first successful login.
+- =(:unique-keys email)= enforces email uniqueness at the SQL level.
+
+Accessors (=account-email=, =account-password-hash=, =account-is-active=,
+=account-is-staff=, =account-last-login-at=, and the matching =setf=
+functions) are auto-interned in =myapp/accounts=.
+
+** An e-commerce =product= model
+
+Shows decimals, choices, slugs, and a nullable image URL:
+
+#+begin_src lisp
+(in-package #:shop/models)
+
+(shiso:define-model product
+    ((sku :field-type :slug
+          :verbose-name "SKU"
+          :help-text "Lowercase letters, digits and dashes only.")
+     (name :field-type :char :max-length 200)
+     (description :field-type :text :blankp t)
+     (price :field-type :decimal :precision 10 :scale 2
+            :help-text "Price in USD.")
+     (status :field-type :choice
+             :choices ((:draft        "Draft")
+                       (:active       "Active")
+                       (:discontinued "Discontinued"))
+             :default :draft)
+     (inventory-count :field-type :integer :default 0
+                      :verbose-name "Inventory count")
+     (image-url :field-type (or :url :null)
+                :blankp t
+                :verbose-name "Image URL")
+     (published-at :field-type (or :datetime :null)
+                   :editablep nil))
+  (:unique-keys sku))
+#+end_src
+
+Worth noting:
+
+- =:precision 10 :scale 2= gives =NUMERIC(10,2)= — eight digits left
+  of the decimal, two right.
+- The =:choices= list backs both the rendered =<select>= and a
+  =one-of= validator that rejects out-of-set values.
+- =:blankp t= on =description= and =image-url= says the /form/
+  accepts blank input; pairing =:blankp t= with =(or :url :null)=
+  also makes the column nullable.
+
+** A =hotel-room= model
+
+Showcases unique keys on a non-id business key plus all-numeric
+slots:
+
+#+begin_src lisp
+(in-package #:hotel/models)
+
+(shiso:define-model hotel-room
+    ((room-number :field-type :char :max-length 10
+                  :verbose-name "Room number")
+     (floor :field-type :integer)
+     (room-type :field-type :choice
+                :choices ((:single "Single")
+                          (:double "Double")
+                          (:suite  "Suite")
+                          (:deluxe "Deluxe Suite"))
+                :default :single
+                :verbose-name "Room type")
+     (nightly-rate :field-type :decimal :precision 8 :scale 2
+                   :verbose-name "Nightly rate"
+                   :help-text "Base rate in local currency.")
+     (max-occupancy :field-type :integer :default 2
+                    :verbose-name "Max occupancy")
+     (smoking-allowed :field-type :boolean :default nil
+                      :verbose-name "Smoking allowed")
+     (last-cleaned-at :field-type (or :datetime :null)
+                      :editablep nil
+                      :verbose-name "Last cleaned")
+     (notes :field-type :text :blankp t))
+  (:unique-keys room-number))
+#+end_src
+
+This one is interesting because every nullable slot uses the
+=(or … :null)= wrap, and the unique key is on a human-meaningful
+string (=room-number=) rather than the surrogate =id=.
+
+* See also
+
+- [[../how-to/define-a-model.org][How-to: define a model]] — the practical patterns.
+- [[../explanation/model-metadata.org][Explanation: model metadata and the registry]] — the why.
+- [[file:changesets.org][Reference: changesets]] — model-backed changesets read the registry.
+- [[file:admin.org][Reference: admin]] — likewise.
+- [[file:validators.org][Reference: validators]] — what =:validators= points to.

@@ -1,0 +1,191 @@
+#+TITLE: Reference: server
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/server= (=start= and =stop= re-exported from
+=shiso=).
+
+* =start=  /macro/
+
+#+begin_src lisp
+(shiso:start APP &key (host "127.0.0.1") (port 5000) (debugp t))
+#+end_src
+
+Start a Woo server listening for =APP=. =APP= is the symbol naming
+the application parameter (the thing =define-application= produced).
+
+** Parameters
+
+| Key       | Default       | Purpose                                             |
+|-----------+---------------+-----------------------------------------------------|
+| =host=    | ="127.0.0.1"= | Bind address                                        |
+| =port=    | =5000=        | Bind port                                           |
+| =debugp=  | =T=           | Forwarded to Clack as =:debug=. /Leave nil for prod./ |
+
+** Side effects
+
+- Installs the session + locale + CSRF middleware stack (see =wrap-app=).
+- Calls =shiso:ensure-localisations= so catalogs are loaded.
+- Calls =clack:clackup= with the =:server/backend= setting: Hunchentoot in
+  development, Woo otherwise.
+- In debug mode, hooks SLY's and SLIME's compile commands so that a
+  successful compile reloads open tabs. See
+  [[file:../how-to/reload-the-browser-when-you-compile.org][how to reload the browser when you compile]].
+- Stores the connection handle in =*server-connection*=.
+
+** Errors
+
+If a server is already running, =start= signals an error with a
+=restart-server= restart that stops the running server and starts
+again. Useful at the REPL.
+
+** =debugp= trap
+
+With =debugp=T= (the default), Woo invokes the SBCL debugger on
+unhandled controller errors. With SLIME/SLY attached this is fine.
+Without an attached debugger the worker thread blocks waiting for
+input and the server appears to hang. Always pass =:debugp nil= in
+headless contexts.
+
+* =stop=  /function/
+
+#+begin_src lisp
+(shiso:stop) => Woo-shutdown-result
+#+end_src
+
+Stop the running server (referenced via =*server-connection*=) and
+nil out the connection. Returns whatever =clack:stop= returns.
+
+Calling =stop= when no server is running is fine — =*server-connection*=
+is =NIL=, =clack:stop= no-ops.
+
+* =*server-connection*=  /parameter/
+
+The current Clack server handle, or =NIL=. Set by =start=, cleared
+by =stop=. Reading this directly is fine; mutating it from outside
+=start=/=stop= is asking for trouble.
+
+* =wrap-app=  /function/
+
+#+begin_src lisp
+(shiso/server:wrap-app INNER-APP) => wrapped-app
+#+end_src
+
+Wrap =INNER-APP= with Shiso's standard middleware stack:
+
+#+begin_example
+request timing (Server-Timing header, access log)
+  └─ HTTP errors (error pages, debug pages)
+       └─ uploads (request size limit, multipart reader)
+            └─ cache headers (Cache-Control, CDN-Cache-Control, Cache-Tag)
+                 └─ session middleware (DBI-backed via Mito's connection)
+                      └─ locale middleware (cookie / Accept-Language → *locale*)
+                           └─ CSRF middleware
+                                └─ request transaction (POST, PUT, PATCH, DELETE)
+                                     └─ INNER-APP
+#+end_example
+
+Requests under =/static/= and under mounts with =:sessions nil= skip the
+session and CSRF middleware. See [[file:../how-to/measure-request-time.org][how to measure request time]].
+
+The session middleware must precede CSRF so the CSRF layer can
+read the session from the env. Locale sits between them so a
+future session-stored locale could be read without reordering;
+v1 uses the =shiso_language= cookie. Session is
+=shiso/auth/session-store:wrap-session=, CSRF is =shiso/server:wrap-csrf=, and
+locale is =shiso/i18n:wrap-locale=.
+
+See [[file:i18n.org][i18n]] for negotiation order and the
+=shiso-i18n= module.
+
+Sessions use Mito's current connection. That means =mito:connect-toplevel=
+must run before =wrap-app= — which it does, because =start= calls
+=wrap-app= but you have already called =mito:connect-toplevel= in
+your =setup-database=.
+
+* The middleware stack — what each layer does
+
+** Static-files middleware (installed by =define-application=)
+
+Serves =/static/*= from the project-wide =static/= directory plus
+every registered module's =static/= directory. See
+[[../how-to/serve-static-files.org][how-to: serve static files]].
+
+A symbolic link works when it leads to a file in the same directory tree.
+One that leads out of it isn't served.
+
+** Trailing-slash normaliser (installed by =define-application=)
+
+Issues a 301 redirect from =/foo/= to =/foo= for any path longer
+than =/= ending in =/=.
+
+** Module mounts (installed by =define-application=)
+
+One wrapper per mounted module. See [[file:routing.org][reference: routing]].
+
+** Uploads middleware (installed by =wrap-app=)
+
+=shiso/uploads:wrap-uploads= refuses a request over
+=:uploads/max-request-bytes= and reads a multipart body in pieces. It
+runs before the session and CSRF middleware, because the CSRF check
+reads the body parameters. See [[file:uploads.org][Reference: uploads]].
+
+** Session middleware (installed by =wrap-app=)
+
+Shiso keeps sessions in the =shiso_session= table. The cookie, named
+=lack.session=, holds only the session's ID. The env holds what Lack's
+session middleware puts there, so code written for Lack still works.
+
+- The server makes every ID. A cookie with an ID that isn't in the table
+  gets a new session with another ID.
+- A session ends 14 days after its last request, and 30 days after the
+  sign-in. See [[file:auth.org][Reference: auth]] for the settings.
+- A session that nothing is stored in isn't saved, and sends no cookie.
+
+The cookie is =HttpOnly=, so a script on the page can't read it, and
+=SameSite=Lax=. It is =Secure=, so that a browser sends it only over
+https, when =:session/cookie-secure= is true. That setting follows
+=:shiso/site-origin=: true for an origin that starts with =https://=, and
+false otherwise, including in development. Set =SHISO_SESSION_COOKIE_SECURE=
+to =true= or =false= to decide for yourself.
+
+** CSRF middleware (installed by =wrap-app=)
+
+=shiso/server:wrap-csrf= rejects a POST, PUT, PATCH or DELETE request
+that lacks the session's CSRF token. Other methods, such as GET, HEAD
+and OPTIONS, pass unchecked.
+
+The request may send the token in two places:
+
+- The =X-CSRF-Token= header. Datastar and HTMX requests use it. When
+  the header is present, Shiso checks it alone.
+- The =_csrf_token= body field, from a form or a JSON object.
+
+Shiso compares the tokens in constant time. A request without a
+matching token gets a 400 page.
+
+#+begin_src lisp
+(shiso/server:wrap-csrf app &key (block-app 'csrf-failed)) => app
+shiso/server:*csrf-header* ; "x-csrf-token"
+#+end_src
+
+=BLOCK-APP= is the Clack app that answers a rejected request. The token
+is the one Lack's CSRF middleware keeps in the session, so
+=lack/middleware/csrf:csrf-token= and =shiso:csrf-token-value= return
+it. Render it with =shiso:ac-csrf-input= in a form, or with
+=shiso:ac-csrf-meta= in the page's head for Datastar and HTMX.
+
+** Request transaction (installed by =wrap-app=)
+
+An unsafe request runs in a database transaction. It also runs inside
+the rules for email and files: Shiso sends the email and deletes the
+replaced files after a commit. After a rollback, Shiso discards the email
+and deletes the files the request stored.
+
+* See also
+
+- [[file:auth.org][Reference: auth]] — session store factory, CSRF token API.
+- [[file:sse.org][Reference: server-sent events]] — =shiso:stop= closes every open
+  stream first.
+- [[file:uploads.org][Reference: uploads]] — the size limit, the multipart reader and storage.
+- [[file:caching.org][Reference: caching]] — cache headers and CDN purges.
+- [[../explanation/request-lifecycle.org][Explanation: the request lifecycle]]

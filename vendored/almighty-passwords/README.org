@@ -1,0 +1,275 @@
+#+title: almighty-passwords
+
+Password hashing for Common Lisp. It hashes passwords with Argon2id, writes
+the result in the standard text form, and checks it again when someone signs
+in. It also checks PBKDF2 hashes from cl-pass, so you can move an existing
+user table to Argon2id one sign-in at a time.
+
+almighty-passwords is made to work with [[https://github.com/killianarts/shiso][Shiso]], a web framework for Common
+Lisp. In a Shiso application, hash and check passwords with
+=shiso:hash-password= and =shiso:verify-password=. Shiso reads the memory and
+iterations from its settings. You can also use almighty-passwords on its own,
+in any Lisp program. It is written in Common Lisp on top of Ironclad, and it
+needs no framework and no C library.
+
+#+begin_src lisp
+(let ((hash (almighty-passwords:hash-password "correct horse battery staple")))
+  (almighty-passwords:verify-password "correct horse battery staple" hash))
+;; => T
+#+end_src
+
+* What it does
+
+- Hashes with Argon2id, using OWASP's recommended memory and iterations.
+- Writes hashes as =$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>=, the form
+  that other Argon2 libraries and the =argon2= program read and write.
+- Checks PBKDF2 hashes from cl-pass, with SHA-1, SHA-256 or SHA-512.
+- Tells you when a stored hash is out of date, so you can replace it.
+- Runs equal work for an account that doesn't exist, so response times don't
+  show which accounts do.
+- Limits how many hashes run at once, so a burst of sign-ins can't use up
+  the machine's memory.
+- Answers NIL for a hash that is damaged, instead of signalling an error.
+
+* Installing
+
+almighty-passwords isn't in Quicklisp yet. Clone it where ASDF finds it, such
+as =~/common-lisp/=, then load it.
+
+#+begin_src lisp
+(ql:quickload :almighty-passwords)
+#+end_src
+
+It depends on Ironclad, trivial-utf-8 and Bordeaux-Threads. The tests also
+need lisp-unit2.
+
+* Hashing and checking
+
+=hash-password= takes a password string and returns a hash string. Store the
+hash in your database. The hash holds the salt and the parameters, so you
+store nothing else.
+
+#+begin_src lisp
+(almighty-passwords:hash-password "hunter2")
+;; => "$argon2id$v=19$m=19456,t=2,p=1$2K0xqkO0wN1gFZ3kYtB6bA$..."
+#+end_src
+
+=verify-password= takes the password someone typed and the stored hash. It
+returns =T= when they match, and =NIL= when they don't.
+
+#+begin_src lisp
+(almighty-passwords:verify-password "hunter2" stored-hash)
+#+end_src
+
+=verify-password= never signals an error. A stored hash that is damaged,
+empty or not a string matches nothing. A password that isn't a string, or is
+too long, matches nothing either. The comparison takes the same time
+wherever the two digests differ.
+
+A password is a string. =hash-password= encodes it as UTF-8, so any
+character works, including ones outside ASCII.
+
+* Signing in
+
+Check a sign-in in three steps.
+
+1. Look up the account.
+2. If the account exists, call =verify-password=. If it doesn't, call
+   =verify-dummy-password=.
+3. After a match, call =password-needs-rehash-p=. When it returns =T=, hash
+   the password again and store the new hash.
+
+#+begin_src lisp
+(defun sign-in (email password)
+  (let ((user (find-user email)))
+    (cond ((null user)
+           (almighty-passwords:verify-dummy-password password)
+           nil)
+          ((almighty-passwords:verify-password password (user-password-hash user))
+           (when (almighty-passwords:password-needs-rehash-p (user-password-hash user))
+             (setf (user-password-hash user)
+                   (almighty-passwords:hash-password password))
+             (save-user user))
+           user))))
+#+end_src
+
+** Why call verify-dummy-password
+
+Hashing a password takes a quarter of a second or so. If you skip the work
+for an unknown email address, the reply comes back faster. A visitor can time
+the replies and learn which addresses have accounts.
+
+=verify-dummy-password= does the same work against a hash that no password
+matches. It always returns =NIL=. The first call makes the dummy hash, which
+takes a moment. Later calls reuse it.
+
+Call it with the same parameters as your real hashes, so the work is equal.
+
+#+begin_src lisp
+(almighty-passwords:verify-dummy-password password :memory 32768 :iterations 3)
+#+end_src
+
+** Why call password-needs-rehash-p
+
+=password-needs-rehash-p= returns =T= for a hash that =hash-password= would
+not make now. That happens when you raise the memory or iterations, or when
+the hash is a PBKDF2 hash from cl-pass. It returns =T= for an Argon2id hash
+that another program made with a different size. =hash-password= makes a
+16-octet salt and a 32-octet digest. A hash with a shorter salt or another
+digest length verifies, and gets replaced at the next sign-in. It also returns
+=T= for a hash that is damaged, but you only call it after a match, so that
+case doesn't arise.
+
+It returns =NIL= for a hash that is current.
+
+* Moving from cl-pass
+
+cl-pass writes hashes like =PBKDF2$SHA256:20000$<salt>$<hash>=.
+almighty-passwords checks these as they are. You don't need to change your
+user table.
+
+1. Replace =cl-pass:check-password= with =almighty-passwords:verify-password=.
+2. Replace =cl-pass:hash= with =almighty-passwords:hash-password=.
+3. After each match, call =password-needs-rehash-p=, as in /Signing in/.
+
+Each user's hash becomes an Argon2id hash the next time they sign in. Users
+who don't sign in keep their PBKDF2 hash, and it keeps working.
+
+The digest name can be in any case, because older versions of Ironclad wrote
+it in lowercase. almighty-passwords checks the digest's length too. A PBKDF2
+hash that someone cut short matches nothing.
+
+Checking a PBKDF2 hash refuses more than 1,000,000 iterations. Raise
+=*max-legacy-iterations*= if your hashes use more.
+
+* Accounts without a password
+
+Some users never sign in with a password, for example those who sign in with
+another service. Store =make-unusable-password= for them.
+
+#+begin_src lisp
+(almighty-passwords:make-unusable-password)
+;; => "!4f1b6c0d7a8e9b2c3d5e6f708192a3b4c5d6e7f8"
+#+end_src
+
+The string is random and no password matches it. Each call makes a new one.
+=usable-password-p= tells you whether a user can sign in with a password at
+all. It returns =T= only for a hash that =verify-password= reads.
+
+#+begin_src lisp
+(almighty-passwords:usable-password-p stored-hash)
+#+end_src
+
+* Tuning
+
+=hash-password=, =verify-dummy-password= and =password-needs-rehash-p= take
+=:memory= and =:iterations= keywords. When you leave them out, they use the
+defaults below. Set a default once, when your program starts.
+
+| Variable                 | Default | Meaning                                              |
+|--------------------------+---------+------------------------------------------------------|
+| =*default-memory*=       | 19456   | Memory for one hash, in KiB (19 MiB)                 |
+| =*default-iterations*=   | 2       | Passes over that memory                              |
+| =*max-password-length*=  | 1024    | The most characters in a password                    |
+| =*max-memory*=           | 262144  | The most memory a hash may ask for, in KiB (256 MiB) |
+| =*max-iterations*=       | 20      | The most Argon2id iterations a hash may ask for      |
+| =*max-legacy-iterations*= | 1000000 | The most PBKDF2 iterations a cl-pass hash may ask for |
+
+The defaults are one of OWASP's equal choices for Argon2id: 19 MiB of memory
+and two iterations. More memory makes a stolen hash harder to crack,
+and makes each sign-in slower. Measure on your own server, and choose the
+most memory you can afford at a sign-in time you accept.
+
+#+begin_src lisp
+(setf almighty-passwords:*default-memory* 65536
+      almighty-passwords:*default-iterations* 3)
+#+end_src
+
+When you change the defaults, existing hashes stay valid.
+=password-needs-rehash-p= returns =T= for them, and users get the new
+parameters at their next sign-in.
+
+=with-parameters= binds the defaults for a body of code. Tests use it to hash
+quickly.
+
+#+begin_src lisp
+(almighty-passwords:with-parameters (:memory 64 :iterations 1)
+  (almighty-passwords:hash-password "test"))
+#+end_src
+
+** Memory and concurrency
+
+Each Argon2id hash fills its memory. Many hashes at once would use many times
+that. almighty-passwords lets four run at once, and makes the others wait.
+At the defaults, that is at most 76 MiB for hashing.
+
+#+begin_src lisp
+(almighty-passwords:concurrency-limit)
+;; => 4
+(setf (almighty-passwords:concurrency-limit) 8)
+#+end_src
+
+Choose the limit from your memory. The most that hashing uses is the limit
+times the memory of one hash. A higher limit lets more sign-ins finish at
+once. A lower limit protects the machine. Hashes that wait still finish, so
+a burst of sign-ins slows down instead of failing.
+
+=*max-memory*= bounds the work that a damaged stored hash can ask for.
+Checking refuses a hash that asks for more. With the default limit of four
+hashes at once and 256 MiB each, hashing uses at most 1 GiB. Hashing refuses
+memory above =*max-memory*= too. To hash with more, raise =*max-memory*= first.
+
+** Limits on stored hashes
+
+A stored hash tells =verify-password= how much work to do. A hash that was
+changed could ask for a lot. =verify-password= reads the hash first, and
+refuses it before any work when it asks for more than =*max-memory*=,
+=*max-iterations*= or =*max-legacy-iterations*=.
+
+* Errors
+
+=hash-password= signals an error when you give it a bad argument, because
+that is a mistake in your program. All of these are =password-error=.
+
+| Condition                  | When                                              |
+|----------------------------+---------------------------------------------------|
+| =password-too-long-error=  | The password has more than =*max-password-length*= characters |
+| =invalid-parameter-error=  | =:memory= or =:iterations= is outside its limits  |
+
+Both conditions have readers for the values involved. For example,
+=invalid-parameter-error-parameter= returns =:memory= or =:iterations=.
+=hash-password= signals =type-error= for a password that isn't a string.
+
+Checking never signals these. =verify-password= answers =NIL=.
+
+* The hash format
+
+New hashes have this form.
+
+#+begin_example
+$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
+#+end_example
+
+- =m= is the memory in KiB, and =t= is the iterations.
+- =p= is the lanes. Ironclad computes Argon2id with one lane, so =p= is always
+  1. A hash from another program with another =p= matches nothing.
+- The salt is 16 random octets and the hash is 32 octets, both in base64 with
+  no padding.
+
+almighty-passwords reads one spelling of each hash. It refuses whitespace, a
+trailing newline, padding, leading zeros in a number, and base64 or hex with
+stray characters. It also refuses an empty salt or digest.
+
+* Running the tests
+
+#+begin_src lisp
+(asdf:test-system :almighty-passwords)
+#+end_src
+
+The tests include the reference vectors from the =argon2= program. They also
+include PBKDF2 vectors from RFC 6070 and other sources. A set of damaged
+hashes checks that nothing signals or takes long.
+
+* License
+
+MIT. See =LICENSE=.

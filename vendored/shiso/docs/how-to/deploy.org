@@ -1,0 +1,299 @@
+#+TITLE: How to deploy a Shiso app
+#+OPTIONS: toc:2 num:nil
+
+There's no one canonical deployment path for Shiso yet. This page
+documents the working pattern used by the reference apps
+=almightylisp.com= and =gyokubundo= — single-binary deployment
+behind a reverse-proxy.
+
+* Build the binary
+
+#+begin_src bash
+cd /path/to/myapp
+vend get
+make
+#+end_src
+
+You get =./myapp= — a self-contained SBCL core dump linked with your
+application. It opens its DB connection, ensures tables exist, and
+starts Woo on =127.0.0.1:5000= by default.
+
+The binary is large (≈90 MB) because it bundles the entire Lisp
+image. Ship it as a single artifact; you don't need SBCL or any of
+the libraries installed on the target host.
+
+* Configure with environment variables
+
+The reference apps read three environment variables on startup:
+
+| Variable | Default     | Purpose                                         |
+|----------+-------------+-------------------------------------------------|
+| =HOST=   | =127.0.0.1= | Bind address                                    |
+| =PORT=   | =5000=      | Bind port                                       |
+| =DEBUGP= | unset       | =true= turns on Woo's debugger (don't for prod) |
+
+The scaffolded =src/main.lisp= doesn't read these — pull the helper
+functions from
+[[../../examples/mysite/src/main.lisp][=examples/mysite/src/main.lisp=]]
+or =gyokubundo='s main, or write your own.
+
+** Important: leave =DEBUGP= off in production
+
+With =:debugp t=, Woo invokes the debugger on errors and the
+worker blocks waiting for interactive input. Set =DEBUGP= to
+anything except =true=, or pass =:debugp nil= explicitly.
+
+* Static files
+
+Run =collect-static= after each build, from the project directory. It
+copies each module's =static/= directory into the project's =static/=
+directory. Pass =--hash= when the app uses =shiso:cached-static=. Then
+the fingerprinted files and =staticfiles.json= exist on disk, where the
+reverse proxy can serve them:
+
+#+begin_src bash
+./myapp collect-static --hash
+#+end_src
+
+=--target DIR= copies into =DIR= instead of =./static/=. From Lisp,
+call =(shiso:collect-static :hash t)=.
+
+A module records where its =static/= and =locale/= directories are when
+it compiles. On another machine, the program looks for the same
+directories under its current directory, such as
+=src/modules/blog/locale/=. So run the program from a directory that has
+the =locale/= directories it needs, at those paths.
+
+Now =./static/= contains everything — ship it alongside the binary.
+A reverse proxy can serve it directly, skipping the Lisp server
+entirely.
+
+Do not delete the old hashed files when you deploy. A page that a CDN
+cached before the deploy may still name them. Copy the new files over
+the old ones, and do not use =rsync --delete= for =static/=.
+
+** Cache-Control
+
+When Lisp serves =/static/=, it sends the right =Cache-Control= already:
+=public, max-age=31536000, immutable= for a hashed name, and =no-cache=
+for any other. When a reverse proxy serves the files, give it the same
+rules. Hashed names (=stem.<8–12 hex>.ext=) are immutable content
+addresses; unversioned paths should revalidate:
+
+#+begin_src caddy
+example.com {
+  handle_path /static/* {
+    root * /var/www/myapp/static
+    @hashed path_regexp \.[0-9a-f]{8,12}\.(css|js|png|jpe?g|svg|woff2?)$
+    header @hashed Cache-Control "public, max-age=31536000, immutable"
+    header Cache-Control "no-cache"
+    file_server
+  }
+  reverse_proxy 127.0.0.1:5000
+}
+#+end_src
+
+If you sit behind Cloudflare (or another edge cache), verify edge
+behaviour after deploy — origin headers alone are not enough.
+
+Or with nginx:
+
+#+begin_src nginx
+server {
+  listen 80;
+  server_name example.com;
+
+  location /static/ {
+    alias /var/www/myapp/static/;
+    # Hashed assets: long cache. Unversioned: revalidate.
+    # Match stem.<hex>.ext with a map or separate location if needed.
+  }
+
+  location / {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}
+#+end_src
+
+* systemd unit
+
+The =almightylisp.com= reference has a working one at
+=almightylisp.service= — adapt it for your service name:
+
+#+begin_src ini
+[Unit]
+Description=myapp
+After=network.target
+
+[Service]
+Type=simple
+User=myapp
+WorkingDirectory=/opt/myapp
+ExecStart=/opt/myapp/myapp
+Environment="HOST=127.0.0.1"
+Environment="PORT=5000"
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+#+end_src
+
+* TLS
+
+Terminate TLS at the reverse proxy. The Lisp server itself doesn't
+do TLS — Woo could be made to with libuv, but it's simpler to let
+nginx/Caddy handle certificates and certbot.
+
+Set =SHISO_SITE_ORIGIN= to your site's public address, such as
+=https://example.com=. =shiso:absolute-url= starts every link with it.
+
+If the program also answers on another host, such as a staging name, list
+every host in =SHISO_ALLOWED_HOSTS=:
+
+#+begin_src sh
+SHISO_ALLOWED_HOSTS=example.com,staging.example.com
+#+end_src
+
+Links on those other hosts take their scheme from =X-Forwarded-Proto=.
+Make sure that your proxy sends it, and trust the proxy as
+[[*The client's address][The client's address]] describes. Otherwise those links start with
+=http://=.
+
+When several proxies each add a value, as in =https, http=, Shiso takes the
+first. Make the outermost proxy replace the header, as the =nginx= example
+does. Otherwise a client can choose the first value.
+
+** The session cookie
+
+Shiso marks the session cookie =Secure= when =SHISO_SITE_ORIGIN= starts
+with =https://=, so a browser never sends it over plain http. The cookie
+is always =HttpOnly=. If browsers must also reach the site over http,
+for example a health check that signs in, set
+=SHISO_SESSION_COOKIE_SECURE=false=.
+
+** Expired sessions
+
+Shiso deletes an expired session when its browser comes back. To delete
+the others, run =clearsessions= once a day, for example from cron:
+
+#+begin_src sh
+0 4 * * * cd /opt/myapp && ./myapp clearsessions
+#+end_src
+
+** The client's address
+
+Behind the reverse proxy, every request connects from the proxy's
+address. Rate limits and the sign-in limits would then count all your
+visitors as one client. Trust the proxy, so that Shiso reads the
+client's address from =X-Forwarded-For=:
+
+#+begin_src sh
+SHISO_SERVER_TRUSTED_PROXIES=127.0.0.1
+#+end_src
+
+Trust only proxies you run. Shiso ignores the header on requests from
+anywhere else, so a client can't claim another address. See
+[[file:rate-limit-routes.org][how to rate-limit routes]].
+
+The memory store keeps counts per process. If you run several
+processes, each counts on its own.
+
+* Database
+
+The default scaffold uses SQLite at =db/myapp.db=. That's fine for
+demos and small single-instance services. For anything serious,
+swap to Postgres in =setup-database=:
+
+#+begin_src lisp
+(mito:connect-toplevel :postgres
+                       :host "db.internal"
+                       :database-name "myapp"
+                       :username "myapp"
+                       :password (uiop:getenv "DB_PASSWORD"))
+#+end_src
+
+The =shiso_session= and =shiso_user= tables work on Postgres
+without changes. Application tables likewise — Mito's DDL is
+backend-aware.
+
+* The email queue
+
+In production, Shiso keeps email waiting to be sent in an SQLite
+database of its own, =db/email.db=. It uses SQLite even when your
+application uses Postgres, so the server needs the SQLite library,
+=libsqlite3=.
+
+Keep =db/email.db= between deployments, as you keep your other data.
+Messages still waiting in it are sent when the server starts again.
+To keep it elsewhere, set =SHISO_EMAIL_QUEUE_DATABASE=. See the
+how-to "Send email".
+
+* Schema migrations
+
+When the server starts, Shiso makes the tables that are missing. It
+doesn't change a table that exists. After you change a model, run
+=migrate= to make its table match:
+
+#+begin_src bash
+./myapp migrate --dry-run   # print the SQL, and change nothing
+./myapp migrate             # run it
+./myapp migrate article     # only the article model's table
+#+end_src
+
+From Lisp, call =(shiso:show-migrations)= and =(shiso:migrate)=.
+
+Read the SQL from =--dry-run= before you migrate a production
+database, and back the database up first. A column you remove from a
+model is dropped with its data. Mito can't detect a renamed column:
+it drops the old column and adds a new, empty one. On SQLite, Mito
+rebuilds a changed table: it copies the rows into a new table, then
+drops the old one.
+
+* Purge the CDN
+
+If a CDN such as Cloudflare caches your pages, tell it to forget them
+after each deploy. Run this once the new binary answers requests:
+
+#+begin_src bash
+./myapp purge-cache --everything
+#+end_src
+
+The command needs =:cdn/provider=, =:cdn/zone-id= and =:cdn/api-token=.
+It exits with status 1 if Cloudflare refuses the purge, so a deploy
+script can stop. See [[file:cache-pages-and-purge-cdn.org][how to cache pages and purge the CDN]].
+
+* Health check
+
+Add a route that confirms DB connectivity:
+
+#+begin_src lisp
+(defun healthz ()
+  (handler-case
+      (progn (mito:retrieve-by-sql "SELECT 1")
+             (shiso:http-response "ok"))
+    (error (e)
+      (shiso:http-response (format nil "fail: ~A" e) :code 500))))
+#+end_src
+
+Mount it on a module the load balancer can reach. Most ALBs/NLBs
+will poll =/healthz= or similar.
+
+* Logging
+
+Currently Shiso doesn't ship a structured logger. The reference apps
+write to stdout/stderr and let systemd capture it; =journalctl -u
+myapp= is the operator's view. If you need structured logging,
+either install a Lisp logger (=log4cl=, =verbose=) and wrap your
+controllers with it, or filter stdout through a log shipper.
+
+* See also
+
+- [[file:serve-static-files.org][How to serve static files]]
+- [[file:cache-pages-and-purge-cdn.org][How to cache pages and purge the CDN]]
+- [[file:../../examples/mysite/Makefile][=examples/mysite/Makefile=]] — the
+  build script you start from
+- [[file:../reference/server.org][Reference: server]] — =start=, =stop=,
+  middleware stack

@@ -5,7 +5,9 @@ tmp/
 
 *.fasl
 */.git
+vendored/*/.git
 *.pem
+dev-sources.lisp
 
 
 # Intel desk state, local to the machine that curates

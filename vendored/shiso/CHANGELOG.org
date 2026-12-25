@@ -1,0 +1,1109 @@
+#+title: Changelog
+#+options: toc:2 num:nil
+
+All notable changes to Shiso are documented here.
+
+The format is inspired by [[https://keepachangelog.com/][Keep a Changelog]].
+Versions match the =:version= in =shiso.asd= when set; otherwise
+entries are dated by release milestone. Each release opens with its
+highlights; the sections after them list every change.
+
+* Unreleased
+
+Hash passwords with a library that you can use outside Shiso.
+
+- *Password hashing.* Argon2id hashing now lives in almighty-passwords, so
+  your other Lisp programs can hash and check passwords the way Shiso does.
+  Call =almighty-passwords:verify-password= in them, and keep using
+  =shiso:verify-password= in Shiso applications.
+
+** Upgrading
+
+1. If you set =:auth/password-memory= above 262144, lower it. If you set
+   =:auth/password-iterations= above 20, lower it. Shiso refuses larger
+   values when it starts.
+
+** Changed
+
+- Password hashing moved to the almighty-passwords library. Shiso's
+  functions, such as =hash-password= and =verify-password=, work as before.
+  Your hashes, including the PBKDF2 hashes of Shiso 1.0, keep working.
+- =:auth/password-memory= accepts at most 262144 KiB, down from 1048576.
+  =:auth/password-iterations= accepts at most 20, down from 100. Four hashes
+  at once then use at most 1 GiB.
+- A PBKDF2 hash must have the full length of its digest to verify. A hash
+  that someone cut short matches nothing.
+- Hashing a password longer than =+max-password-length+= signals
+  =almighty-passwords:password-too-long-error=. It was a plain =error=.
+
+* 1.1.0 — 2026-12-23
+
+Protect your site's forms from bots, and its accounts from password
+guessing.
+
+- *Rate limiting.* Protect signup, contact and login forms from bots and
+  password guessing with =shiso:define-rate-limit=.
+- *Safer accounts.* A stolen session or password table is worth less to an
+  attacker, with sessions that expire and Argon2id password hashes. Choose
+  how long an unused session lasts with =:session/idle-timeout=.
+
+** Added
+
+- Rate limits, in =shiso/rate-limit=:
+  - =define-rate-limit= names a limit. A =:rate-limit= option on
+    =define-module= and on a URL spec applies one. A rule has =:limit=,
+    =:per=, =:by= (=:ip=, =:user=, =:session= or a function),
+    =:methods=, =:scope= and =:message=.
+  - Over the limit, a request gets 429 with an exact =Retry-After=. The
+    count is a sliding window, so a client can't send twice the limit
+    across the edge of a window.
+  - The limit is checked before the guard and the controller. A
+    rejected path uses no quota, and a 429 is never cached.
+  - =check-rate-limit=, =enforce-rate-limit=, =reset-rate-limit= and
+    =clear-rate-limits= limit actions in your own code.
+  - =client-address= returns the client's address. It reads a
+    forwarding header only from =:server/trusted-proxies=, from right to
+    left, so a client can't claim another address. An IPv6 client
+    counts as its /64 network. Shiso logs a warning once when a local
+    proxy sends the header but isn't trusted.
+  - Hits are kept in memory, in a =memory-rate-limit-store= with at most
+    =:rate-limit/max-entries= keys. Define a =rate-limit-store= subclass
+    to keep them elsewhere.
+  - New settings: =:rate-limit/enabled=, =:rate-limit/max-entries=,
+    =:server/trusted-proxies= and =:server/client-ip-header=.
+  - See the reference "Rate limiting" and the how-to "Rate-limit routes".
+- Limits on failed sign-in attempts, each in 15 minutes: 5 from one client
+  address on one account, 30 on one account from anywhere, and 20 from one
+  client address. Change them with the =:auth/login-account-limit=,
+  =:auth/login-account-total-limit=, =:auth/login-account-window=,
+  =:auth/login-ip-limit= and =:auth/login-ip-window= settings.
+  =reset-login-attempts= unlocks an account or an address. The counts are
+  in =*login-rate-limit-store*=, apart from those of routes.
+- The condition =too-many-requests= for status 429, with the reader
+  =retry-after=. =abort-with= takes =:retry-after=, and every error page
+  sends it as =Retry-After=.
+- A "Sign out" button in the admin. It posts to
+  =shiso/auth:*logout-url*=, which is =/logout= by default.
+- The =:session/cookie-secure= setting, for the session cookie's =Secure=
+  flag. It is on when =:shiso/site-origin= starts with =https://=. Set it
+  with =SHISO_SESSION_COOKIE_SECURE=.
+- The =:shiso/allowed-hosts= setting, for the hosts that =absolute-url=
+  may take from a request. By default, it holds the host of
+  =:shiso/site-origin=, and in development this machine too.
+- Sessions that end: 14 days after the last request, and 30 days after the
+  sign-in. Change the limits with =:session/idle-timeout= and
+  =:session/absolute-timeout=.
+- The =clearsessions= command, and =clear-expired-sessions=, delete the
+  expired sessions whose browsers never came back.
+- =update-session-auth-hash= keeps users signed in on the device where
+  they change their password.
+- =*session-keys-kept-at-login*= lists the session values that signing in
+  keeps, such as a cart.
+- The =:auth/password-memory= and =:auth/password-iterations= settings, for
+  the cost of a password hash.
+- =password-needs-rehash-p=, =make-unusable-password=, =usable-password-p=
+  and =normalize-email=.
+- =:atomic nil= on a URL spec keeps a route's requests out of the database
+  transaction.
+
+** Fixed
+
+- *Security.* A crafted link to your site could redirect a visitor to
+  another site. =safe-next-url=, which sign-in uses, now refuses a
+  backslash or a control character. The trailing-slash redirect no
+  longer follows a path such as =/%2fevil.com/=.
+- *Security.* A forged =Host= header could put another site in the links
+  that =absolute-url= makes. A forged =X-Forwarded-Proto= could change
+  their scheme.
+- *Security.* A client could fill the server's memory with made-up
+  languages or form field names. Shiso no longer interns them.
+- *Security.* Shiso accepted a session ID that a client made up, so an
+  attacker could choose the ID of a victim's session before sign-in. The
+  server now makes every ID.
+- *Security.* A session never expired, and its cookie lasted 125 years.
+- *Security.* A new password left the user's other devices signed in. It
+  now signs them out.
+- *Security.* The CSRF token stayed the same after sign-in.
+- *Security.* Someone able to write to the session table could run code in
+  the server.
+- *Security.* The time a sign-in took revealed whether an email address had
+  an account. An account from Shiso 1.0 still answers faster until its owner
+  signs in once.
+- *Security.* A very long password could keep the server busy. The limit
+  is now 1024 characters.
+- *Security.* A request body sent in chunks had no size limit. It now gets
+  a 413 past =:uploads/max-request-bytes=. Woo also stores less of a large
+  body before it refuses.
+- *Security.* A symbolic link in a =static/= directory or in =:uploads/root=
+  could lead to any file that the server can read.
+- *Security.* A browser or proxy could keep the pages of the admin, and of
+  sign-in and sign-up. They are now sent with =Cache-Control: no-store=.
+- *Security.* Behind a proxy on the same machine that sends only
+  =X-Real-IP=, visitors could see debug pages when debug mode was on.
+- A malformed =If-Modified-Since= header on a static file caused an error.
+- One email address could have several accounts, in different letter cases.
+- Two sign-ups at once with one email address showed an error page to one
+  of them.
+- =verify-password= signaled an error for a damaged hash. It now returns
+  =NIL=.
+- A slow request could bring back a session that a sign-out had deleted.
+- A very long =q= value in =Accept-Language= no longer causes an error.
+- Languages with the same =q= in =Accept-Language= keep the header's
+  order.
+
+** Upgrading
+
+1. If a reverse proxy, a load balancer or a CDN stands in front of
+   Shiso, set =:server/trusted-proxies= to its addresses. Otherwise
+   every visitor shares the proxy's address. Twenty failed sign-ins
+   from anyone would then lock everyone out for 15 minutes. The whole
+   site would also share ten sign-ups an hour.
+2. If you set =shiso/auth:*login-url*= because you mount =shiso-auth=
+   under a prefix, set =shiso/auth:*logout-url*= too. The admin's "Sign
+   out" button posts to it.
+3. If browsers reach your https site over plain http, set
+   =SHISO_SESSION_COOKIE_SECURE=false=. The session cookie is now
+   =Secure= when =:shiso/site-origin= starts with =https://=, and a
+   browser doesn't send such a cookie over http.
+4. If your program answers on hosts other than the one in
+   =:shiso/site-origin=, list every host in =:shiso/allowed-hosts=.
+   Otherwise links on those hosts lead to =:shiso/site-origin=. Their
+   scheme now comes from =X-Forwarded-Proto= only when
+   =:server/trusted-proxies= holds your proxy.
+5. If you call =shiso/i18n:parse-accept-language=, expect strings such as
+   ="en-us"= in place of keywords.
+6. Everyone signs in again after the upgrade. Shiso replaces the
+   =shiso_session= table, and its values are lost, when the server starts
+   or you run =migrate=. Deploy at a quiet time.
+7. Signing in now empties the session. If visitors must keep a value, such
+   as a cart, add its key to =shiso:*session-keys-kept-at-login*=.
+8. If a page lets users change their own password, call
+   =shiso:update-session-auth-hash= after =shiso:set-password=. Otherwise
+   the page signs them out.
+9. Run =<app> clearsessions= once a day.
+10. If you pass =:table-name= or a column name to
+    =shiso:ensure-session-table=, make that table yourself. The function
+    now makes only =shiso_session=.
+11. If you look up a field from =parse-body-params= with a keyword made
+    while the program runs, look for its string name too.
+12. Find the email addresses that have more than one account:
+
+    #+begin_src sql
+    SELECT LOWER(email), COUNT(*) FROM shiso_user
+    GROUP BY LOWER(email) HAVING COUNT(*) > 1;
+    #+end_src
+
+    Merge or rename those accounts. Until then, an address typed exactly as
+    stored finds its own account. Any other spelling finds the account in
+    lowercase, or else the oldest.
+13. If your code uses =cl-pass=, add it to your own system's =:depends-on=.
+    Shiso no longer loads it.
+14. If your own controller calls =authenticate= or =hash-password=, add
+    =:atomic nil= to its URL spec.
+
+15. If a symbolic link in =static/= or in =:uploads/root= leads outside that
+    directory, replace it with the files. Shiso no longer follows it. The
+    directory itself may still be a link.
+
+** Changed
+
+- Live reload works only in a browser on the same machine as the server.
+- Passwords are hashed with Argon2id. Existing passwords keep working, and
+  sign-in replaces their old hashes.
+- =make-user= stores email addresses in lowercase, and
+  =find-user-by-email= ignores letter case.
+- =/login= and =/signup= no longer run in one database transaction.
+- =authenticate= signals =too-many-requests= when an email address or a
+  client address has no attempts left. The built-in =/login= page shows
+  the form again, with status 429. Your own controllers get a 429 page,
+  or problem details for a JSON client.
+- POST =/signup= allows ten sign-ups an hour from one client address.
+  Define =:auth-signup= again to change it.
+- The session cookie is =HttpOnly=, so a script on the page can't read
+  it. It is also =Secure= when the site's origin is https.
+- The language cookie is =Secure= when the session cookie is.
+
+* 1.0.0 — 2026-12-21
+
+Run a Shiso site in production with less risk, in more than one
+language, and send email from it.
+
+- *Security.* Critical security hole fixed. See Fixed below.
+- *Settings.* Configure Shiso and every module in one file with
+  =shiso:configure=, and give each machine its own values in its
+  environment. A misconfigured server refuses to start and tells you
+  why.
+- *Safety.* A built program assumes production, so development
+  features stay off. Mark a setting =:secret t= to keep its value out
+  of committed files and logs.
+- *Start-up.* =shiso:start= sets up the server and the database for
+  you, so your application has less code to maintain.
+- *Schema changes.* After you change a model, run =<app> migrate= to
+  update its table, with no migration files to write. Read the SQL
+  first with =--dry-run=.
+- *Languages.* Serve your site in any language, or several, including
+  Shiso's own text. Your code calls =shiso:translate=, and translators
+  work in their own files.
+- *HTTP errors.* Every error returns the right status and a page you
+  design with =define-error-page=; JSON and HTMX clients get responses
+  they can use. A failed request leaves no partial changes in the
+  database.
+- *Debugging.* In development, =:debugp :repl= opens the Lisp debugger
+  on an error, so you can fix the code and retry the request.
+- *Live reload.* In development, the open browser tab reloads when you
+  recompile a component or a controller, with no key to press. Add
+  =shiso:ac-live-reload= to your page skeleton, and the tab follows
+  your edits.
+- *Routing.* Controllers receive URL parameters already checked and
+  converted, as in ="/<int:id>"=, so they need less code. Redirects
+  and logins work in modules mounted at a prefix.
+- *Sessions.* Remember a visitor's choices between requests, such as
+  the items in a cart, with =shiso:session-value=.
+- *Search.* Use =shiso:define-sitemap= to create a sitemap, allowing
+  search engines to find your pages.
+- *Forms.* Accept only the input you expect, and tell visitors what to
+  fix, while the markup stays yours. Declare a form, or base it on a
+  model, with =shiso:define-changeset=.
+- *Admin.* Manage your records in a browser: search, filter, sort and
+  page through them, and follow a foreign key to its record. Register a
+  model with =shiso:define-admin=, and the admin uses the same
+  changesets and uploads as the rest of your site.
+- *Validation.* Write your own checks with =shiso:define-validator=, and
+  word each error to suit its form.
+- *Uploads.* Let visitors upload files, such as avatars and PDFs, with
+  =:field-type :file= in =shiso:define-model=. Shiso checks each file,
+  stores it, and removes it again if the request fails.
+- *Email.* Send welcome messages, receipts and other email with
+  =shiso:send-mail=, without making visitors wait for your mail
+  server. Messages wait in a queue that survives restarts, and Shiso
+  retries the ones that fail.
+- *Speed.* See where each request's time goes, in Lisp, the database
+  or the network, so you fix the slow part. Name your own phases with
+  =shiso:with-timing=.
+- *Commands.* Run your own maintenance tasks from your application's
+  binary, with =shiso:define-command=.
+- *Access control.* Protect a whole module and still leave one page open,
+  with =:guard= on a route in =shiso:define-module=.
+- *Deployment.* Copy your program to a server and keep each module's
+  styles and translations, as declared by =shiso:define-module=.
+- *Middleware.* Add response headers or password protection to your
+  whole site with =:middleware= in =shiso:define-application=, without
+  changing your controllers.
+- *Caching.* Serve public pages from a CDN and keep them fresh. Declare
+  how long a page may be cached with =shiso:define-cache-policy=, and
+  Shiso purges Cloudflare when your content changes.
+- *Real-time pages.* Push changes to every open page as they happen,
+  with Datastar or HTMX, on Hunchentoot or Woo. Publish an update to a
+  topic with =shiso/sse:publish=.
+
+** Added
+
+- Server-sent events, in =shiso/sse=:
+  - =with-stream= returns a response that stays open while you send
+    events on it from any thread. =send-event=, =send-raw=,
+    =send-comment= and =close-stream= are safe to call from any thread.
+  - =subscribe= opens a stream subscribed to a topic, and =publish= and
+    =publish-event= send one event to every subscribed stream.
+    =make-broker= keeps a set of topics apart.
+  - =format-event=, =format-comment= and =sse-response= write the wire
+    format. An =event= or =id= with a line break signals an error.
+  - Every open stream gets a comment each =:sse/ping-seconds=. A stream
+    that queues more than =:sse/max-queued-events= events is closed.
+  - Streams work on Hunchentoot and on Woo. On Woo they never block the
+    event loop.
+  - Optional zstd and Brotli compression, in pure Lisp, flushed after
+    each event. See the =:sse/compression= setting.
+  - See the reference "Server-sent events" and the how-to "Stream
+    updates with Datastar and HTMX".
+- Datastar, in =shiso/datastar=:
+  - =read-signals=, =read-signal= and =with-signals= read the signals a
+    request sends. Malformed signals get a 400 page.
+  - =format-patch-elements=, =format-patch-signals= and
+    =format-execute-script= write Datastar 1.x events.
+  - =datastar-response= answers with events. =patch-elements=,
+    =patch-signals= and =execute-script= send them on a stream, and
+    =publish-elements=, =publish-signals= and =publish-script= send
+    them to a topic.
+- HTMX, in =shiso/htmx=:
+  - =htmx-request-p=, =htmx-boosted-p=, =htmx-target= and other
+    functions read the request's =HX-*= headers.
+  - =htmx-response= sets =HX-*= response headers, such as
+    =HX-Trigger= and =HX-Push-Url=, and =Vary: HX-Request=.
+  - =htmx-redirect=, =htmx-refresh= and =htmx-stop-polling=, which
+    answers with status 286.
+  - =format-sse-event=, =send-event=, =publish-event= and =close-sse=
+    stream events to the htmx-ext-sse extension.
+- =shiso:ac-csrf-meta= renders the CSRF token in a
+  =<meta name="csrf-token">= tag, for Datastar and HTMX requests.
+- =shiso/server:wrap-csrf=, Shiso's CSRF check. It accepts the token in
+  the =X-CSRF-Token= header or the =_csrf_token= field of a form or
+  JSON body, and compares it in constant time.
+- The =:sse/= settings: =ping-seconds=, =max-queued-events=,
+  =compression=, =compression-window-bits= and
+  =compression-min-bytes=.
+- Status 286 has its reason phrase, "Stop Polling", on every server.
+
+- Cache policies, in =shiso/cache=:
+  - =define-cache-policy= names a policy, such as
+    =(:public :max-age 60 :cdn-max-age 2592000)=. No policy is in force
+    until a module or route names one.
+  - =define-module= accepts =(:cache POLICY)=, and a URL spec accepts
+    =:cache POLICY= to replace it for one route. =http-response=
+    accepts =:cache= for one response.
+  - A policy sets =Cache-Control=, =CDN-Cache-Control= (which Cloudflare
+    reads) and =Cache-Tag=. A policy that lets a cache keep a page applies
+    only to a =200= response to =GET= or =HEAD= that has no
+    =Cache-Control= of its own. =:no-store= and =:private= apply to any
+    response, such as a =404=.
+  - A cacheable response that sets a cookie is sent =private,
+    no-store=, and debug mode logs a warning that names the route.
+  - See the how-to "Cache pages and purge the CDN".
+- CDN purging, in =shiso/cdn=:
+  - =purge-cdn= purges everything, or pages by tag, URL or prefix. The
+    =:cdn/provider= setting chooses =none=, which only logs, or
+    =cloudflare=. Set =:cdn/zone-id= and =:cdn/api-token= for
+    Cloudflare.
+  - A running site queues purges for a thread that gathers the purges
+    of two seconds into one call, splits long lists, and retries when
+    Cloudflare answers 429. =stop= flushes it.
+  - A purge asked for in a POST, PUT, PATCH or DELETE request waits for
+    the transaction. A rollback drops it.
+  - =./myapp purge-cache --everything=, =--tag= and =--url= purge from
+    the command line, and exit with status 1 if the CDN refuses.
+  - =define-model= accepts =(:purges "tag" ...)=. =save-changeset= and
+    the admin's delete purge those tags.
+  - =cdn-error= is the condition for a refused purge.
+  - See the reference "Caching".
+- Live reload, in =shiso/live-reload=. In debug mode, =/__shiso/live-reload=
+  streams server-sent events to open tabs.
+  - =notify-reload= tells every open tab to reload. =close-all-clients=
+    ends the streams; =stop= calls it first.
+  - =ac-live-reload= renders a hidden Datastar element that connects to
+    the stream. It renders nothing unless =:server/debugp= is true.
+    =ac-page-skeleton= in a new project includes it.
+  - The debug 500 and 404 pages reload with a plain =EventSource=, so
+    they need no Datastar.
+  - After a successful compile, Shiso calls =notify-reload= from SLY's
+    Slynk and SLIME's Swank, when either is loaded.
+- Changesets, in =shiso/changesets=, which replace the forms layer:
+  - =define-changeset= declares typed fields, or takes them from a
+    model with =:model=, =:fields= and =:exclude=. You can override
+    fields, add virtual ones and check them together with =:clean=.
+  - =cast=, =validate-changeset= and =save-changeset= cover showing,
+    checking and saving. =save-changeset= writes only the changeset's
+    model fields.
+  - =make-model-changeset= builds a changeset for a model that you
+    learn at run time.
+  - =field-context=, =changeset-field-contexts= and =non-field-errors=
+    give your markup translated, preformatted data. A password is never
+    sent back.
+  - =cast-field-value= and =register-widget-type= add field types.
+  - See the reference "Changesets".
+- =shiso:ac-csrf-input=, the hidden CSRF token input.
+- The built-in validators are exported from =shiso=.
+- =shiso:define-validator= defines a validator, or a validator factory,
+  from a test that returns true for a valid value. It handles the type
+  guard, one-time setup and translated messages. The built-in validators
+  use it.
+- Any validator in a =:validators= list accepts =:message=, such as
+  =(shiso:valid-email :message "Enter your work email.")=.
+- The =:decimal= changeset type, which casts input to an exact rational.
+  Model fields with numeric or floating-point columns use it.
+- =define-model= and changesets signal =validator-contradiction= for
+  validators that can't work: a length over the column size, a minimum
+  over its maximum, or a =:type= that the field never holds.
+- =define-admin= accepts =(:changeset NAME)=, so the add and edit pages
+  run your own checks. The changeset chooses the fields, so you cannot
+  combine it with =:fields= or =:exclude=.
+- Request timing, in =src/timing.lisp=:
+  - Every response has a =Server-Timing= header with its time in Lisp.
+    In debug mode, requests from your machine also get the database
+    time, query count, garbage collection and named phases. The
+    =:server/timing-header= setting chooses =:total=, =:full= or
+    =:off=.
+  - Time part of a request with =with-timing=.
+  - An access log: one line per request, with status, time, queries,
+    bytes and route. =:server/access-log= chooses =:logfmt=, =:json=
+    or =:off=.
+  - A request that takes 500 ms or more is logged with its SQL
+    statements (=:server/slow-request-ms=).
+  - In debug mode, a request that runs the same SQL more than 10 times
+    logs a warning: usually an N+1 query.
+  - See the how-to "Measure request time".
+- Mount a module with =:sessions nil= to serve it without sessions, as
+  in =("/media" media :sessions nil)=. Its responses set no cookie, so
+  a CDN can cache them.
+- A sitemap, in the new =shiso-sitemaps= module:
+  - Define each section with =define-sitemap=, from route names or from
+    records with =:items=, =:location= and =:lastmod=.
+  - Mount =shiso-sitemaps= at =""= to serve =/sitemap.xml=, a sitemap
+    index, and one file for each section.
+  - A section with more than 50,000 URLs is served in pages, as
+    =/sitemap-NAME.xml?p=2=.
+  - Every URL starts with =:shiso/site-origin=, the canonical host.
+  - A misspelt route name, or a route missing its parameters, signals
+    =sitemap-error= naming the section.
+  - See the how-to "Add a sitemap".
+- =xml-response=: a response of XML.
+- =:database/sqlite-pragmas=: PRAGMA statements for each SQLite
+  connection.
+- HTTP error handling, in =src/errors.lisp=:
+  - Stop a request from anywhere with =abort-with=, or signal a
+    condition: =http-error=, =bad-request=, =unauthorized=,
+    =forbidden=, =not-found=, =method-not-allowed= or
+    =internal-server-error=.
+  - Define an error page with =define-error-page=, for one status,
+    =:4xx=, =:5xx=, or =t= for all.
+  - Map your own conditions to statuses with =condition-http-status=.
+  - Use =get-or-404= and =found-or-404= to return a 404 when a row
+    doesn't exist.
+  - JSON clients get RFC 9457 =application/problem+json=. HTMX
+    requests get a fragment (=*fragment-p*=), and =HEAD= requests an
+    empty body.
+  - If an error page fails, Shiso serves =static/errors/<status>.html=,
+    then plain text.
+  - In debug mode, requests from your own machine get a debug 500
+    page, and a 404 page that lists the routes tried (=*debug-404*=).
+  - With =:debugp :repl= (the =:server/repl-debugger= setting), an
+    unexpected error opens SLY's or SLIME's debugger. Its restarts are
+    =retry-request=, =show-debug-page= and =show-error-page=.
+  - =*log-client-errors*= decides which client errors are logged.
+  - Error pages render with the request's locale and =shiso:*request*=,
+    so =translate=, =url= and your page components work in them.
+  - =reason-phrase= returns a status's standard text.
+  - See the how-to "Handle HTTP errors" and the demo in
+    =examples/errors-demo=.
+- New projects include =static/errors/500.html=, a self-contained page
+  for when the application's error page fails. They also include
+  example =define-error-page= forms in =src/routes.lisp=.
+- Typed route parameters: in ="/<int:id>"=, the controller receives
+  =id= as an integer, and a non-numeric value returns 404. The
+  converters are =int=, =slug=, =uuid= and =str=; add more with
+  =define-path-converter=. =url= accepts typed values.
+- A request whose method no route on its path accepts gets a 405 with
+  an =Allow= header. An =OPTIONS= request gets 204 and =Allow=
+  (=*auto-options*=).
+- Atomic requests: each POST, PUT, PATCH and DELETE request runs in one
+  database transaction. An error that leaves the request rolls it back
+  (=*atomic-requests*=).
+- Settings, built on the =almighty-settei= library:
+  - Declare a setting with =define-setting=. The kinds are
+    =boolean-setting=, =integer-setting=, =string-setting=,
+    =pathname-setting=, =choice-setting= and =list-setting=.
+  - Read a setting with =setting=, and where its value came from with
+    =setting-source=.
+  - Also new: =per-environment=, =with-settings=, =on-setting-change=,
+    =print-settings= and =redact=.
+  - A value comes from the first of: the session, its environment
+    variable, =.env= (development only), the project's =configure=,
+    or its default.
+  - =load-settings= reports every problem at once, in one
+    =shiso:settings-invalid=.
+  - See =org/src/settings.org=.
+- =:shiso/environment=, set by =SHISO_ENV=, is =:development=, =:test=
+  or =:production=. It defaults to development in a REPL and
+  production in a built program. Shiso reads =SHISO_ENV= from =.env=
+  on any machine.
+- Shiso's own settings: =:shiso/site-origin=, =:server/host=,
+  =:server/port=, =:server/debugp=, =:server/backend=, the
+  =:database/= settings, and =:static/manifest=. =:database/password=
+  is secret. The old variables =HOST=, =PORT=, =DEBUGP= and
+  =DATABASE_PATH= still work.
+- =shiso:connect-database= connects using the =:database/= settings.
+  =shiso:setup-database= also creates the session table and any
+  missing model tables. =define-application= accepts
+  =:after-database=, a function Shiso calls once the database is
+  ready.
+- =shiso:site-origin= returns the site's scheme and host.
+- =<app> settings [--changed]= lists the application's settings with
+  their sources and documentation, secrets masked.
+- =<app> migrate= changes the database's tables to match the models.
+  =--dry-run= prints the SQL without running it. From Lisp, call
+  =shiso:migrate= and =shiso:show-migrations=. Pass model names to
+  migrate only those models.
+- =<app> collect-static [--hash] [--target DIR]= runs
+  =shiso:collect-static= from the application's binary, so a build no
+  longer needs a separate Lisp session to collect static files.
+- =shiso:session-value= reads a value from the current request's
+  session, and =setf= of it stores one. =shiso:delete-session= deletes
+  the session and its cookie.
+- New projects include =src/settings.lisp= and a git-ignored =.env=
+  that sets =SHISO_ENV=development=.
+- Internationalization with Fluent:
+  - The API is =shiso:translate=, =with-locale= and
+    =load-localisations=.
+  - Catalogs are =.ftl= files in =locale/<locale>/=.
+  - The locale middleware reads the =shiso_language= cookie, then
+    =Accept-Language=.
+  - =POST /i18n/set-language= (module =shiso-i18n=) saves the
+    visitor's choice.
+  - Framework text (validators, auth, admin) goes through =translate=,
+    with English defaults.
+  - Model field labels use ids of the form ={model}-{field}=.
+  - Shiso vendors =fluent=, =parcom=, =plurals= and =filepaths=.
+    Fluent is MPL-2.0.
+  - Dates aren't localized for display. =local-time= still handles
+    instants and widgets.
+  - See tutorial 7 and the how-to, reference and explanation chapters.
+- Email, in =src/mail.lisp=:
+  - Send a message with =shiso:send-mail=, or build one with
+    =make-email= and send it with =send-email=. A list of messages
+    shares one SMTP connection.
+  - HTML with a plain-text part, attachments with =add-attachment=,
+    and images in the HTML with =add-inline=.
+  - Five backends, chosen by =:email/backend=: =:queue= in
+    production, =:console= in development and =:memory= in tests.
+    =:smtp= sends at once, and =:file= writes =.eml= files.
+  - The =:queue= backend saves each message in an SQLite database of
+    its own, =db/email.db=, and returns at once. A thread that
+    =shiso:start= starts sends it, and tries again later when the
+    server can't take it. Messages still waiting are sent after a
+    restart.
+  - Email sent in a request that writes goes only once the request's
+    changes are saved. A request that fails sends none.
+  - =<app> email-queue= shows the queue and the failed messages, and
+    =--retry-failed= queues them again.
+  - Tests read the =:memory= backend's messages with =shiso:outbox=.
+  - Every backend writes each message as SMTP would, so a bad message
+    fails in development too.
+  - SMTP settings: =:email/host=, =:email/port=, =:email/security=
+    (STARTTLS by default), =:email/user=, the secret
+    =:email/password=, =:email/default-from= and =:email/timeout=.
+  - Queue settings: =:email/queue-database=, =:email/max-attempts=
+    and =:email/keep-sent-days=.
+  - TLS certificates are checked, and must name the host.
+  - =mail-invalid= and =mail-not-sent= tell a bad message from a failed
+    delivery. =:fail-silently t= logs the error instead.
+  - Shiso builds messages with the new almighty-email library and sends
+    them with the new almighty-smtp. Both are MIT-licensed.
+  - See the how-to "Send email".
+- =shiso:define-command= defines a management command with its options
+  and arguments bound as variables.
+- =shiso:with-guard= and =shiso:guard-controller= apply any guard spec to
+  a controller.
+- A URL spec in =define-module= accepts =:guard=, to replace or remove
+  the module's guard for that route.
+- =text-response=, =json-response=, =xml-response= and
+  =html-fragment-response= accept =:headers=.
+- A field type that you define no longer needs to return =:initarg=.
+- =define-application= accepts =(:middleware ENTRY*)= for your own Lack
+  middleware. Each entry is anything =lack:builder= accepts. See the
+  how-to "Add middleware".
+- File uploads, in =shiso/uploads=. See the reference "Uploads" and the
+  how-to "Handle file uploads":
+  - =request-file= and =request-files= return an =uploaded-file=, with
+    its filename, extension, declared type, sniffed type, size and
+    stream, instead of a raw Lack tuple.
+  - =max-file-size=, =min-file-size=, =allowed-extensions=,
+    =allowed-content-types= and =valid-image= check an upload. The last
+    two read the first bytes of the file, not its name. A script
+    declared as a PDF, or a ZIP file declared as a JPEG, fails.
+  - =store-upload=, =open-upload=, =delete-upload=, =upload-url= and
+    =upload-pathname= keep files in a storage backend. The =:local=
+    backend writes under =:uploads/root=, and the =:memory= backend is for
+    tests. Define your own with =storage-backend=.
+  - Generated keys never contain the name that the visitor sent. Every
+    key function rejects =..=, absolute paths and other keys that could
+    leave the root.
+  - A request that changes data keeps files in step with its database
+    transaction. A rollback deletes the files it stored, and a commit
+    deletes the files it replaced.
+  - =file-response= sends a stored file with =nosniff=, and makes HTML,
+    SVG and script files download instead of run. The =shiso-uploads=
+    module serves public files with it.
+  - The =:file= field type for =define-model=, and the =:file= type for
+    =define-changeset=. An edit keeps, replaces or clears the stored
+    file. =changeset-multipart-p= says whether a form needs
+    =enctype="multipart/form-data"=.
+  - The admin shows a file control for a =:file= field, with a link to
+    the current file and a box to remove an optional one.
+  - The settings =:uploads/backend=, =:uploads/root=,
+    =:uploads/url-prefix= and =:uploads/max-request-bytes=.
+- =register-bounds= teaches the contradiction check about a new pair of
+  minimum and maximum validators, as it knows =min-length= and
+  =max-length=.
+- Foreign-key fields.
+  - A model field with =:foreign-key= becomes a =:foreign-key= changeset
+    field. It renders as a =<select>= of the target's records, and a cast
+    accepts only the id of a record that exists.
+  - =record-label= names a record for people. Define a method on your
+    model class to change the text of an option.
+  - A changeset field accepts =:type :foreign-key= with =:foreign-key
+    "model"=, and =changeset-field-foreign-key= reads the target.
+- Admin list options. Each option that was only stored now works.
+  - =:ordering= takes several fields, such as =(:ordering -pinned title)=.
+    Column headings link to a sort, and click again to reverse it.
+  - =:per-page= pages the list. A page number out of range becomes the
+    nearest page.
+  - =:search-fields= adds a case-insensitive search box. It treats =%=, =_=
+    and =!= as text. SQLite folds the case of ASCII letters only.
+  - =:list-filter= adds a filter for each field: yes or no, the declared
+    choices, the target's records, or the distinct values.
+  - The query parameters are =o=, =page=, =q= and =filter-FIELD=. Shiso
+    ignores a value that it does not recognize.
+- Admin form options.
+  - =:readonly= shows a field as text and never accepts it, even when a
+    request posts a value.
+  - =:fieldsets= groups the fields of a form. Editable fields that no
+    group names follow the groups.
+- Admin pages.
+  - A layout that adapts to a phone: the links fold into a menu that needs
+    no script, and tables scroll sideways.
+  - The list marks the current model, shows an empty state, and shows
+    counts and page links.
+  - Each row has Edit and Delete buttons, and the edit page has Delete too.
+    Deleting a row also deletes the files of its =:file= fields.
+  - Cells show =—= for no value, =Yes= or =No= for a boolean, the label of
+    a choice, and the label of a foreign key. A foreign key links to the
+    target's edit page when you also register it.
+  - =?notice=created=, =saved= and =deleted= show a fixed message after
+    you change a record. Any other value shows nothing.
+  - =shiso/admin/query= builds the list's SQL from the model's metadata.
+    It binds every request value.
+- The generated =form-components.lisp= renders a =:file= field, and
+  explains =changeset-multipart-p=.
+
+** Fixed
+
+- A streaming response that set the session cookie lost its streaming
+  shape, so the server sent nothing. Streaming responses now set the
+  cookie and stream.
+- Woo couldn't write a streaming response from another thread. Shiso's
+  vendored Woo now hands each write to the socket's event loop.
+- =collect-static= no longer copies =.DS_Store= files. They went into
+  the static directory and, with =--hash=, into =staticfiles.json=.
+
+- A multipart upload over 1 MiB left a temporary file behind. Shiso now
+  deletes it when the request ends.
+
+- =min-value= and =max-value= now check decimal and floating-point model
+  fields. The value stayed a string, so every number passed.
+- The =:decimal= field type now creates its column. Its column type was
+  in a form that SXQL can't write.
+- An integer field accepted ="42abc"= as 42. Such input is now a field
+  error.
+- A malformed date returned a 500. It is now a field error.
+- A choice field turned any submitted text into a keyword. It now
+  matches the text against the declared choices and creates no symbols.
+- Date and time input was read as UTC but shown in the server's time
+  zone, so each edit shifted the value. Shiso now reads it in the
+  server's time zone.
+- A model with a =:field-type :email= field failed validation with an
+  argument-count error.
+- Whitespace-only text passed =not-blank=.
+- =valid-email= accepted an address that ends with a newline.
+- =cached-static= looked for files in the current directory, so a
+  deployed binary started elsewhere produced unversioned URLs. It now
+  uses the =static/= directory that =define-application= serves.
+- Responses with status 428, 429 or 431 reached the client as an empty
+  500, because Woo lacks their status lines. =shiso:start= now adds
+  them.
+- =define-route= with =:regexp t= dropped the regex captures and
+  called the controller with no arguments.
+- The admin returned 500 for a non-numeric ID in a URL, and a blank
+  form for a missing row. Both now return 404.
+- Trailing-slash redirect loops: =redirect-response= and =url= no
+  longer add a trailing slash that =define-application='s 301 redirect
+  removes. A module's index URL is now =/prefix=, not =/prefix/=.
+- After login in a module mounted at a prefix, =?next== lost the
+  prefix: =/= instead of =/staff=. Mounts now set Lack's =:script-name=
+  to the prefix, and guards use the full path.
+- The trailing-slash 301 now keeps the query string in =Location=.
+- Every response set a session cookie and saved a session row, even
+  for anonymous visitors. A CDN won't cache a page that sets a cookie.
+  Shiso now creates a session only when you store something in it,
+  such as a login or a CSRF token.
+- =url= returned a path without the mount prefix, such as =/3= for
+  =/polls/3=, until a request reached that module. Links built in
+  emails, background jobs or another module's first page were wrong.
+  =define-application= now sets each module's prefix when it's
+  evaluated, and a re-evaluated =define-module= keeps it.
+- Security: the =/static/= middleware served files from outside the
+  =static/= directories. A path such as =/static/../.env= returned any
+  file that the server could read.
+- A program copied to another machine didn't find its modules' =static/=
+  and =locale/= directories. It now looks for them under the current
+  directory.
+- =collect-static= copied nothing on a machine other than the one that
+  built the program.
+- A guarded module answered every path under its prefix, so a later
+  module at the same prefix never received them.
+
+** Upgrading
+
+1. Move your =src/config.lisp= values into =shiso:configure= in
+   =src/settings.lisp=.
+2. Remove your database setup code. =shiso:start= now connects and
+   creates the tables.
+3. Copy =static/errors/500.html= from a new project into yours.
+4. To show your 404 page, replace =(http-response "Not found" :code
+   404)= with =(s:abort-with 404)=.
+5. Debug mode is now on in development. To turn it off, set
+   =DEBUGP=false=.
+6. Writes made before an error in a POST, PUT, PATCH or DELETE request
+   are now rolled back. If your code relies on them, set
+   =shiso:*atomic-requests*= to NIL.
+7. SQLite databases now use WAL mode, which keeps two more files next to
+   the database: =-wal= and =-shm=. Back up with =sqlite3 db .backup=,
+   not by copying the database file alone.
+8. If your application sets SQLite pragmas after connecting, remove that
+   code, or move the pragmas to =:database/sqlite-pragmas=. =shiso:start=
+   connects again, and the pragmas you set are lost with your
+   connection.
+9. Replace =shiso:collectstatic= with =shiso:collect-static= in your
+   build scripts and Makefiles.
+10. Copy =almighty-smtp= and =almighty-email= into your project's
+    =vendored/= directory, as you do =almighty-html=. =vend get=
+    doesn't fetch them.
+11. Copy cl-sqlite into your project's =vendored/= directory, as
+    =vendored/cl-sqlite/=. Shiso now depends on =sqlite= and
+    =dbd-sqlite3= directly, for the email queue.
+12. Install the SQLite library, =libsqlite3=, on your server, even if
+    your application uses Postgres.
+13. To send email in production, set =:email/host=, =:email/user= and
+    =:email/default-from=, and set =SHISO_EMAIL_PASSWORD= in the
+    server's environment.
+14. Keep =db/email.db= between deployments, or set
+    =SHISO_EMAIL_QUEUE_DATABASE= to a path that lasts. It holds the
+    email waiting to be sent.
+
+15. Replace your form classes with =define-changeset=. Replace
+    =make-model-form= with a =:model= changeset, or with
+    =make-model-changeset=.
+16. In controllers, replace =request-form-data= with =request-params=.
+    Create the changeset with =(cast 'name :data (request-params))=.
+17. Replace =validate-form= with =validate-changeset=, =save-form= with
+    =save-changeset=, and =clean= methods with =:clean=.
+18. Replace =render-form= and =render-fields= with your own markup. To
+    start, copy =src/hypermedia/form-components.lisp= from a new
+    project.
+19. Update your form components. =:value= is now a formatted string,
+    checkboxes use =:checkedp=, and each choice is a plist. =ac-fields=
+    takes =:changeset=.
+20. Replace =parse-field-value= with =cast-field-value=, and
+    =register-widget-field-class= with =register-widget-type=.
+21. Check the =:fields= and =:exclude= lists in your =define-admin=
+    forms. A name that the model lacks is now an error.
+22. Load your application.
+23. Open each form. Changesets report contradicting validators when they
+    build a form.
+24. Fix each field that a =validator-contradiction= error names. For
+    example, lower a =max-length= that is over its column size.
+25. Treat the cleaned value of a numeric field as a number, not a string.
+    Update =:clean= bodies and validators that expect text.
+26. Make an optional numeric column nullable, such as
+    =(or :decimal :null)=. A blank value is now NIL, not an empty string.
+27. Write a raw decimal column type as =(:numeric (8 2))=, not
+    =(:numeric 8 2)=.
+28. If you add routes to a guarded module with =myway:connect=, add them
+    with =define-route= instead. A guard no longer protects the former.
+29. If your tests expect a redirect for an unknown path under a guarded
+    module, expect a 404.
+30. If your site takes request bodies over 10 MiB, raise
+    =:uploads/max-request-bytes=. A larger request now gets a 413.
+31. To serve uploaded files, mount the =shiso-uploads= module, for
+    example ="/media" shiso-uploads :sessions nil=.
+32. If you read an uploaded file in a controller, copy it before the
+    request ends. Shiso now deletes the temporary file then. A
+    background thread can't read the stream later.
+33. Shiso now lists =babel=, =trivial-mimes=, =trivial-rfc-1123= and
+    =quri= as dependencies. If you vendor your libraries, make sure they
+    are present.
+34. Back up =:uploads/root= with your database. The database holds the
+    keys, and the directory holds the files.
+35. Shiso now lists =clack-handler-hunchentoot= as a dependency. If you
+    vendor your libraries, add =hunchentoot=, =chunga=, =cl-fad=, =md5=,
+    =rfc2388= and =trivial-backtrace=.
+36. To keep Woo in development, set =SHISO_SERVER_BACKEND=woo=. Live
+    reload then does nothing.
+37. To reload pages on compile, add =(s:ac-live-reload)= inside =<body>=
+    in your page skeleton. Your pages need Datastar.
+38. Load your application and fix each =define-admin= error. Shiso now
+    rejects a field name that the model lacks, in these options:
+    =:list-display=, =:list-filter=, =:search-fields=, =:ordering=,
+    =:readonly= and =:fieldsets=. It also rejects a =:per-page= that is
+    not a positive integer.
+    A =:fieldsets= name must be a field that the form shows.
+39. Remove any =:readonly= field from a =:changeset= that accepts it. Shiso
+    now treats the two as a contradiction.
+40. Replace a =:search-fields= entry that is not text, such as an integer
+    field. The search compares text.
+41. Check each =:readonly= field. It now leaves the form, so the form
+    never sets it. If the database requires the field, give its slot an
+    =:initform=.
+42. If you call =ac-admin-table=, =ac-admin-flash= or =ac-admin-page=
+    yourself, update the calls. See Changed.
+
+** Changed
+
+- =wrap-app= checks CSRF tokens with =shiso/server:wrap-csrf= in place
+  of Lack's CSRF middleware. Tokens stay in the same session key, so
+  =csrf-token-value= and =ac-csrf-input= work as before.
+- Live reload streams over =shiso/sse=. It now works on Woo too, and
+  sends =Content-Type: text/event-stream; charset=utf-8=.
+- =shiso:stop= closes every open event stream before it stops the
+  server.
+- The static-file middleware sends =Cache-Control=. A content-hashed
+  name gets =public, max-age=31536000, immutable=, and any other name
+  gets =no-cache=. A reverse proxy that serves =/static/= itself is not
+  affected.
+- =wrap-app= installs the cache middleware between the uploads layer and
+  the session layer.
+- =:server/backend= defaults to =:hunchentoot= in development and to
+  =:woo= otherwise. Hunchentoot serves each live-reload stream on a
+  thread of its own.
+- A request whose =Content-Length= is over =:uploads/max-request-bytes=
+  (10 MiB by default) gets a 413 before Shiso reads the body.
+- =wrap-app= installs the uploads middleware between the error layer
+  and the session layer. Shiso reads a multipart body there, before the
+  CSRF check does.
+- The =:repl= debugger no longer saves a request body over the upload
+  limit for a retry.
+- The admin and the login and signup pages are built from changesets
+  and =almighty-html= components. Read them as examples.
+- The admin's submit button reads "Save".
+- A blank password on an admin edit keeps the stored value.
+- Signup errors appear beside the password confirmation and email
+  fields, not above the form.
+- =not-blank= rejects whitespace-only text.
+- The project template and the todo example use changesets.
+- =shiso:collectstatic= is renamed =shiso:collect-static=, to match the
+  =collect-static= command.
+- Each request writes an access-log line to standard output. Set
+  =:server/access-log= to =:off= to stop it.
+- Shiso sets =journal_mode=WAL=, =synchronous=NORMAL=,
+  =busy_timeout=5000= and =temp_store=MEMORY= on each SQLite connection.
+  Requests wait up to 5 seconds for a lock instead of failing.
+- Requests under =/static/= skip the session middleware. They no longer
+  read or write a session.
+- =wrap-http-errors= handles errors in a request, replacing
+  =wrap-error-logging=. In debug mode, an unexpected error shows the
+  debug page instead of entering the debugger. Use =:debugp :repl= to
+  enter it, with a restart to retry the request.
+- 404, 400 and 403 responses render through the error-page registry
+  instead of fixed text. This covers unknown paths, unparsable
+  requests, bad CSRF tokens and guards. A wrong method on an existing
+  path now returns 405, not 404.
+- Logged backtraces omit the frames of the error handler itself.
+- =shiso:start= loads the settings, sets up the database, and serves
+  using the =:server/= settings. Its =:host=, =:port= and =:debugp=
+  arguments set those settings for the run. Applications no longer
+  connect to the database or read the environment themselves.
+- =:server/debugp= is true in development, so an error shows the debug
+  page. With =:debugp :repl=, it opens the debugger instead. Set
+  =DEBUGP=false= to turn it off.
+- Shiso logs each unexpected error once, with secrets masked and
+  cookies left out. It always returns the 500 itself, so nothing else
+  prints the error unmasked.
+- =shiso:absolute-url= starts with =:shiso/site-origin=. For a request
+  to another host, it uses that request's scheme and host.
+- =run-cli= loads the settings first, and =setup-db= uses
+  =setup-database=.
+- The project template's =src/config.lisp= is replaced by
+  =src/settings.lisp=.
+- =shiso:current-path= returns the full request path (=script-name=
+  plus =path-info=), not only the =path-info= after the mount.
+- =canonicalize-path= and =canonicalize-redirect-url= are exported.
+- A module's guard runs after a route matches, not before. An unknown
+  path under a guarded module returns 404, and a wrong method returns
+  405. An =OPTIONS= request gets 204 and =Allow=.
+- =define-application= always serves =/static/=, even when it finds no
+  =static/= directory at compile time.
+- =define-application= signals an error for an unknown or duplicate
+  option, such as a misspelled =:middleware= or a second =:modules=.
+
+- =:ordering= in =define-admin= stores a list. =admin-ordering= returns a
+  list of symbols, and =register-admin= wraps a single symbol.
+- The admin checks every field name in its options when you register the
+  model, and registers nothing when one is wrong.
+- The admin list shows one page of rows, sorted by =id= unless you set
+  =:ordering=. Before, it showed every row in the table's order.
+- The admin's Edit button says =Edit=, not =REBUILD=. The text comes from
+  the message =admin-edit=.
+- A delete in the admin answers 404 for a row that does not exist. After
+  a delete, the admin redirects to the list with =?notice=deleted=. A
+  create and a save redirect with =?notice=created= and =?notice=saved=.
+- =ac-admin-table= takes =:list=, the result of =run-list-query=, and
+  =:model-name=, in place of =:columns= and =:items=. =ac-admin-page= takes
+  =:active= and =:notice=.
+- =ac-admin-form= takes =:readonly= and =:fieldsets=.
+- The admin's sidebar lists the models twice, once for wide screens and
+  once in a menu for narrow ones.
+
+** Removed
+
+- =ac-admin-flash=. The admin shows notices with =ac-admin-notice=.
+- The =shiso/forms= package and its exports from =shiso=, including the
+  field classes, =make-model-form=, =render-form=, =render-field= and
+  =render-fields=.
+- =shiso/auth/forms=. Use =shiso/auth:login-changeset= and
+  =shiso/auth:signup-changeset=.
+
+* 0.3
+
+Make a site look and load the way you want.
+
+- *Static files.* Browsers get new stylesheets and scripts as soon as
+  you deploy, while unchanged files stay cached. =shiso:cached-static=
+  gives each file a versioned URL.
+- *Forms.* Make forms match your site's design while Shiso handles
+  validation, errors, the visitor's input and CSRF protection.
+  =field-context= gives each field's state as plain data, ready for
+  any markup.
+- *Scaffolding.* New projects start with their own page skeleton and
+  form components, such as =ac-field=, ready to restyle.
+
+** Added
+
+- =shiso:cached-static= returns cache-busting static URLs. With a
+  =staticfiles.json= manifest (production), it returns content-hashed
+  paths. Without one (development), it appends =?v=<mtime>=. Unknown
+  paths fall back to =static= and warn once.
+- =(shiso:collectstatic :hash t)= writes =stem.<12-hex>.ext= copies
+  next to the unhashed files, and a =<target>/staticfiles.json=
+  manifest. Old hashed files stay, so rolling deploys are safe. Nested
+  CSS =url()= references aren't rewritten.
+- =shiso/static:reload-manifest= reloads the manifest from the REPL
+  after a live =collectstatic=.
+- In development, the static middleware strips a =.<hex>= segment
+  before the extension, so manifest URLs work against module =static/=
+  trees.
+- =:ironclad= is a direct dependency, for SHA-256 fingerprints.
+- Static-file tests in =t/static.lisp=.
+- A headless forms API in =shiso/forms/context=: =field-context=,
+  =form-field-by-name=, =cleaned-value=, =resolve-widget= and
+  =request-form-data=. A form keeps validation, coercion, the
+  visitor's input and errors as plain data. Markup is up to you.
+- =render-field= and =render-fields= dispatch on a style first, then
+  on the field. The default style is =t=. The admin always passes
+  =:admin=, so your specializations can't change admin pages.
+- =register-widget-field-class= and =widget-field-class= map a model's
+  =:widget= keyword to a form-field class in =make-model-form=. Built
+  in: =:email= maps to =email-field=.
+- New projects include =src/hypermedia/form-components.lisp=, with
+  =ac-csrf-input=, =ac-field= and =ac-fields=. They use
+  =field-context=; restyle them by editing the file.
+- The top-level =shiso= package re-exports the forms API.
+- The todo example uses model forms for create and update, module form
+  components, a compact add form built with =field-context=, an edit
+  route, and =ac-csrf-input=.
+- Form tests for =field-context=, password and email widgets, date
+  parsing, =render-fields= row ids and =cleaned-value=.
+- New projects include =src/config.lisp=, which reads =host=, =port=,
+  =debugp= and =database-path= from the environment. =database-path=
+  defaults to an absolute path under the XDG data home, and
+  =DATABASE_PATH= overrides it.
+- New projects include a project-wide hypermedia system
+  (=<%application-name%>/hypermedia=). Its =ac-page-skeleton= sets
+  the charset, viewport and CSRF meta tag, with hooks for CSS and JS.
+- New modules include =hypermedia/package.lisp=, which re-exports the
+  module's components.
+- A new project's =main= calls =shiso:run-cli= with =:setup-db= and
+  =:serve=, so commands such as =createsuperuser= work.
+
+** Changed
+
+- =render-form= adds a CSRF hidden input for methods other than GET.
+  It honours a field's =:widget=, including =:password= and =:hidden=,
+  and accepts =:style=. Use =field-context= and components for
+  designed pages; =render-form= stays for the admin and prototypes.
+- The login and signup pages use =render-form=, so password widgets
+  work. They read the body with =request-form-data= and values with
+  =cleaned-value=.
+- Admin forms pass =:style :admin= to =render-form=.
+- =date-field= accepts HTML =date= (=YYYY-MM-DD=) and
+  =datetime-local= values, with optional seconds. A blank value parses
+  as =NIL=.
+- Updated docs: the forms reference (headless API, style dispatch),
+  the CSRF how-to, the todo tutorial (05), the auth tutorial (06), and
+  the CSRF helper in polls part 2.
+- Scaffolder templates use separate keys: =new-application=
+  substitutes =application-name=, and =new-module= substitutes
+  =module-name=. They replace the shared =name= key.
+- Skeleton file names and package prefixes use those keys, as in
+  =<% @var application-name %>.asd= and =<% @var module-name %>.asd=.
+- A new project's =build.lisp= and =Makefile= run =vend get=, then
+  load and build with =build.lisp= alone.
+- Updated docs: the scaffolder how-to and the CLI reference cover the
+  new keys and files.
+- Routing uses plain MyWay, without the namespace fork. Each module
+  still has its own mapper, which holds its short route names
+  (=:INDEX=). =shiso:url= with ="module:route"= finds the module, then
+  the short name. =*global-routes-namespace*= and MyWay's =:namespace=
+  are removed.
+
+* 0.2 — 2026-07-17
+
+Start and run real projects.
+
+- *Scaffolding.* Make a working project or module with one command,
+  such as =shiso new-application=, instead of copying an example.
+- *Authentication.* Give your site sessions, logins and CSRF
+  protection without building them. =createsuperuser= makes your
+  first administrator.
+- *Application binaries.* Add your own maintenance commands to your
+  site's built program with =register-command=.
+- *Documentation.* Learn Shiso from the first tutorial to the full
+  reference, all under =docs/=.
+
+This release includes the work landed through the =Updated
+scaffolding= line of development.
+
+** Added
+
+- A CLI scaffolder: =shiso new-application= and =shiso new-module=.
+  Its templates live under =skeleton/=, found through =SHISO_HOME=.
+- Authentication: sessions, CSRF helpers, a login flow, and the
+  =createsuperuser= management command.
+- =shiso:run-cli= and =register-command=, for commands in application
+  binaries.
+- Basic logging.
+- A Diátaxis documentation tree under =docs/=: tutorials, how-tos,
+  reference and explanation.
+- Field-type shorthand for =define-model=, better registry
+  introspection, and proper interning of model classes.
+
+** Changed
+
+- More exports and utilities for app authors, such as =url=, CSRF
+  token access and session table helpers.
+- Admin links use =shiso/utils:url=.
+
+** Removed
+
+- Org sources are no longer the primary code. Plain =src/= is
+  canonical again.
+
+* 0.1 — 2026-02 … 2026-03
+
+Build a site from reusable modules, with models, forms and an admin
+from the first day.
+
+- *Modules.* Build a site from modules mounted at URL prefixes, each
+  with its own named routes. =define-module= declares one, and
+  =define-application= mounts it.
+- *Models and forms.* Store data in Mito-backed models declared with
+  =define-model=, and accept it through forms with validators.
+- *Admin.* Manage your data through CRUD pages for each model you
+  register with =define-admin=.
+
+** Added
+
+- Module and application macros: =define-module=,
+  =define-application=, and =define-route= with a route table.
+- Named and regex routes, and helpers for requests and responses.
+- Mito-backed models, forms and validators.
+- An admin with a registry, CRUD pages and a module to mount.
+- An early scaffold for applications and modules.
+- Tests for routing and related core behaviour.
+
+** Changed
+
+- The route API is renamed toward =define-route=, with clearer export
+  sets.
+
+* See also
+
+- [[file:README.org][README.org]] — install and quickstart
+- [[file:ROADMAP.md][ROADMAP.md]] — planned work
+- [[file:docs/how-to/customize-the-scaffolder-templates.org][Customize scaffolder templates]]

@@ -1,0 +1,167 @@
+#+TITLE: Reference: cli
+#+OPTIONS: toc:2 num:nil
+
+The =shiso= binary is built from the =shiso= system itself
+(=:build-pathname "shiso"=, =:entry-point "shiso/cli:main"=). After
+=make install= it lives at =$(PREFIX)/bin/shiso= (default
+=~/.local/bin/shiso=).
+
+* Commands
+
+#+begin_src bash
+shiso new-application <name>
+shiso new-module <name>
+shiso --help
+shiso --version
+#+end_src
+
+=--help= and =--version= are provided automatically by clingon, the
+argument parser the CLI is built on. =shiso new-application --help= and
+=shiso new-module --help= print the per-subcommand usage.
+
+** =new-application <name>=
+
+Stamps =skeleton/app/= into =./<name>/=. Refuses to overwrite an
+existing directory. Substitutes =<%@var application-name%>= with
+=<name>=. Prints next-step instructions.
+
+#+begin_example
+shiso new-application hello
+# Creates ./hello/, then prints:
+#   cd hello
+#   vend get
+#   make
+#   ./hello
+#+end_example
+
+** =new-module <name>=
+
+Stamps =skeleton/module/= into =./src/modules/<name>/=. Refuses to
+overwrite. Substitutes =<%@var module-name%>= with =<name>=. Prints
+the manual wiring lines you need to add to your app's =.asd= and
+=src/routes.lisp= (the scaffolder deliberately doesn't edit those
+for you).
+
+* Management commands
+
+Your application's binary runs management commands, such as
+=./myapp migrate=. The =shiso= binary doesn't run them, because they need
+your application's code and database. Call =shiso:run-cli= from your
+=main= function to dispatch them.
+
+| =createsuperuser [EMAIL]=                | Create or promote a staff user           |
+| =clearsessions=                          | Delete expired sessions                  |
+| =settings [--changed]=                   | List the settings and their values       |
+| =migrate [--dry-run] [MODEL]...=         | Change the tables to match the models    |
+| =collect-static [--hash] [--target DIR]= | Copy static files into one directory     |
+| =email-queue [--retry-failed] [--send]=  | Show the email queue                     |
+| =purge-cache [--everything] [--tag T]... [--url U]...= | Purge the CDN's cache         |
+
+** =define-command=  /macro/
+
+#+begin_src lisp
+(shiso:define-command NAME (&key DESCRIPTION USAGE (NEEDS-DB t) ARGS OPTIONS
+                                 (ERROR-TYPE 'error))
+  BODY...)
+#+end_src
+
+Define and register a command. =NAME= is a string or a symbol. A second
+definition with the same name replaces the first.
+
+#+begin_src lisp
+(shiso:define-command "greet"
+    (:description "Greet someone."
+     :usage "[GREETING]..."
+     :needs-db nil
+     :args greetings
+     :options ((name :string "whom to greet" :short-name #\n
+                                             :initial-value "world")
+               (loud :flag "greet in capitals")))
+  (dolist (greeting (or greetings '("Hello")))
+    (let ((line (format nil "~a, ~a!" greeting name)))
+      (write-line (if loud (string-upcase line) line)))))
+#+end_src
+
+#+begin_src bash
+./myapp greet --loud -n Ada Hi
+#+end_src
+
+| =:description= | The text that =--help= shows                                  |
+| =:usage=       | The arguments that =--help= shows                             |
+| =:needs-db=    | When true, connect to the database before the body runs       |
+| =:args=        | A variable to bind to the list of positional arguments        |
+| =:options=     | The command's options                                         |
+| =:error-type=  | The condition type to report; =nil= to leave conditions alone |
+
+Each option is =(VAR TYPE DESCRIPTION &key LONG-NAME SHORT-NAME
+INITIAL-VALUE KEY)=. The body reads the option's value from =VAR=.
+=TYPE= is a =clingon= option type, such as =:flag= or =:string=.
+=LONG-NAME= defaults to the name of =VAR=, and =KEY= to the keyword of
+the same name. =SHORT-NAME= is a character.
+
+When the body signals a condition of =ERROR-TYPE=, the command prints it
+and exits with status 1.
+
+** =register-command=  /function/
+
+#+begin_src lisp
+(shiso:register-command NAME HANDLER &key description usage options (needs-db t))
+#+end_src
+
+The function under =define-command=. =HANDLER= receives the =clingon=
+command object, and =OPTIONS= is a list of =clingon= options.
+
+* =SHISO_HOME= environment variable
+
+Tells the binary where to find the skeleton templates. Defaults to
+=~/common-lisp/shiso/= — the install location. Set it to a working
+checkout when iterating on the templates:
+
+#+begin_src bash
+export SHISO_HOME=~/code/shiso
+shiso new-application demo
+#+end_src
+
+See [[../how-to/customize-the-scaffolder-templates.org][how-to: customize the scaffolder templates]].
+
+* Template substitution
+
+The renderer is in =src/cli/render.lisp=. The substitution syntax is
+cl-emb's =@var= directive:
+
+#+begin_example
+<% @var application-name %>
+<%@var module-name%>
+<%@var KEY%>
+#+end_example
+
+…all match. Both file paths and file contents go through the same
+substitution.
+
+The bindings alist is built in =src/cli/commands.lisp=:
+
+| Command            | Binding key         | Value        |
+|--------------------+---------------------+--------------|
+| =new-application=  | =application-name=  | CLI =<name>= |
+| =new-module=       | =module-name=       | CLI =<name>= |
+
+To add more, declare extra options on the relevant
+=clingon:make-command= form in =src/cli/main.lisp= (read them with
+=clingon:getopt= inside the handler) and thread the values through to
+=commands.lisp=.
+
+* Exit codes
+
+| Code | Meaning                                                  |
+|------+----------------------------------------------------------|
+| 0    | Success                                                  |
+| 1    | Missing argument, unknown command, or target already exists |
+
+The binary doesn't log to a file; everything goes to stdout/stderr.
+
+* See also
+
+- [[../how-to/customize-the-scaffolder-templates.org][How-to: customize the scaffolder templates]]
+- =src/cli/main.lisp= — clingon command tree
+- =src/cli/commands.lisp= — bindings + driver
+- =src/cli/render.lisp= — the cl-emb-style substituter

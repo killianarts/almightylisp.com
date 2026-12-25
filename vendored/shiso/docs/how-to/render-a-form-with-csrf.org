@@ -1,0 +1,120 @@
+#+TITLE: How to render a form with a CSRF token
+#+OPTIONS: toc:2 num:nil
+
+Every POST, PUT, PATCH and DELETE request goes through Shiso's CSRF
+check. A form without a valid =_csrf_token= input gets a
+=400 Bad Request= page.
+
+GET/HEAD/OPTIONS bypass the check, so plain page rendering needs no
+token.
+
+* Prefer the scaffolded component
+
+New applications stamped by =shiso new-application= include
+=ac-csrf-input= in =src/hypermedia/form-components.lisp=. Drop it
+inside every state-changing =<form>=:
+
+#+begin_src lisp
+(almighty-html:</>
+ (form :method "POST" :action "/articles/save"
+   (myapp/hypermedia:ac-csrf-input)
+   (input :type "text" :name "title" :value title)
+   (button :type "submit" "Save")))
+#+end_src
+
+* Or use the framework component
+
+=shiso:ac-csrf-input= renders the hidden input anywhere you write a
+form:
+
+#+begin_src lisp
+(almighty-html:</>
+ (form :method "POST" :action "/articles/save"
+   (shiso:ac-csrf-input)
+   (input :type "text" :name "title")
+   (button :type "submit" "Save")))
+#+end_src
+
+It renders nothing outside a request. If you need the token itself,
+call =shiso:csrf-token-value=.
+
+* Forms built on a changeset
+
+A [[file:../reference/changesets.org][changeset]] renders no HTML, so you write the =<form>= tag. Include the
+token, then your fields, then the submit button:
+
+#+begin_src lisp
+(almighty-html:</>
+ (form :method "POST" :action "/articles/save"
+   (myapp/hypermedia:ac-csrf-input)
+   (myapp/hypermedia:ac-fields :changeset changeset)
+   (button :type "submit" "Save")))
+#+end_src
+
+* Why it works
+
+- =shiso:*request*= is bound for the duration of every controller
+  invocation.
+- =shiso:csrf-token-value= reads =:lack.session= from the request
+  env and asks =lack/middleware/csrf:csrf-token= for the token.
+- =shiso/server:wrap-csrf= compares the form's =_csrf_token= with
+  the session's, in constant time. They match by construction.
+
+* Test it
+
+The polls and TODO example apps both include working CSRF flows. To
+exercise one from curl:
+
+#+begin_src bash
+# 1) GET the form to establish a session + receive a CSRF token
+TOKEN=$(curl -s -c cookies.txt http://127.0.0.1:5000/polls/1 \
+        | grep -oE 'name="_csrf_token" value="[^"]+"' \
+        | sed -E 's/.*value="([^"]+)".*/\1/')
+
+# 2) POST with the cookie and the same token
+curl -b cookies.txt -X POST \
+     --data-urlencode "_csrf_token=$TOKEN" \
+     --data-urlencode "choice=1" \
+     http://127.0.0.1:5000/polls/1/vote
+#+end_src
+
+* Requests from JavaScript
+
+When you send a request with =fetch=, Datastar or HTMX, send the token
+in the =X-CSRF-Token= header. Shiso also accepts it in the body, as a
+form field or a JSON field named =_csrf_token=. When the header is
+present, Shiso checks the header alone.
+
+1. Add =shiso:ac-csrf-meta= to your page's =<head>=. It renders
+   =<meta name="csrf-token" content="...">=.
+2. Read the token from the tag, and send it in the header:
+
+#+begin_src js
+fetch('/save', {
+  method: 'POST',
+  headers: {
+    'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content,
+    'Content-Type': 'application/x-www-form-urlencoded',
+  },
+  body: 'foo=bar',
+})
+#+end_src
+
+For Datastar and HTMX, see [[file:stream-updates-with-datastar-and-htmx.org][how to stream updates with Datastar and HTMX]].
+
+* When you don't need a token
+
+- Safe methods: =GET=, =HEAD= and =OPTIONS=. The check skips them.
+- API endpoints intended for non-browser clients. If you're building
+  a JSON API authenticated by bearer token, you may want to bypass
+  CSRF for that subtree. There's no one-flag-flips-it config yet;
+  the workaround is to mount the API behind its own =define-module=
+  and wrap the surrounding app with a different middleware stack.
+
+* See also
+
+- [[file:set-up-authentication.org][How to set up authentication]] — the same
+  middleware stack also handles sessions.
+- [[file:../reference/changesets.org][Reference: changesets]] — =field-context= and
+  =ac-csrf-input=.
+- [[file:../reference/auth.org][Reference: auth]] — CSRF wiring details.

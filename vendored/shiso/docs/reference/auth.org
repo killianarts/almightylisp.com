@@ -1,0 +1,458 @@
+#+TITLE: Reference: auth
+#+OPTIONS: toc:2 num:nil
+
+Package: =shiso/auth= (re-exported from =shiso=).
+
+The auth subsystem ships:
+
+- A =user= Mito model.
+- A DB-backed session store (Lack's DBI store, pointed at Mito's
+  connection).
+- A CSRF middleware (Lack's CSRF, installed alongside sessions).
+- A =shiso-auth= routing module with =/login=, =/logout=, =/signup=.
+- Route guards for modules, single routes and controllers.
+
+* Password helpers
+
+#+begin_src lisp
+(shiso/auth:hash-password PLAINTEXT) => hash-string
+(shiso/auth:verify-password PLAINTEXT HASH) => boolean
+#+end_src
+
+=hash-password= uses Argon2id with a random salt. The string it returns
+also holds the salt and the parameters. Each call takes about a quarter
+of a second and 19 MiB of memory. Four calls run at once, and others wait.
+The work is done by almighty-passwords, which you can also use on its own.
+
+=verify-password= also accepts the PBKDF2 hashes of Shiso 1.0. It returns
+=NIL= for a hash that is damaged, and compares in constant time. A
+password may have at most 1024 characters.
+
+| =(password-needs-rehash-p HASH)= | true for a hash that =hash-password= wouldn't make now |
+| =(make-unusable-password)=       | a string to store for a user without a password        |
+| =(usable-password-p HASH)=       | true when a password could match =HASH=                |
+
+Sign-in replaces a hash that needs it, while it knows the password.
+
+| Setting                      | Default | Meaning                              |
+|------------------------------+---------+--------------------------------------|
+| =:auth/password-memory=      | =19456= | Memory that one hash takes, in KiB   |
+| =:auth/password-iterations=  | =2=     | Passes over that memory              |
+
+=:auth/password-memory= accepts values from 7168 to 262144 (256 MiB).
+=:auth/password-iterations= accepts values from 1 to 20. With four hashes at
+once, hashing uses at most 1 GiB at the greatest memory.
+
+The defaults are the ones OWASP recommends. Raise them if your server can
+afford it. Existing users move to the new values as they sign in. That gives them a
+new hash, so it signs out their other devices.
+
+* User model
+
+#+begin_src lisp
+(mito:deftable shiso/auth/user:user ()
+  ((email         :col-type (:varchar 254)        :accessor user-email)
+   (password-hash :col-type :text                 :accessor user-password-hash)
+   (is-active     :col-type :boolean :initform t  :accessor user-is-active)
+   (is-staff      :col-type :boolean :initform nil :accessor user-is-staff)
+   (last-login-at :col-type (or :timestamp :null) :accessor user-last-login-at))
+  (:table-name "shiso_user")
+  (:unique-keys email))
+#+end_src
+
+** Constructors and lookups
+
+| =(make-user EMAIL PLAINTEXT-PASSWORD &key (is-active t) (is-staff nil) password-hash)= | create + persist a user, hashing the password unless you pass =password-hash= |
+| =(find-user-by-email EMAIL)= | user with =EMAIL=, in any letter case, or =NIL= |
+| =(normalize-email EMAIL)=    | =EMAIL= as =make-user= stores it: lowercase, without outer spaces |
+| =(find-user-by-id ID)=       | by primary key or =NIL=          |
+
+** Mutators
+
+| =(set-password USER PLAINTEXT)= | hash + persist                |
+| =(check-password USER PLAINTEXT)= | constant-time comparison    |
+| =(touch-last-login USER)=     | stamp =last-login-at= = now    |
+
+The last-login stamp is updated automatically by =login-user= — call
+it yourself only if you're rolling a non-form login (impersonation,
+SSO).
+
+* Sessions
+
+** =ensure-tables=  /function/
+
+#+begin_src lisp
+(shiso/auth:ensure-tables)
+#+end_src
+
+Create =shiso_user= and =shiso_session= if missing. Idempotent. It
+replaces a =shiso_session= table from Shiso 1.0, so everyone signs in
+again.
+Call after =mito:connect-toplevel= and before =shiso:start=.
+
+** =make-store=  /function/
+
+#+begin_src lisp
+(shiso/auth:make-store) => session-store
+#+end_src
+
+The =shiso_session= table, for Lack's =fetch-session=, =store-session=
+and =remove-session=. It uses Mito's connection. =wrap-app= doesn't need
+it.
+
+** How long a session lasts
+
+| Setting                      | Default             | A session ends             |
+|------------------------------+---------------------+----------------------------|
+| =:session/idle-timeout=      | =1209600= (14 days) | This long after its last request |
+| =:session/absolute-timeout=  | =2592000= (30 days) | This long after the sign-in |
+
+Both are in seconds, and =0= turns a limit off. Set them with
+=SHISO_SESSION_IDLE_TIMEOUT= and =SHISO_SESSION_ABSOLUTE_TIMEOUT=. Shiso
+records the time of a request at most once a minute.
+
+** =clear-expired-sessions=  /function/
+
+#+begin_src lisp
+(shiso:clear-expired-sessions) => count
+#+end_src
+
+Delete the expired sessions whose browsers never came back, and return how
+many there were. The command =clearsessions= calls it. Run the command
+once a day.
+
+** =current-user=  /function/
+
+#+begin_src lisp
+(shiso/auth:current-user) => user-or-nil
+#+end_src
+
+The authenticated, active user for the current request. Reads
+=:lack.session= from =shiso:*request*='s env, looks up =:user-id=,
+verifies =user-is-active=, and checks that the password hasn't changed
+since the sign-in. Returns =NIL= if any step fails.
+
+** =authenticatedp=  /function/
+
+Boolean form of =current-user=.
+
+** =login-user=  /function/
+
+#+begin_src lisp
+(shiso/auth:login-user USER) => USER
+#+end_src
+
+Mark =USER= as authenticated:
+
+1. Remove the session's values, the CSRF token included. What someone
+   else stored in this browser's session doesn't follow =USER=.
+2. Write =:user-id= and =:auth-hash= into the session. =:auth-hash= stands
+   for the user's current password.
+3. Give the session a new ID, which prevents session fixation.
+4. Call =touch-last-login= on =USER=.
+
+Signals an error if called outside a request that has a session
+(i.e. middleware not installed).
+
+** =*session-keys-kept-at-login*=  /variable/
+
+The session keys that =login-user= keeps, a list. By default, it is
+empty. To let visitors keep a cart when they sign in:
+
+#+begin_src lisp
+(setf shiso:*session-keys-kept-at-login* '(:cart))
+#+end_src
+
+Don't list a key that decides what a user may do.
+
+** =update-session-auth-hash=  /function/
+
+#+begin_src lisp
+(shiso:update-session-auth-hash USER) => USER
+#+end_src
+
+A new password signs the user out everywhere. In a page where users change
+their own password, call this after =set-password= to keep them signed in
+there. Their other devices are still signed out.
+
+#+begin_src lisp
+(shiso:set-password user new-password)
+(shiso:update-session-auth-hash user)
+#+end_src
+
+** =logout-user=  /function/
+
+Log the user out by deleting the session. See =delete-session=.
+
+** =session-value=  /function/
+
+#+begin_src lisp
+(shiso:session-value KEY &optional DEFAULT) => value, present-p
+(setf (shiso:session-value KEY) VALUE) => VALUE
+#+end_src
+
+Read or store a value in the current request's session. Keys are
+compared with =equal=, so use keywords or strings. The second value is
+true when =KEY= is present, as with =gethash=.
+
+Store numbers, strings, symbols and lists of them, such as an ID. Don't
+store a model instance: the session is written to the database between
+requests.
+
+#+begin_src lisp
+(setf (shiso:session-value :cart) (list 12 15))
+(shiso:session-value :cart)          ; => (12 15), T
+(shiso:session-value :theme "light") ; => "light", NIL
+#+end_src
+
+A request under =/static/=, or under a mount with =:sessions nil=, has
+no session. There, =session-value= returns =DEFAULT=, and =setf=
+signals an error.
+
+The session is saved, and its cookie sent, only once it holds a value.
+
+** =delete-session=  /function/
+
+#+begin_src lisp
+(shiso:delete-session) => no values
+#+end_src
+
+Delete the current request's session: its values, its database row and
+the browser's cookie. The next request starts a new session. In a
+request without a session, it does nothing.
+
+A value you store after =delete-session= in the same request is lost
+with the session. This includes a message that you set after
+=logout-user=.
+
+** =authenticate=  /function/
+
+#+begin_src lisp
+(shiso/auth:authenticate EMAIL PLAINTEXT-PASSWORD
+                         &key (rate-limit t) client-address) => user-or-nil
+#+end_src
+
+Look up by email, verify password, check =is-active=. Returns the
+user or =NIL=. /Does not log in/ — caller decides whether to call
+=login-user=.
+
+It hashes a password in every case. So the time it takes doesn't reveal
+whether an address has an account. An account with a PBKDF2 hash from
+Shiso 1.0 is the exception: it answers faster until its next sign-in. On
+success, =authenticate= replaces a hash that
+=password-needs-rehash-p= is true for.
+
+Give a route that calls =authenticate= the option =:atomic nil=. Then no
+database transaction stays open during the hashing.
+
+It counts failed attempts in three ways: per client address and email
+address together, per email address, and per client address. Past any
+limit, it signals =shiso:too-many-requests= with =Retry-After=, and
+doesn't check the password.
+
+- Someone else's failures use up their own attempts on an account, not
+  yours. The limit per email address is higher, and stops an attacker who
+  has many addresses.
+- The email address is compared without case and outer spaces.
+- An address without an account counts like any other. So the limit
+  doesn't reveal which addresses have accounts.
+- Each attempt is counted before the password is checked, and taken back
+  if it succeeds. So parallel attempts can't check more passwords than
+  the limits allow.
+- A success clears the count of the two addresses together. The other
+  counts keep their earlier failures.
+- The client address counts as =address-bucket= gives it: an IPv6
+  client counts as its /64 network.
+- =CLIENT-ADDRESS= defaults to =(shiso:client-address)= for the current
+  request. Without one, attempts on an email address share one count.
+- With =:rate-limit nil=, nothing is counted or checked.
+
+The counts are in =shiso:*login-rate-limit-store*=, apart from those of
+routes. So a flood of requests to other routes can't unlock an account.
+
+Your own controller can call =authenticate= without catching the
+condition. The error middleware then answers with a 429 page, or with
+problem details for a JSON client.
+
+** =reset-login-attempts=  /function/
+
+#+begin_src lisp
+(shiso:reset-login-attempts &key EMAIL IP)
+#+end_src
+
+Forget the failed attempts counted for =EMAIL=, for the client address
+=IP=, or both. =EMAIL= covers attempts from every client address. Use it
+to unlock an account at once.
+
+** Settings for failed attempts
+
+| Setting                       | Default | Meaning                                                    |
+|-------------------------------+---------+------------------------------------------------------------|
+| =:auth/login-account-limit=   | =5=     | Failed attempts one client address may have on one email address |
+| =:auth/login-account-total-limit= | =30= | Failed attempts one email address may have, from all client addresses |
+| =:auth/login-account-window=  | =900=   | The window of both, in seconds                             |
+| =:auth/login-ip-limit=        | =20=    | Failed attempts one client address may have in its window  |
+| =:auth/login-ip-window=       | =900=   | That window, in seconds                                    |
+
+A limit of 0 turns that limit off. =:rate-limit/enabled nil= turns off
+all three. See [[file:rate-limiting.org][reference: rate limiting]].
+
+* Guards
+
+A guard is a spec that you attach to a module or a route, or check in a
+controller. These are the specs:
+
+| =NIL=                              | Always allow                        |
+| =(:require :login)=                | Any authenticated user              |
+| =(:require :staff)=                | Authenticated + =is-staff= = T      |
+| =(:require :anonymous)=            | Only NON-authenticated users        |
+| =(:require (:predicate FN-SYM))=   | =FN= called on user; truthy = allow |
+
+** Failure responses
+
+| Anonymous + needs login/staff    | 302 to =*login-url*?next=<current-url>= |
+| Authenticated but not staff      | 403                                     |
+| Authenticated + =:anonymous=     | 302 to =*post-login-redirect*=          |
+| Predicate returns falsy          | 403                                     |
+
+** Module-level guards
+
+Attach a guard with =define-module=:
+
+#+begin_src lisp
+(shiso:define-module dashboard
+  (:guard (:require :login))
+  (:urls
+    (:GET "/" 'dashboard-index "index")
+    …))
+#+end_src
+
+Each route in the module checks the guard before it calls its
+controller. A rejected request gets the 302 or 403 response instead.
+
+The guard runs only when a route matches. A path that no route matches
+goes to the next mounted module, or gets a 404. A method that no route
+accepts gets a 405.
+
+A guard protects the routes that =define-module= and =define-route=
+create. It doesn't protect a route that you add with =myway:connect=.
+
+** Per-route guards
+
+End a URL spec with =:guard= to override the module's guard for that
+route:
+
+#+begin_src lisp
+(shiso:define-module staff
+  (:guard (:require :staff))
+  (:urls
+    (:GET "/"        'index        "index")                      ; staff only
+    (:GET "/help"    'help-page    "help"    :guard nil)         ; anyone
+    (:GET "/account" 'account-page "account" :guard (:require :login))))
+#+end_src
+
+A per-route =:guard= also works in a module that has no guard.
+=define-route= takes the same =:guard= argument.
+
+** Per-controller guards
+
+| =(with-guard SPEC &body BODY)=     | macro: runs =BODY= if =SPEC= allows the request       |
+| =(guard-controller SPEC FUNCTION)= | function: returns a guarded wrapper around =FUNCTION= |
+| =(login-required &body BODY)=      | macro: =with-guard= with =(:require :login)=          |
+| =(staff-required &body BODY)=      | macro: =with-guard= with =(:require :staff)=          |
+| =(require-login CONTROLLER)=       | function: =guard-controller= with =(:require :login)= |
+| =(require-staff CONTROLLER)=       | function: =guard-controller= with =(:require :staff)= |
+
+=with-guard= doesn't evaluate =SPEC=. =guard-controller= is a function,
+so quote the spec that you pass to it:
+
+#+begin_src lisp
+(defun profile ()
+  (shiso:with-guard (:require :login)
+    (render-profile)))
+
+(s:define-routes secret-area
+  (:GET "/secret" (shiso:guard-controller '(:require :staff) #'my-handler)
+        "secret"))
+#+end_src
+
+** =check-guard=  /function/
+
+#+begin_src lisp
+(shiso/auth:check-guard SPEC) => :ALLOW or clack-response
+#+end_src
+
+Evaluate =SPEC= against the current request's user. Use from
+controllers for ad-hoc gating beyond the spec language.
+
+* Tunables
+
+** =*login-url*=  /parameter/
+
+#+begin_src lisp
+(setf shiso/auth:*login-url* "/login")  ; default
+#+end_src
+
+Where guards redirect anonymous visitors. Set this once at startup
+if you mount =shiso-auth= under a non-root prefix.
+
+** =*logout-url*=  /parameter/
+
+#+begin_src lisp
+(setf shiso/auth:*logout-url* "/logout")  ; default
+#+end_src
+
+Where the admin's sign-out button sends its =POST= request. Set this once
+at startup if you mount =shiso-auth= under a non-root prefix.
+
+** =*post-login-redirect*=  /parameter/
+
+#+begin_src lisp
+(setf shiso/auth:*post-login-redirect* "/")  ; default
+#+end_src
+
+Where successful login/logout/signup lands users. Login also honours
+=?next=<local-path>= if present (absolute URLs are rejected to
+prevent open-redirect).
+
+* Mounted routes — =shiso-auth=
+
+| Method | Path     | Name            | Notes                                  |
+|--------+----------+-----------------+----------------------------------------|
+| GET    | =/login=  | =login=         | Renders form                           |
+| POST   | =/login=  | =login=         | Validates; on success, rotates session ID, redirects. 429 with the form when locked |
+| POST   | =/logout= | =logout=        | Clears session, redirects              |
+| GET    | =/signup= | =signup=        | Renders form                           |
+| POST   | =/signup= | =signup=        | Creates user, logs in, redirects. Limited by =:auth-signup= |
+
+GET =/logout= is a no-op redirect — a stray link can't sign you out.
+
+POST =/signup= has the rate limit =:auth-signup=: ten sign-ups an hour
+from one client address. Define =:auth-signup= again to change it:
+
+#+begin_src lisp
+(shiso:define-rate-limit :auth-signup
+  (:limit 3 :per :hour :methods :post))
+#+end_src
+
+* Changesets — =shiso/auth=
+
+| =login-changeset=  | =email=, =password=. Its =:clean= authenticates and keeps the user as the =:user= cleaned value. |
+| =signup-changeset= | =email=, =password=, =password-confirm=. Its =:clean= checks the passwords match and the email is free. |
+
+Both are standalone [[file:changesets.org][changesets]]. The pages render them with the
+components in =src/auth/components.lisp=.
+
+#+begin_src lisp
+(let ((changeset (shiso:cast 'shiso/auth:login-changeset
+                             :data (shiso:request-params))))
+  (when (shiso:validate-changeset changeset)
+    (shiso:login-user (shiso:cleaned-value changeset :user))))
+#+end_src
+
+* See also
+
+- [[../tutorial/06-authentication.org][Tutorial: adding authentication]]
+- [[../how-to/set-up-authentication.org][How-to: set up authentication]]
+- [[../how-to/render-a-form-with-csrf.org][How-to: render a form with CSRF]]
+- [[../explanation/auth-architecture.org][Explanation: the auth architecture]]

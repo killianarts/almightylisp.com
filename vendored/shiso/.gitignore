@@ -1,0 +1,13 @@
+.DS_Store
+.idea
+*.log
+tmp/
+
+*.projectile
+*.fasl
+vendored/*
+
+.mcp.json
+db/*.db
+/shiso
+/shiso

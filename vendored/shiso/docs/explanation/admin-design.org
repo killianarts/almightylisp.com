@@ -1,0 +1,234 @@
+#+TITLE: How the admin is built
+#+OPTIONS: toc:2 num:nil
+
+The admin is the simplest /useful/ subsystem to read for getting a
+feel for Shiso. It's:
+
+- A normal Shiso module (=shiso-admin=).
+- A small registry of =admin-config= structs keyed by model name.
+- A handful of generic controllers that walk the model registry to
+  render lists, build forms, validate, and persist.
+
+* Components
+
+** =shiso/admin/registry.lisp= — the config object
+
+#+begin_src lisp
+(defclass admin-config ()
+  ((model-name    :reader admin-model-name)
+   (list-display  :reader admin-list-display  :initform nil)
+   (list-filter   :reader admin-list-filter   :initform nil)
+   (search-fields :reader admin-search-fields :initform nil)
+   (fieldsets     :reader admin-fieldsets     :initform nil)
+   (fields        :reader admin-fields        :initform nil)
+   (exclude       :reader admin-exclude       :initform nil)
+   (readonly      :reader admin-readonly      :initform nil)
+   (per-page      :reader admin-per-page      :initform 25)
+   (ordering      :reader admin-ordering      :initform nil)))
+#+end_src
+
+One per registered model. =define-admin= builds these from the
+=(:key val …)= options you write; =*admin-registry*= is a hash
+table keyed by model name symbol → =admin-config=. Registration
+resolves the name through the model registry, so =define-admin=
+for a model that hasn't been defined signals an error at load time.
+
+** =shiso/admin/routes.lisp= — the module
+
+#+begin_src lisp
+(routing:define-module shiso-admin
+  (:guard (:require :staff))
+  (:urls
+   (:GET  "/"                  'controllers:index                  "index")
+   (:GET  "/:model"            'controllers:model-instance-list    "model-instance-list")
+   (:GET  "/:model/build"      'controllers:model-instance-build   "model-instance-build")
+   (:POST "/:model/persist"    'controllers:model-instance-persist "model-instance-persist")
+   (:GET  "/:model/:id"        'controllers:model-instance-rebuild "model-instance-rebuild")
+   (:POST "/:model/:id"        'controllers:model-instance-repersist "model-instance-repersist")
+   (:POST "/:model/:id/delete" 'controllers:model-instance-delete  "model-instance-delete")))
+#+end_src
+
+Notice:
+
+- Module-level =:guard (:require :staff)= — no per-controller guard
+  needed; the entire module is gated.
+- The =:model= path parameter is the model name as a string. The
+  controller resolves it through the registry.
+- One template per "shape of action": list, build (create form),
+  persist (create submit), rebuild (edit form), repersist (edit
+  submit), delete.
+
+** =shiso/admin/controllers.lisp= — the generic handlers
+
+Every controller starts with:
+
+#+begin_src lisp
+(let* ((model-name (models:get-model-name model-name-str))
+       (config     (reg:get-admin model-name))
+       (model-class (models:model-class model-name))
+       …)
+  …)
+#+end_src
+
+Three lookups by name. From those, the controller has everything it
+needs: the class to query, the metadata to render columns, the
+config to honour user customisations.
+
+=model-instance-list= shows how the pieces fit:
+
+#+begin_src lisp
+(defun model-instance-list (model-name-str)
+  (with-admin-model (model-name-str) (:model-name model-name :config config)
+    (let* ((columns (query:resolve-columns model-name
+                                           (display-columns model-name config)))
+           (list (query:run-list-query model-name config (query-params)
+                                       columns (list-url model-name))))
+      (render-page title
+                   (ah:</> (div (ac-admin-list :list list
+                                               :model-name slug
+                                               :searchp ...)))))))
+#+end_src
+
+=display-columns= picks =list-display= if set, otherwise falls back
+to "every editable slot's name from the registry". =run-list-query=
+runs the search, filters, sort and pagination, and returns one page of
+rows. =ac-admin-list= is the =almighty-html= component that lays them
+out.
+
+** =shiso/admin/query.lisp= — the list's query
+
+This file turns a request's query parameters into SQL. Two rules shape
+it:
+
+- A parameter chooses among columns and values that the model offers. It
+  never names a column, and Shiso never interns it as a symbol.
+- A value from the request is always a bound parameter. The SQL text
+  holds only quoted column names from the model's metadata.
+
+Shiso builds the SQL as text because SxQL cannot write =LIKE ... ESCAPE=.
+Search wraps both sides in =LOWER= and escapes =%=, =_= and =!= in the text.
+The escape character is =!=, because a backslash means different things to
+different databases. Quoting follows the driver: backticks for MySQL, and
+double quotes otherwise. A boolean filter binds the value that the
+connected database expects, which Mito converts.
+
+=LOWER= folds more than ASCII letters on PostgreSQL, but SQLite folds
+ASCII letters only. A search can therefore treat "Édith" and "édith"
+differently on the two databases.
+
+The count and the rows share one =WHERE= clause, so the page count always
+matches the rows. The query reads foreign-key targets for the page with
+one query for each column, which avoids a query for each row.
+
+The create/edit pair (=model-instance-build= /
+=model-instance-persist=, =model-instance-rebuild= /
+=model-instance-repersist=) both build a [[file:../reference/changesets.org][changeset]]:
+
+#+begin_src lisp
+(shiso/changesets:make-model-changeset model-name
+                                       :fields  (reg:admin-fields config)
+                                       :exclude (append (reg:admin-exclude config)
+                                                        (reg:admin-readonly config))
+                                       :instance instance
+                                       :data data)
+#+end_src
+
+=make-model-changeset= reads =model-fields= off the registry and turns
+each one into a field with its type, label and validators. A model with
+=(:changeset NAME)= uses that changeset instead. On submit, the
+controller calls =validate-changeset=, then =save-changeset=. Readonly
+fields join the excluded fields, so a posted value cannot reach them.
+The form shows them from the record instead.
+
+After a save, the controller redirects to the list with a =?notice=
+value. The list shows a fixed message for the three values that it knows.
+Because the address never carries message text, a crafted link cannot
+put words on the page.
+
+** =shiso/admin/components.lisp= — the HTML chrome
+
+Defines =ac-admin-page=, =ac-admin-nav=, =ac-admin-list=,
+=ac-admin-table= and =ac-admin-notice= with
+=almighty-html:define-component=. Includes an inline =<style>= block, so
+the admin needs no external CSS.
+
+=format-display-value= turns a column's value into text for a list cell or
+a readonly field. It shows a dash for no value and =Yes= or =No= for a
+boolean. A choice shows its label, and a foreign key shows the record's
+label.
+
+The page stays usable on a phone without any script. The nav lists its
+links twice: as a plain list on wide screens, and inside a =<details>=
+menu on narrow ones. A media query shows one of them.
+
+=ac-admin-form= and =ac-admin-field= render any changeset from its
+=field-context= plists. Read them as an example of forms for models that
+you learn only at run time. A readonly field is a plist of the same
+shape, with =:readonly t= and a ready-made =:display= text. The form treats
+it as one more row, and =:fieldsets= only groups those plists.
+
+The Delete button lives in its own =<form>= after the edit form. HTML
+does not allow a form inside a form, and a browser drops the inner one
+with its CSRF token.
+
+The nav iterates over =all-registered-admins= and renders one link per
+model. So =(define-admin foo)= adds Foo to the sidebar without changing
+the nav.
+
+* What you can change without touching the admin
+
+The admin reads three things from the registry:
+
+1. =model-fields= → defines the columns shown and the form fields
+   built.
+2. =field-verbose-name= / =field-help-text= → labels and inline help.
+3. =field-validators= → enforced on form submission.
+
+So:
+
+- Re-titling a column: change =:verbose-name= on the slot.
+- Hiding a field: =:editablep nil= on the slot, or
+  =(:exclude FIELD)= in =define-admin=.
+- Restricting choices: =:choices ((:foo "Foo") (:bar "Bar"))= on the
+  slot. The admin renders a =<select>= and validates against the
+  =one-of= validator that field-type expansion installs.
+- Adding a column to the list: add the slot name to
+  =(:list-display …)=.
+
+You don't have to write controllers or templates. The same flow
+that ships handles arbitrary models.
+
+* What the admin does not do
+
+The admin has no bulk actions, no inline editing of related records,
+and no change history. It also has no per-model permissions. Each of
+these is a local change to the list and form controllers, and you can
+add it by forking the admin module.
+
+* The =:require :staff= choice
+
+The admin gates by =is-staff = T= rather than rolling its own
+permission system. That's a deliberately small abstraction: one
+boolean per user. The trade is simplicity over flexibility.
+
+If you need finer-grained admin permissions (e.g., "this user can
+edit Articles but not Authors"), the path is:
+
+1. Add your own permission table.
+2. Replace the module guard with a predicate guard:
+   =(:guard (:require (:predicate can-access-admin-p)))=.
+3. Add per-controller checks inside individual admin controllers
+   (or fork the admin module).
+
+There's no plan to bake group/role permissions into Shiso itself
+yet. The =is-staff= flag is the minimum viable thing the framework
+needs to keep =/admin= safe by default.
+
+* See also
+
+- [[file:model-metadata.org][Model metadata and the registry]] —
+  what the admin reads from.
+- [[../reference/admin.org][Reference: admin]] — exact options and
+  behaviour.
+- [[../how-to/register-a-model-in-admin.org][How-to: register a model
+  in the admin]] — the cookbook view.

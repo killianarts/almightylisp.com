@@ -1,0 +1,132 @@
+#+title: almighty-smtp
+
+An SMTP client for Common Lisp. It sends a finished message to a mail
+server, safely: it checks the server's certificate, never waits forever,
+and never sends your password unencrypted.
+
+almighty-smtp carries messages; it doesn't build them. To build one, use
+almighty-email, or write the message text yourself.
+
+almighty-smtp and almighty-email are made to work together in [[https://github.com/killianarts/shiso][Shiso]], a
+web framework for Common Lisp. In a Shiso application, send email with
+=shiso:send-mail=. It builds and sends each message for you, and in
+production it queues them first. You can also use almighty-smtp on its own,
+in any Lisp program.
+
+#+begin_src lisp
+(almighty-smtp:with-connection (connection "smtp.example.com"
+                                 :credentials '("user@example.com" "app-password"))
+  (almighty-smtp:send-message connection
+                              "user@example.com"
+                              '("friend@example.org")
+                              (format nil "From: user@example.com~%~
+                                           To: friend@example.org~%~
+                                           Subject: Hello~%~%~
+                                           Hi there.~%")))
+#+end_src
+
+* What it does
+
+- TLS by STARTTLS on port 587, or from the start on port 465.
+- Checks the server's certificate, and that it names the host you asked for.
+- A timeout on connecting, on every reply, and on sending the message.
+- Many messages over one connection.
+- =AUTH PLAIN=, =AUTH LOGIN= and =AUTH XOAUTH2= (OAuth 2.0 access tokens).
+- =SMTPUTF8= for addresses that aren't ASCII, and =8BITMIME= for 8-bit bodies.
+- =SIZE=: a message larger than the server accepts fails before it's sent.
+- A typed condition for every failure.
+
+* Connecting
+
+=open-connection= connects and does the whole handshake: the greeting,
+EHLO, TLS and authentication. =close-connection= says QUIT and closes.
+=with-connection= does both around its body.
+
+| Keyword                | Default     | Meaning                                                    |
+|------------------------+-------------+------------------------------------------------------------|
+| =:security=            | =:starttls= | =:starttls=, =:tls= or =:none=                             |
+| =:port=                | by security | 587 for =:starttls=, 465 for =:tls=, 25 for =:none=        |
+| =:credentials=         | none        | =(user password)=, or a list starting with =:plain=, =:login= or =:xoauth2= |
+| =:verify=              | =t=         | Check the certificate and its host name                    |
+| =:ca-file=             | none        | A PEM file of certificates to trust in place of the system's |
+| =:connect-timeout=     | 10          | Seconds to connect                                         |
+| =:timeout=             | 60          | Seconds to wait for each reply                             |
+| =:data-timeout=        | 600         | Seconds to send a message and hear its reply               |
+| =:local-hostname=      | this host   | The name to give in EHLO                                   |
+| =:allow-insecure-auth= | =nil=       | Send credentials without TLS                               |
+
+With =:starttls=, a server that doesn't offer STARTTLS signals
+=starttls-unsupported=. almighty-smtp never falls back to sending in the
+clear.
+
+Without TLS, credentials signal =insecure-authentication=. Pass
+=:allow-insecure-auth t= for a relay on the same machine. You can also take
+the =authenticate-anyway= restart.
+
+* Sending
+
+=send-message= takes the envelope sender, a list of recipients, and the
+message as a string or octets. Line endings needn't be CRLF:
+almighty-smtp converts them, and doubles a period that starts a line.
+
+It returns two values: the recipients the server refused, as a list of
+=(address . reply)=, and the server's final reply. If the server refuses
+every recipient, it signals =recipients-refused= instead.
+
+Pass =:smtputf8 t= when the message's headers hold raw UTF-8. A non-ASCII
+address turns it on by itself.
+
+After a failed message, almighty-smtp sends RSET, so the connection is
+ready for the next one. To check an idle connection before reusing it, call
+=connection-alive-p=.
+
+* Conditions
+
+Every condition is an =smtp-error=.
+
+| Condition                 | When                                                        |
+|---------------------------+-------------------------------------------------------------|
+| =smtp-connection-error=   | Connecting failed, or the server hung up                    |
+| =smtp-timeout=            | The server didn't answer in time                            |
+| =smtp-tls-error=          | The TLS handshake failed, or the certificate didn't verify  |
+| =smtp-protocol-error=     | The server sent something that isn't an SMTP reply          |
+| =smtp-reply-error=        | The server refused a command; read the reply                |
+| =sender-refused=          | The server refused the sender                               |
+| =recipients-refused=      | The server refused every recipient                          |
+| =message-refused=         | The server refused the message                              |
+| =authentication-failed=   | The server rejected the credentials                         |
+| =starttls-unsupported=    | STARTTLS was required and not offered                       |
+| =extension-unsupported=   | The message needs SMTPUTF8 or 8BITMIME, and it's not offered |
+| =mechanism-unsupported=   | No authentication mechanism fits                            |
+| =insecure-authentication= | Credentials would go without TLS                            |
+| =message-too-large=       | The message is larger than the server's SIZE                |
+| =invalid-address=         | An envelope address has a line break, a space, < or >       |
+
+* Debugging
+
+Bind =*transcript*= to a stream to see the conversation. Credentials never
+appear in it.
+
+#+begin_src lisp
+(let ((almighty-smtp:*transcript* *standard-output*))
+  (almighty-smtp:with-connection (c "smtp.example.com" :credentials '("u" "p"))
+    ...))
+#+end_src
+
+* Timeouts on other Lisps
+
+On SBCL, the reply timeout also covers reads and the handshake inside TLS.
+On other implementations, only connecting has a timeout today.
+
+* Tests
+
+The tests run a fake SMTP server on a loopback port. It speaks TLS with the
+test certificates in =t/certs/=, which a test CA signs.
+
+#+begin_src lisp
+(asdf:test-system "almighty-smtp")
+#+end_src
+
+* License
+
+MIT. See =LICENSE=.

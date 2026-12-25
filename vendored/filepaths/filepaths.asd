@@ -1,0 +1,14 @@
+(defsystem "filepaths"
+  :version "1.1.0"
+  :author "Colin Woodbury <colin@fosskers.ca>"
+  :license "LGPL-3.0-only"
+  :depends-on ()
+  :components ((:module "src" :components ((:file "filepaths"))))
+  :description "Modern and consistent filepath manipulation."
+  :in-order-to ((test-op (test-op :filepaths/tests))))
+
+(defsystem "filepaths/tests"
+  :depends-on (:filepaths :know)
+  :components ((:module "tests" :components ((:file "tests"))))
+  :description "Test system for filepaths"
+  :perform (test-op (op c) (symbol-call :know :run-tests :filepaths/tests)))
