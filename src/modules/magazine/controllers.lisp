@@ -12,6 +12,7 @@
            #:intel #:intel-desk #:intel-fetch #:intel-publish #:intel-unpublish
            #:intel-dismiss #:intel-restore
            #:intel-follow #:intel-unfollow #:intel-seen #:intel-hide
+           #:intel-add-source #:intel-remove-source
            #:intel-stream #:intel-irc-start #:intel-irc-stop
            #:og-preview #:moved #:robots-txt))
 
@@ -19,12 +20,6 @@
 
 ;;; Cache headers: the :page policy (src/settings.lisp) and the module's
 ;;; :cache option (routes.lisp) give each page its headers.
-
-(defun publish-and-purge ()
-  "Write the static pages again, then tell Cloudflare that the magazine's pages
-have changed."
-  (pub:publish-site)
-  (s:purge-cdn :tags '("magazine")))
 
 (defun ensure-published ()
   "Publish the static pages again when an org file has changed."
@@ -38,7 +33,7 @@ have changed."
   ;; Where the image is to listen to IRC, it starts with the first visit.
   (irc:ensure-started)
   (s:http-response (hhc:page-home (model:magazine-articles) (model:magazine-series)
-                                  (intel:published-updates) (length (intel:watch-list)))))
+                                  (intel:published-updates) (intel:watch-count))))
 
 (defun query-param (name)
   "The request's query parameter NAME, or NIL when it is missing or empty."
@@ -124,12 +119,12 @@ to keep."
                                 :wide (and (query-param "wide") t))
      :headers '(:cache-control "no-store" :x-robots-tag "noindex"))))
 
-;;; Intel (see intel.lisp): the page everyone gets, and the desk, which is
-;;; found only where INTEL:DESK-ENABLED-P is true.
+;;; Intel (see intel.lisp): the page everyone gets, and the desk, for staff
+;;; (routes.lisp guards every address of it).
 
 (defun intel ()
   "The Intel page: ?kind keeps one kind of update, ?show=all lists them all."
-  (s:http-response (hhc:page-intel (intel:published-updates) (length (intel:watch-list))
+  (s:http-response (hhc:page-intel (intel:published-updates) (intel:watch-count)
                                    :kind (query-param "kind")
                                    :show (query-param "show"))))
 
@@ -147,43 +142,35 @@ to keep."
 (defun not-found ()
   (s:abort-with 404))
 
-(defun desk-page (&optional (view (query-param "view")))
-  (multiple-value-bind (inbox about) (intel:inbox)
-    (s:http-response (hhc:page-intel-desk inbox about (intel:watch-list) :view view)
-                     :headers '(:cache-control "no-store"))))
-
 (defun intel-desk ()
-  "The desk: ?view is the list to show, the queue when there is none."
-  (if (intel:desk-enabled-p)
-      (desk-page)
-      (not-found)))
+  "The desk: ?view is the list to show, the queue when there is none, and
+?said what became of a source just added."
+  (s:http-response (hhc:page-intel-desk (intel:inbox) (intel:last-fetch) (intel:watch-list)
+                                        :view (query-param "view")
+                                        :said (query-param "said"))))
+
+(defun desk-redirect (&key (view (body-param "view")) said)
+  "Send the desk again, at the list VIEW names: the one the form was posted
+from."
+  (s:redirect-response (format nil "~a~@[?view=~a~]~@[&said=~a~]" (s:url "magazine:intel-desk")
+                               (and view (quri:url-encode view)) said)
+                       :code 303))
 
 (defun desk-action (action &key publishes)
   "Do ACTION, a function of the posted update's id, and send the desk back to
-the list it was posted from. With PUBLISHES, the static pages are written
-again: what the site shows has changed."
-  (cond ((not (intel:desk-enabled-p)) (not-found))
-        (t (let ((id (body-param "update")))
-             (when id
-               (funcall action id)
-               (when publishes
-                 (handler-case (publish-and-purge)
-                   (error (condition)
-                     (warn "Magazine publish failed: ~a" condition))))))
-           (s:redirect-response (format nil "~a~@[?view=~a~]" (s:url "magazine:intel-desk")
-                                        (body-param "view"))
-                                :code 303))))
+the list it was posted from. With PUBLISHES, what the site shows has changed."
+  (let ((id (body-param "update")))
+    (when id
+      (funcall action id)
+      (when publishes
+        (pub:publish-intel))))
+  (desk-redirect))
 
 (defun intel-fetch ()
-  "Fetch the watch list's releases and the new repositories into the queue.
-The static pages are written again: a fetch changes what the site shows of
-the followed projects' commits."
-  (cond ((not (intel:desk-enabled-p)) (not-found))
-        (t (handler-case (progn (intel:fetch-updates)
-                                (publish-and-purge))
-             (error (condition)
-               (warn "Intel fetch failed: ~a" condition)))
-           (s:redirect-response (s:url "magazine:intel-desk") :code 303))))
+  "Start a fetch, and send the desk, which asks for itself again until the
+fetch is done."
+  (intel:fetch-in-background #'pub:fetch-intel)
+  (desk-redirect))
 
 (defun intel-publish ()
   (desk-action (lambda (id) (intel:publish-update id (body-param "line"))) :publishes t))
@@ -197,11 +184,13 @@ the followed projects' commits."
 (defun intel-restore ()
   (desk-action #'intel:restore-update))
 
+;; The site shows the followed projects' commits, and how many are watched.
+
 (defun intel-follow ()
-  (desk-action #'intel:follow))
+  (desk-action #'intel:follow :publishes t))
 
 (defun intel-unfollow ()
-  (desk-action #'intel:unfollow))
+  (desk-action #'intel:unfollow :publishes t))
 
 (defun intel-seen ()
   (desk-action #'intel:mark-seen))
@@ -209,28 +198,39 @@ the followed projects' commits."
 (defun intel-hide ()
   (desk-action #'intel:hide-active))
 
+(defun intel-add-source ()
+  "Watch the posted project or blog, and say on the desk whether it was added."
+  (let ((result (if (equal (body-param "kind") "blog")
+                    (intel:add-blog (body-param "url") :name (body-param "name"))
+                    (intel:add-project (body-param "url") :name (body-param "name")
+                                                          :followed (and (body-param "followed") t)))))
+    (when (eq result :added)
+      (pub:publish-intel))
+    (desk-redirect :view "sources" :said (string-downcase result))))
+
+(defun intel-remove-source ()
+  (desk-action (if (equal (body-param "kind") "blog") #'intel:remove-blog #'intel:remove-project)
+               :publishes t))
+
 ;;; Live (see irc.lisp): the channel's newest lines, for the lists that show
-;;; them to ask for again. Found while the listener runs, and on the desk.
+;;; them to ask for again. Found while the listener runs, and by staff, whose
+;;; desk asks for it either way.
 
 (defun intel-stream ()
   "The newest ?n lines the listener has heard, as list items."
-  (if (or (irc:running-p) (intel:desk-enabled-p))
+  (if (or (irc:running-p) (eq (s:check-guard '(:require :staff)) :allow))
       (let ((count (or (ignore-errors (parse-integer (or (query-param "n") ""))) 8)))
         (s:http-response (hhc:irc-lines-html (max 1 (min 300 count)))
                          :headers '(:cache-control "no-store")))
       (not-found)))
 
-(defun irc-action (action)
-  (cond ((not (intel:desk-enabled-p)) (not-found))
-        (t (funcall action)
-           (s:redirect-response (format nil "~a?view=live" (s:url "magazine:intel-desk"))
-                                :code 303))))
-
 (defun intel-irc-start ()
-  (irc-action #'irc:start))
+  (irc:start)
+  (desk-redirect :view "live"))
 
 (defun intel-irc-stop ()
-  (irc-action #'irc:stop))
+  (irc:stop)
+  (desk-redirect :view "live"))
 
 (defun og-preview ()
   "Each article's social preview image, as the sites that show it will

@@ -25,6 +25,30 @@ Sessions last 14 days after the last request. =make install= and =make update= a
 
 Starting a new Shiso for the first time replaces the sessions table, so everyone signs in again.
 
+* INTEL
+
+Intel is in the site's database. Staff manage it at https://almightylisp.com/intel/desk: they review what was fetched, write the lines, and add or remove projects and blogs. =make install= and =make update= set up a systemd timer that runs =almightylisp intel-fetch= every six hours. A fetch only fills the queue. It publishes no updates. Check it with =systemctl list-timers almightylisp-intel.timer= and =journalctl -u almightylisp-intel=.
+
+GitHub's searches work without a token. To raise the rate limit, put =GITHUB_TOKEN=...= in =~/.config/almightylisp/intel.env=.
+
+** Moving from the files, once
+
+Intel used to be files in =content/intel/=. Bring them into the database with the new build, before =make update= starts it, so that the site never shows an empty Intel page. Three of the files were never committed. Copy them from the computer that ran the desk, or the queue, the dismissed updates and the commits already seen start out empty:
+#+begin_example
+# On that computer, in this directory. REPO is the clone on the server.
+scp content/intel/{inbox,following,active}.sexp SERVER:REPO/content/intel/
+
+# On the server, in REPO.
+make
+cd ~/.local/bin
+set -a; . /etc/systemd/system/almightylisp.env; . ~/.config/almightylisp/cdn.env; set +a
+REPO/almightylisp intel-import REPO/content/intel/
+cd REPO
+make update
+#+end_example
+
+An import leaves what the database already has as it is, so running it again is safe. In development, load the site and evaluate =(magazine/intel:import-intel "content/intel/")= once the server has started.
+
 * CLOUDFLARE & CADDY
 
 Make Cloudflare Origin Server certificates, then update the Caddyfile with their locations on the server after uploading.

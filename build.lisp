@@ -1,6 +1,6 @@
 (require :asdf)
 
-;; Limit `asdf's search for systems to this project's root.
+;; Limit ASDF's search for systems to this project's root.
 (asdf:initialize-source-registry
  `(:source-registry
    (:tree ,(uiop:getcwd))

@@ -1,0 +1,11 @@
+[Unit]
+Description=Almightylisp.com: fetch Intel's updates every six hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+# Run at the next boot if the machine was off at the time.
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

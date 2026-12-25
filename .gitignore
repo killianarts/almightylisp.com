@@ -10,7 +10,7 @@ vendored/*/.git
 dev-sources.lisp
 
 
-# Intel desk state, local to the machine that curates
+# Intel, from before the database: the desk's local files, for intel-import
 content/intel/inbox.sexp
 content/intel/following.sexp
 content/intel/active.sexp

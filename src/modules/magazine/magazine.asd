@@ -5,7 +5,7 @@ content/magazine/, served live and published as static pages."
   :license "MIT"
   :version "0.2"
   :depends-on (:shiso :book :quri :almighty-html :almighty-toki :almighty-press
-               :cl-ppcre :com.inuoe.jzon
+               :cl-ppcre :com.inuoe.jzon :mito :dbi
                :usocket :cl+ssl :bordeaux-threads :babel :md5)
   :pathname "."
   :serial t
@@ -34,5 +34,6 @@ content/magazine/, served live and published as static pages."
                (:file "publish")
                (:file "controllers")
                (:file "routes")
+               (:file "commands")
                (:file "sitemaps")
                (:file "magazine")))

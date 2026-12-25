@@ -57,6 +57,7 @@ used for another site.
 | =hypermedia/intel.lisp=       | Intel: the homepage band, the Intel page, and the desk             |
 | =hypermedia/og-preview.lisp=  | =/og-preview=: the preview images as the social sites show them    |
 | =font-metrics.lisp=           | How wide a line of text is, read from a font file                  |
+| =commands.lisp=               | The =intel-fetch= and =intel-import= commands                     |
 | =og-image.lisp=               | Each article's social preview image: its layout, SVG and PNG       |
 | =og-fonts/=                   | The fonts the preview images are drawn with, and =fonts.conf=      |
 | =publish.lisp=                | Writing every page to =static/magazine/published/=                 |
@@ -377,14 +378,19 @@ tag of a watched project, a new repository, or a post on a watched blog. Nothing
 automatically. Updates are fetched into an inbox, and a person writes one
 line for each update worth passing on.
 
-| File                          | What it is                                                   |
-|-------------------------------+--------------------------------------------------------------|
-| =content/intel/watch.txt=     | The projects to watch: a repository URL a line, then a name  |
-| =content/intel/blogs.txt=     | The blogs to watch: a feed's URL a line, then a name         |
-| =content/intel/updates.sexp=  | The published updates, a plist a line. The site reads this; commit it |
-| =content/intel/commits.sexp=  | Followed projects' commits this week: a count and the newest one's first line. Written by a fetch; commit it |
-| =content/intel/inbox.sexp=    | Everything fetched and its status. Local; git ignores it     |
-| =content/intel/following.sexp= | Followed projects' newest commits, and the last one seen. Local; git ignores it |
+It is all in the site's database:
+
+| Table          | What it holds                                                     |
+|----------------+-------------------------------------------------------------------|
+| =intel_source= | The projects and blogs to watch, which are followed, and the last commit seen |
+| =intel_update= | Every update fetched, and its status: new, published or dismissed  |
+| =intel_commit= | Followed projects' newest commits                                 |
+| =intel_active= | Repositories pushed to lately, and those hidden                   |
+| =intel_fetch=  | A row for each fetch: when, how many it added, what went wrong    |
+
+=content/intel/= has the files this was kept in before. =almightylisp
+intel-import DIRECTORY= brings them in (see the site's README), and nothing
+else reads them.
 
 | Address                  | What's there                                                      |
 |--------------------------+-------------------------------------------------------------------|
@@ -392,36 +398,38 @@ line for each update worth passing on.
 | =/intel=                 | Every published update by day; =?kind=release= or =?kind=new= keeps one kind |
 | =/intel/desk=            | The desk: the queue, what's published, what's dismissed           |
 
-*The desk* answers only where =:magazine/desk-enabled= is true: in
-development by default; anywhere else with =INTEL_DESK=true=, or
-=(setf (shiso:setting :magazine/desk-enabled) t)= in the REPL. Anywhere
-else its addresses are not found, so the public site never serves it. Fetch now runs =curl= against each watched project's feed (GitHub,
-GitLab, Codeberg or another Gitea or Forgejo host; any other URL is taken to
-be a feed), against each blog's feed, and against GitHub's search for
-repositories created in the last two weeks. =:magazine/github-token=
-(=GITHUB_TOKEN=, a secret: set it in the environment or =.env=), when set,
-is sent with the search only.
-Publishing, changing a line and unpublishing write =updates.sexp= and the
-static pages again; deploy them as you would an article.
+*The desk* is for staff: every address under =/intel/desk= asks for a staff
+login, in development too (=almightylisp createsuperuser= makes an account).
+Its Sources list adds and removes projects and blogs. Fetch now runs =curl=
+against each watched project's feed (GitHub, GitLab, Codeberg or another
+Gitea or Forgejo host; any other URL is taken to be a feed), against each
+blog's feed, and against GitHub's search for repositories created in the last
+two weeks. It runs in a thread of its own, and the desk asks for itself again
+until it is done. =:magazine/github-token= (=GITHUB_TOKEN=, a secret: set it
+in the environment or =.env=), when set, is sent with the search only.
 
-*Following.* A project whose line in =watch.txt= starts with =*= is
-followed; so is one whose card had Follow the project pressed, which writes
-the =*= (and adds the line, for a repository the list didn't have). A
+=almightylisp intel-fetch= does the same from the command line. On the server
+a systemd timer runs it every six hours. Two fetches at once add nothing twice.
+
+Publishing, changing a line, unpublishing and changing the sources show on
+the site at once. They write the static pages again, and purge the =intel=
+cache tag, which =/= and =/intel= carry.
+
+*Following.* Follow in Sources, or Follow the project on a card, follows a
+project, and adds a repository the watch list didn't have. A
 followed project's updates come first in the queue, marked Following. A
 fetch also asks for its newest commits (on GitHub; other hosts have no feed
 of them that is read here), and the desk's Following list shows those that
 are new since Mark as seen was last pressed. The first fetch of a project
 takes its newest commit as seen. Nobody writes a line for a commit; what
 the site shows of them, in the band's Commits block, is each followed
-project's count for the week and its newest commit's first line, which a
-fetch writes to =commits.sexp=.
+project's count for the week and its newest commit's first line.
 
 *Active elsewhere.* A fetch also asks GitHub which Common Lisp repositories
 with twenty stars or more were pushed to in the last week, so an established
 project nobody listed is still noticed. The desk's Active elsewhere list
-shows those the watch list doesn't have: Follow the project adds one to
-=watch.txt=, followed; Hide stops it being offered again. They are kept in
-=content/intel/active.sexp=, local as the inbox is.
+shows those the watch list doesn't have: Follow the project adds one to the
+watch list, followed; Hide stops it being offered again.
 
 *Live.* =irc.lisp= is a listener on IRC: a thread that joins =#commonlisp=
 on Libera Chat as =almighty-lisp-bot= and keeps the last 300 lines said

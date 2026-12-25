@@ -10,7 +10,7 @@
 ;;;                          commits; under them, the channel live
 ;;;   the page at /intel     every published update, by day, beside an index
 ;;;   the desk               where fetched updates are given a line and
-;;;                          published. Only on a machine that turns it on.
+;;;                          published, and the sources are kept. For staff.
 ;;;
 ;;; An update's link leaves the magazine, so htmx leaves these alone.
 
@@ -349,13 +349,15 @@ hears."
 (defparameter *desk-views* '(("queue" :new "To review")
                              ("following" nil "Following")
                              ("active" nil "Active elsewhere")
+                             ("sources" nil "Sources")
                              ("live" nil "Live")
                              ("published" :published "Published")
                              ("dismissed" :dismissed "Dismissed"))
   "Each list of the desk: its name in an address, the status of the updates
-in it, and its heading. Three have no status. Two list projects: the
+in it, and its heading. Four have no status. Two list projects: the
 followed ones (see render-following-card), and those pushed to lately that
-the watch list doesn't have (see render-active-card). Live is what the IRC
+the watch list doesn't have (see render-active-card). Sources is what is
+watched (see render-desk-sources). Live is what the IRC
 listener hears (see render-desk-live).")
 
 (defun update-followed-p (update followed)
@@ -371,7 +373,7 @@ listener hears (see render-desk-live).")
        (aside :class "cat-index" :id "desk-index" :aria-label "Desk"
          (div :class "cat-index-inner"
            (div
-             (p :class "cat-label" (joined "Desk" "This machine only"))
+             (p :class "cat-label" (joined "Desk" "Staff only"))
              (p :class "cat-count" (format nil "~d" (length queue)))
              (p :class "cat-label on" "To review"))
            (div :class "cat-group"
@@ -383,6 +385,8 @@ listener hears (see render-desk-live).")
                           (cond (status (two-digits (with-status status)))
                                 ((equal name "active")
                                  (two-digits (length (intel:active-projects))))
+                                ((equal name "sources")
+                                 (two-digits (+ (length watch) (length (intel:blog-list)))))
                                 ((equal name "live") (if (irc:running-p) "On" "Off"))
                                 ;; Following: those with something new.
                                 (t (two-digits (count-if (lambda (project) (getf project :fresh))
@@ -411,17 +415,31 @@ listener hears (see render-desk-live).")
                                        "Never"))
              (when fetched
                (render-catalogue-row "Brought in" (format nil "~d" (getf about :added 0))))
-             (form :method "post" :action (s:url "magazine:intel-fetch")
-               (render-form-token)
-               (button :class "desk-button paper" :type "submit" "Fetch now"))
+             (if (intel:fetching-p)
+                 (render-fetching view)
+                 (ah:</>
+                  (form :method "post" :action (s:url "magazine:intel-fetch")
+                    (render-form-token)
+                    (input :type "hidden" :name "view" :value view)
+                    (button :class "desk-button paper" :type "submit" "Fetch now"))))
              (p :class "desk-note"
-               "Projects are listed in content/intel/watch.txt and blogs in blogs.txt beside it. A fetch asks each one's host, and takes a moment."))
+               "A fetch asks each project's and blog's host, and takes a moment. The server also fetches by itself, every six hours."))
            (when (getf about :errors)
              (ah:</>
               (div :class "cat-group"
                 (p :class "cat-head" "Not reached")
                 (mapcar (lambda (text) (ah:</> (p :class "desk-note" text)))
                         (getf about :errors)))))))))))
+
+(defun render-fetching (view)
+  "In place of the Fetch now button while a fetch runs: asks for the desk
+again until it is done, and takes its list and its index."
+  (ah:</>
+   (p :class "desk-note" :role "status"
+     :hx-get (intel-desk-href view) :hx-trigger "every 3s"
+     :hx-target "#desk-list" :hx-select "#desk-list" :hx-select-oob "#desk-index"
+     :hx-swap "outerMorph show:none" :hx-push-url "false"
+     "Fetching. The lists change when it's done.")))
 
 ;; Shiso turns away a posted form that doesn't carry its session's token.
 (defun render-form-token ()
@@ -611,6 +629,109 @@ much of INBOX's queue is its."
          :target "_blank" :rel "noopener"
          "Open the commits  >>>")))))
 
+(defun render-desk-frame (title count content)
+  "One of the desk's lists: its heading, then CONTENT, a list of cards."
+  (ah:</>
+   ;; htmx posts a card's form, to the address of the button pressed,
+   ;; and follows the answer back to the desk. Of that page it takes
+   ;; this list, and changes the one here to match, so a line being
+   ;; typed in another card stays; and the index, for its counts. The
+   ;; rest of the page is left as it is, and where it is: a form htmx
+   ;; has boosted is otherwise scrolled to the top of what it changed.
+   (div :class "cat-list desk-list" :id "desk-list"
+     :|hx-target:inherited| "#desk-list" :|hx-select:inherited| "#desk-list"
+     :|hx-swap:inherited| "outerMorph show:none" :|hx-select-oob:inherited| "#desk-index"
+     :|hx-push-url:inherited| "false"
+     (h3 :class "arch-month-head desk-list-head"
+       (span title)
+       (span :class "arch-count" count))
+     content)))
+
+;;; Sources: the projects and blogs that are watched, to add to and take from.
+
+(defparameter *sources-said*
+  '(("added" . "Added. The next fetch asks it.")
+    ("known" . "That one is watched already.")
+    ("invalid" . "That isn't an address to watch. It starts with https:// and, for a project, names a repository."))
+  "What the desk says about a source just added, by the address's ?said.")
+
+(defun render-source-field (name label &key (type "text") required placeholder)
+  (ah:</>
+   (label :class "desk-line"
+     (span :class "desk-line-label" (span label))
+     (input :type type :name name :autocomplete "off"
+       :required required :placeholder placeholder))))
+
+(defun render-add-source (kind count title note url-label placeholder)
+  "The form that adds a project or a blog, KIND. COUNT, how many there are,
+is in its id: once one is added the form is another, and so comes back empty."
+  (ah:</>
+   (form :class "desk-card" :method "post" :action (s:url "magazine:intel-add-source")
+     :id (format nil "add-~a-~d" kind count)
+     (render-form-token)
+     (input :type "hidden" :name "kind" :value kind)
+     (div :class "desk-card-head" (span :class "intel-project" title))
+     (p :class "desk-quiet" note)
+     (render-source-field "url" url-label :type "url" :required t :placeholder placeholder)
+     (render-source-field "name" "Name (optional)")
+     (when (equal kind "project")
+       (ah:</>
+        (label :class "desk-check"
+          (input :type "checkbox" :name "followed" :value "yes")
+          "Follow its commits too")))
+     (div :class "desk-actions"
+       (button :class "desk-button primary" :type "submit" "Add")))))
+
+(defun render-source-row (kind key name url &key followed)
+  (ah:</>
+   (li
+     (form :class "desk-source-row" :method "post" :action (s:url "magazine:intel-remove-source")
+       :id (format nil "source-~a" (ppcre:regex-replace-all "[^A-Za-z0-9]+" key "-"))
+       (render-form-token)
+       (input :type "hidden" :name "kind" :value kind)
+       (input :type "hidden" :name "update" :value key)
+       (input :type "hidden" :name "view" :value "sources")
+       (span :class "intel-project" (or name "Several authors"))
+       (a :class "desk-source-url" :href url :target "_blank" :rel "noopener" url)
+       (when (equal kind "project")
+         (ah:</>
+          (button :class "desk-button quiet" :type "submit"
+            :formaction (s:url (if followed "magazine:intel-unfollow" "magazine:intel-follow"))
+            (if followed "Unfollow" "Follow"))))
+       (button :class "desk-button quiet" :type "submit" "Remove")))))
+
+(defun render-desk-sources (projects said)
+  (let ((blogs (intel:blog-list))
+        (said (cdr (assoc said *sources-said* :test #'equal))))
+    (render-desk-frame
+     "Sources"
+     (format nil "~d project~:p, ~d blog~:p" (length projects) (length blogs))
+     (list
+      (when said
+        (ah:</> (p :class "desk-said" :role "status" said)))
+      (render-add-source "project" (length projects) "Add a project"
+                         "Its releases, or its tags, are fetched. GitHub, GitLab, Codeberg and other Gitea or Forgejo hosts are understood. An address on any other host is taken to be a feed of releases."
+                         "Repository" "https://github.com/sbcl/sbcl")
+      (render-add-source "blog" (length blogs) "Add a blog"
+                         "A feed with no name is taken to gather several people's posts, as Planet Lisp's does, and each post is shown under its author."
+                         "Atom or RSS feed" "https://planet.lisp.org/rss20.xml")
+      (ah:</>
+       (div :class "desk-card"
+         (div :class "desk-card-head" (span :class "intel-project" "Projects"))
+         (ul :class "desk-commits"
+           (mapcar (lambda (project)
+                     (render-source-row "project" (getf project :key) (getf project :name)
+                                        (getf project :url) :followed (getf project :followed)))
+                   projects))))
+      (ah:</>
+       (div :class "desk-card"
+         (div :class "desk-card-head" (span :class "intel-project" "Blogs"))
+         (ul :class "desk-commits"
+           (mapcar (lambda (blog)
+                     (render-source-row "blog" (getf blog :feed) (getf blog :name)
+                                        (getf blog :feed)))
+                   blogs))))))))
+
 (defun render-desk-list (inbox view)
   "The updates of INBOX in VIEW, an entry of *DESK-VIEWS*, a card each: the
 followed projects' first. A view with no status lists projects: Following
@@ -629,40 +750,30 @@ the followed ones, Active elsewhere those pushed to lately."
                          (t (stable-sort (copy-list projects)
                                          (lambda (a b) (and a (not b)))
                                          :key (lambda (project) (and (getf project :fresh) t)))))))
-      (ah:</>
-       ;; htmx posts a card's form, to the address of the button pressed,
-       ;; and follows the answer back to the desk. Of that page it takes
-       ;; this list, and changes the one here to match, so a line being
-       ;; typed in another card stays; and the index, for its counts. The
-       ;; rest of the page is left as it is, and where it is: a form htmx
-       ;; has boosted is otherwise scrolled to the top of what it changed.
-       (div :class "cat-list desk-list" :id "desk-list"
-         :|hx-target:inherited| "#desk-list" :|hx-select:inherited| "#desk-list"
-         :|hx-swap:inherited| "outerMorph show:none" :|hx-select-oob:inherited| "#desk-index"
-         :|hx-push-url:inherited| "false"
-         (h3 :class "arch-month-head desk-list-head"
-           (span title)
-           (span :class "arch-count"
-             (if status
-                 (update-count-text (length listed))
-                 (format nil "~d project~:p" (length listed)))))
-         (cond (status
-                (mapcar (lambda (update) (render-desk-card update name followed)) listed))
-               (active (mapcar #'render-active-card listed))
-               (t (mapcar (lambda (project) (render-following-card project inbox)) listed)))
-         (unless listed
-           (ah:</>
-            (p :class "cat-none"
-              (cond ((equal name "queue") "Nothing to review. Fetch now looks for more.")
-                    (active
-                     "Nothing to offer. Fetch now asks which Common Lisp repositories were pushed to lately; those already on the watch list aren't listed.")
-                    ((null status)
-                     "No project is followed. Follow the project, on a card in the queue, follows one; so does a * before its line in content/intel/watch.txt.")
-                    (t "Nothing here."))))))))))
+      (render-desk-frame
+       title
+       (if status
+           (update-count-text (length listed))
+           (format nil "~d project~:p" (length listed)))
+       (cond (status
+              (or (mapcar (lambda (update) (render-desk-card update name followed)) listed)
+                  (render-desk-none (if (equal name "queue")
+                                        "Nothing to review. Fetch now looks for more."
+                                        "Nothing here."))))
+             (active
+              (or (mapcar #'render-active-card listed)
+                  (render-desk-none "Nothing to offer. A fetch asks which Common Lisp repositories were pushed to lately; those already on the watch list aren't listed.")))
+             (t
+              (or (mapcar (lambda (project) (render-following-card project inbox)) listed)
+                  (render-desk-none "No project is followed. Follow the project, on a card in the queue, follows one; so does Follow in Sources."))))))))
 
-(defun page-intel-desk (inbox about watch &key view)
+(defun render-desk-none (text)
+  (ah:</> (p :class "cat-none" text)))
+
+(defun page-intel-desk (inbox about watch &key view said)
   "The desk: INBOX's updates in VIEW, a name of *DESK-VIEWS*. ABOUT is the
-last fetch, WATCH the watch list."
+last fetch, WATCH the watch list. SAID is what became of a source just added,
+a name in *SOURCES-SAID*."
   (let ((view (desk-view view))
         (*marked-bands* 0))
     (ah:render-to-string
@@ -677,6 +788,6 @@ last fetch, WATCH the watch list."
           :side (list (joined "Desk" (third view)) (joined "Intel" "Not published"))
           (div :class "catalogue"
             (render-desk-index inbox about watch (first view))
-            (if (equal (first view) "live")
-                (render-desk-live)
-                (render-desk-list inbox view)))))))))
+            (cond ((equal (first view) "live") (render-desk-live))
+                  ((equal (first view) "sources") (render-desk-sources watch said))
+                  (t (render-desk-list inbox view))))))))))

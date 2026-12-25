@@ -5908,6 +5908,46 @@
         color: var(--muted);
     }
 
+    /* Sources: a watched project or blog a row, its address, what to do. */
+    .mag .desk-source-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8) var(--space-12);
+        margin: 0;
+        padding-block: var(--space-8);
+        border-bottom: var(--rule) solid var(--paper);
+    }
+
+    .mag a.desk-source-url {
+        flex: 1 1 0;
+        min-width: 12em;
+        font-family: var(--mohave);
+        font-size: var(--text-15);
+        color: var(--muted);
+        overflow-wrap: anywhere;
+
+        &:hover { text-decoration: underline; }
+    }
+
+    .desk-check {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        font-family: var(--mohave);
+        font-size: var(--text-15);
+    }
+
+    .desk-said {
+        margin: 0;
+        padding-block: var(--space-12);
+        padding-inline: var(--pad);
+        background: var(--ink);
+        color: var(--sheet);
+        font-family: var(--mohave);
+        font-size: var(--text-15);
+    }
+
     /* A followed project's commits: a date, the message, who wrote it. */
     .desk-commits {
         margin: 0;

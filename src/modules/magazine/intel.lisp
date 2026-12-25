@@ -1,57 +1,57 @@
 (defpackage #:magazine/intel
   (:use #:cl)
-  (:local-nicknames (#:jzon #:com.inuoe.jzon))
+  (:local-nicknames (#:jzon #:com.inuoe.jzon)
+                    (#:bt #:bordeaux-threads))
   (:export
    ;; What the site shows
-   #:published-updates #:update-date #:watch-list #:blog-list #:published-commits
+   #:published-updates #:update-date #:watch-list #:watch-count #:blog-list
+   #:published-commits
    ;; The desk
-   #:desk-enabled-p #:*line-limit*
-   #:inbox #:fetch-updates
+   #:*line-limit*
+   #:inbox #:last-fetch #:fetch-updates #:fetch-in-background #:fetching-p
    #:publish-update #:unpublish-update #:dismiss-update #:restore-update
+   ;; Sources
+   #:add-project #:add-blog #:remove-project #:remove-blog
    ;; Following
    #:followed-projects #:update-key #:follow #:unfollow #:mark-seen
    ;; Active elsewhere
    #:active-projects #:hide-active
-   ;; Places
-   #:intel-directory #:watch-file #:blogs-file #:updates-file #:inbox-file
-   #:following-file #:active-file #:commits-file))
+   ;; From the files Intel used to be kept in
+   #:import-intel))
 
 (in-package #:magazine/intel)
 
 ;;;; Intel: short updates about activity in Common Lisp projects.
 ;;;
-;;; Four files in content/intel/:
+;;; Everything is in the site's database (see "The tables"):
 ;;;
-;;;   watch.txt      the projects to watch, one repository URL a line,
-;;;                  optionally followed by the name to show it under
-;;;   blogs.txt      the blogs to watch, one feed's URL a line, optionally
-;;;                  followed by the name to show its posts under
-;;;   updates.sexp   the published updates, one plist a line. This is the
-;;;                  file the site reads, and the one to commit.
-;;;   inbox.sexp     everything fetched, with what was done about it: new,
-;;;                  published or dismissed. Local to the machine the desk
-;;;                  runs on; git ignores it.
+;;;   intel_source   the projects and the blogs to watch
+;;;   intel_update   everything fetched, with what was done about it: new,
+;;;                  published or dismissed. The site shows the published.
+;;;   intel_commit   the followed projects' newest commits
+;;;   intel_active   repositories pushed to lately that may be worth watching
+;;;   intel_fetch    a row for each fetch: when, how many it added, and what
+;;;                  went wrong
 ;;;
-;;; A project whose line in watch.txt starts with * is followed: the desk
-;;; puts its updates first, and a fetch also asks for its newest commits,
-;;; so the desk can say which are new since they were last looked at. Those
-;;; are kept, with the last one seen, in following.sexp, local as the inbox
-;;; is. Commits are not updates: nobody writes a line for them. What the
-;;; site shows of them is a count: commits.sexp has, for each followed
-;;; project, how many commits the week brought and the newest one's first
-;;; line. A fetch writes it, and it is committed as updates.sexp is.
+;;; Staff change them on the desk, at /intel/desk. `almightylisp intel-fetch`
+;;; fetches from the command line, and a systemd timer runs it on the server.
+;;;
+;;; Projects can be followed: the desk puts a followed project's updates
+;;; first, and a fetch also asks for its newest commits, so the desk can say
+;;; which are new since they were last looked at. Commits are not updates:
+;;; nobody writes a line for them. What the site shows of them is a count for
+;;; the week and the newest one's first line.
 ;;;
 ;;; A fetch also asks GitHub which Common Lisp repositories have been pushed
-;;; to lately, so that an established project nobody listed is still
-;;; noticed. Those the watch list doesn't have are kept in active.sexp, local
-;;; too, for the desk to offer: each can be followed, or hidden for good.
+;;; to lately, so that an established project nobody listed is still noticed.
+;;; The desk offers those the watch list doesn't have: each can be followed,
+;;; or hidden for good.
 ;;;
 ;;; Three kinds of update are fetched: a release or tag of a watched project,
 ;;; from its host's feed; a new Common Lisp repository, from GitHub's search;
 ;;; and a post on a watched blog, from its feed. Nothing is published by
-;;; fetching. The desk (hypermedia/intel.lisp)
-;;; lists what came in, and a person writes a line for each update worth
-;;; passing on.
+;;; fetching. The desk (hypermedia/intel.lisp) lists what came in, and a
+;;; person writes a line for each update worth passing on.
 ;;;
 ;;; An update is a plist:
 ;;;
@@ -102,62 +102,92 @@ many as GitHub gives in one answer.")
 (defparameter *commits-kept* 20
   "The newest commits kept for each followed project.")
 
-(shiso:define-setting :magazine/desk-enabled shiso:boolean-setting
-  "Whether the Intel desk answers on this machine: anywhere else its
-addresses are not found, so the public site never serves it."
-  :environment "INTEL_DESK"
-  :default (shiso:per-environment :development t :otherwise nil))
-
 (shiso:define-setting :magazine/github-token shiso:string-setting
-  "Sent with the desk's GitHub searches, for a higher rate limit."
+  "Sent with a fetch's GitHub searches, for a higher rate limit."
   :environment "GITHUB_TOKEN"
   :secret t)
 
-(defun desk-enabled-p ()
-  "True on a machine the desk is for (:magazine/desk-enabled)."
-  (shiso:setting :magazine/desk-enabled))
+;;; The tables. SHISO:START makes them. They hold dates as YYYY-MM-DD, which
+;;; sorts as text, and an update's kind and status as lowercase names.
 
-;;; Places
+(shiso:define-model intel-source
+    ((kind :field-type :text)           ; "project" or "blog"
+     ;; What tells one from another: a project's github.com/sbcl/sbcl, a
+     ;; blog's feed.
+     (source-key :field-type :text)
+     (url :field-type :text)
+     (name :field-type (or :text :null))
+     (followed :field-type :integer :default 0)
+     ;; The hash of the last commit looked at; NULL until a fetch has asked.
+     (seen :field-type (or :text :null)))
+  (:table-name "intel_source")
+  (:record-timestamps nil)
+  (:unique-keys (kind source-key)))
 
-(defun project-root ()
-  (or (ignore-errors (asdf:system-source-directory "almightylisp"))
-      (uiop:getcwd)))
+(shiso:define-model intel-update
+    ((update-id :field-type :text)
+     (kind :field-type :text)
+     (project :field-type :text)
+     (host :field-type :text)
+     (url :field-type :text)
+     (version :field-type (or :text :null))
+     (update-date :field-type :text)
+     (line :field-type :text)
+     (status :field-type :text)
+     (source :field-type (or :text :null))
+     (stars :field-type (or :integer :null))
+     ;; A universal time: of one day's updates, the last published is first.
+     (published-at :field-type (or :integer :null)))
+  (:table-name "intel_update")
+  (:record-timestamps nil)
+  (:unique-keys update-id)
+  (:keys (status update-date)))
 
-(defun intel-directory ()
-  (merge-pathnames "content/intel/" (project-root)))
+(shiso:define-model intel-commit
+    ((source-key :field-type :text)
+     (place :field-type :integer)       ; 0 is the newest
+     (commit-id :field-type :text)
+     (title :field-type :text)
+     (commit-date :field-type :text)
+     (author :field-type :text)
+     (url :field-type :text))
+  (:table-name "intel_commit")
+  (:record-timestamps nil)
+  (:unique-keys (source-key place)))
 
-(defun watch-file () (merge-pathnames "watch.txt" (intel-directory)))
-(defun blogs-file () (merge-pathnames "blogs.txt" (intel-directory)))
-(defun active-file () (merge-pathnames "active.sexp" (intel-directory)))
-(defun commits-file () (merge-pathnames "commits.sexp" (intel-directory)))
-(defun following-file () (merge-pathnames "following.sexp" (intel-directory)))
-(defun updates-file () (merge-pathnames "updates.sexp" (intel-directory)))
-(defun inbox-file () (merge-pathnames "inbox.sexp" (intel-directory)))
+(shiso:define-model intel-active
+    ((source-key :field-type :text)
+     (name :field-type :text)
+     (host :field-type :text)
+     (url :field-type :text)
+     (description :field-type :text)
+     (pushed :field-type :text)
+     (stars :field-type :integer)
+     (hidden :field-type :integer :default 0))
+  (:table-name "intel_active")
+  (:record-timestamps nil)
+  (:unique-keys source-key))
 
-;;; Reading and writing plists, one a line
+(shiso:define-model intel-fetch
+    ((fetched :field-type :integer)     ; a universal time
+     (added :field-type :integer)
+     (problems :field-type :text))      ; one a line
+  (:table-name "intel_fetch")
+  (:record-timestamps nil))
 
-(defun read-forms (file)
-  (when (probe-file file)
-    (with-open-file (in file :external-format :utf-8)
-      (with-standard-io-syntax
-        (let ((*read-eval* nil))
-          (loop for form = (read in nil in)
-                until (eq form in)
-                collect form))))))
+(defun rows (sql &rest binds)
+  "The rows SQL selects, each a plist: update_id is :UPDATE-ID."
+  (mito:retrieve-by-sql sql :binds binds))
 
-(defun write-forms (file forms heading)
-  (ensure-directories-exist file)
-  (with-open-file (out file :direction :output :if-exists :supersede :external-format :utf-8)
-    (format out ";;;; ~a~%" heading)
-    (with-standard-io-syntax
-      ;; Not readably: that writes a string with its element type, as an array.
-      (let ((*print-pretty* nil)
-            (*print-readably* nil))
-        (dolist (form forms)
-          (prin1 form out)
-          (terpri out))))))
+(defun change (sql &rest binds)
+  "Run SQL, which changes one table. Returns how many rows it changed."
+  (dbi:do-sql mito:*connection* sql binds))
 
-;;; Dates are written YYYY-MM-DD, which sorts as text.
+;; SQLite can't make a transaction that began by reading into one that writes
+;; when another process has written in between, and doesn't wait: it fails. So
+;; the first statement in each of these is a write, which does wait.
+(defmacro in-transaction (&body body)
+  `(dbi:with-transaction mito:*connection* ,@body))
 
 (defun iso-date (universal-time)
   (multiple-value-bind (second minute hour day month year) (decode-universal-time universal-time 0)
@@ -171,10 +201,7 @@ addresses are not found, so the public site never serves it."
   "UPDATE's date, as almighty-press formats one."
   (press:parse-date (getf update :date)))
 
-(defun newest-first (updates)
-  (stable-sort (copy-list updates) #'string> :key (lambda (update) (getf update :date))))
-
-;;; The watch list
+;;; The sources: the projects and the blogs watched
 
 (defun feed-url (host url)
   "Where HOST lists the releases or tags of the repository at URL. A URL on a
@@ -185,82 +212,138 @@ host that isn't known is taken to be a feed already."
          (format nil "~a/tags.atom" url))
         (t url)))
 
-(defun parse-watch-line (line)
-  "The project LINE names, or NIL: a URL, then optionally a name. A * before
-the URL marks the project as followed. A line that starts with ; or # is a
-comment."
-  (let* ((words (remove "" (uiop:split-string (string-trim '(#\Space #\Tab #\Return) line)
-                                              :separator '(#\Space #\Tab))
-                        :test #'string=))
-         (followed (and words (char= (char (first words) 0) #\*)))
-         (words (if followed
-                    (remove "" (cons (string-left-trim "*" (first words)) (rest words))
-                            :test #'string=)
-                    words)))
-    (when (and words (not (find (char (first words) 0) ";#")))
-      (ppcre:register-groups-bind (host path) ("^https?://([^/]+)/(.*?)/?$" (first words))
-        (let ((url (string-right-trim "/" (first words))))
-          (list :url url
-                :host host
-                :key (format nil "~a/~a" host path)
-                :name (if (rest words)
-                          (format nil "~{~a~^ ~}" (rest words))
-                          (subseq path (1+ (or (position #\/ path :from-end t) -1))))
-                :feed (feed-url host url)
-                :followed followed))))))
+(defun project-key (url)
+  "What names the project at URL, github.com/sbcl/sbcl, or NIL when URL
+isn't a repository's address."
+  (ppcre:register-groups-bind (host path) ("^https?://([^/\\s]+)/(\\S+)$" url)
+    (format nil "~a/~a" host path)))
+
+(defun make-project (url &key name followed)
+  "The project at URL as a plist. With no NAME, it has its repository's."
+  (let ((key (project-key url)))
+    (list :url url
+          :host (subseq key 0 (position #\/ key))
+          :key key
+          :name (or name (subseq key (1+ (position #\/ key :from-end t))))
+          :feed (feed-url (subseq key 0 (position #\/ key)) url)
+          :followed followed)))
 
 (defun watch-list ()
-  "The projects in watch.txt, in the file's order."
-  (let ((file (watch-file)))
-    (when (probe-file file)
-      (remove nil (mapcar #'parse-watch-line (uiop:read-file-lines file :external-format :utf-8))))))
+  "The watched projects, in the order they were added."
+  (loop for row in (rows "SELECT url, name, followed FROM intel_source WHERE kind = 'project' ORDER BY id")
+        collect (make-project (getf row :url) :name (getf row :name)
+                                              :followed (eql 1 (getf row :followed)))))
+
+(defun watch-count ()
+  "How many projects are watched."
+  (getf (first (rows "SELECT count(*) AS n FROM intel_source WHERE kind = 'project'")) :n))
 
 (defun blog-list ()
-  "The blogs in blogs.txt, in the file's order. A line is read as one of
-watch.txt is, but its URL is the blog's feed as it stands, and a blog with no
-name written has none: its posts are named by their own titles (see
-ENTRY-POST)."
-  (let ((file (blogs-file)))
-    (when (probe-file file)
-      (loop for line in (uiop:read-file-lines file :external-format :utf-8)
-            for blog = (parse-watch-line line)
-            when blog
-              collect (list :feed (getf blog :url)
-                            :host (getf blog :host)
-                            :name (when (find-if (lambda (c) (find c '(#\Space #\Tab)))
-                                                 (string-trim '(#\Space #\Tab #\Return) line))
-                                    (getf blog :name)))))))
+  "The watched blogs, in the order they were added. A blog with no name
+gathers other people's posts (see ENTRY-POST)."
+  (loop for row in (rows "SELECT url, name FROM intel_source WHERE kind = 'blog' ORDER BY id")
+        for url = (getf row :url)
+        collect (list :feed url
+                      :host (ppcre:register-groups-bind (host) ("^https?://([^/]+)" url) host)
+                      :name (getf row :name))))
 
-;;; What the site shows
+(defun trimmed (text)
+  (string-trim '(#\Space #\Tab #\Newline #\Return) (or text "")))
 
-(defvar *published* nil
-  "The published updates as last read, after the file's write date.")
+(defun add-source (kind key url name followed)
+  "Watch a source that isn't watched yet. Returns :ADDED or :KNOWN."
+  (if (plusp (change "INSERT INTO intel_source (kind, source_key, url, name, followed)
+SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS
+ (SELECT 1 FROM intel_source WHERE kind = ? AND lower(source_key) = lower(?))"
+                     kind key url (when (plusp (length name)) name) (if followed 1 0)
+                     kind key))
+      :added
+      :known))
+
+(defun add-project (url &key name followed)
+  "Watch the project at URL, shown under NAME or its repository's own name.
+Returns :ADDED, :KNOWN when it is watched already, or :INVALID when URL isn't
+a repository's address."
+  (let* ((url (ppcre:regex-replace "(\\.git)?/*$" (trimmed url) ""))
+         (key (project-key url)))
+    (if key
+        (add-source "project" key url (trimmed name) followed)
+        :invalid)))
+
+(defun add-blog (url &key name)
+  "Watch the blog whose Atom or RSS feed is at URL. Returns what ADD-PROJECT
+does."
+  (let ((url (trimmed url)))
+    (if (ppcre:scan "^https?://[^/\\s]+(/\\S*)?$" url)
+        (add-source "blog" url url (trimmed name) nil)
+        :invalid)))
+
+(defun remove-project (key)
+  "Stop watching the project KEY names. Its updates stay."
+  (in-transaction
+    (change "DELETE FROM intel_commit WHERE lower(source_key) = lower(?)" key)
+    (change "DELETE FROM intel_source WHERE kind = 'project' AND lower(source_key) = lower(?)" key)))
+
+(defun remove-blog (feed)
+  "Stop watching the blog whose feed is FEED. Its posts stay."
+  (change "DELETE FROM intel_source WHERE kind = 'blog' AND source_key = ?" feed))
+
+;;; The updates
+
+(defun name-keyword (name)
+  (intern (string-upcase name) :keyword))
+
+(defun row-update (row)
+  "ROW of intel_update as what the site prints of it."
+  (list :id (getf row :update-id)
+        :kind (name-keyword (getf row :kind))
+        :project (getf row :project)
+        :host (getf row :host)
+        :url (getf row :url)
+        :version (getf row :version)
+        :date (getf row :update-date)
+        :line (getf row :line)))
 
 (defun published-updates ()
-  "The published updates, newest first. Read again when the file changes."
-  (let* ((file (updates-file))
-         (stamp (and (probe-file file) (file-write-date file))))
-    (unless (and *published* (eql (car *published*) stamp))
-      (setf *published* (cons stamp (newest-first (read-forms file)))))
-    (cdr *published*)))
-
-(defun write-published (updates)
-  (write-forms (updates-file) (newest-first updates)
-               "Intel's published updates, one a line. Written by the desk at /intel/desk.")
-  (setf *published* nil))
-
-;;; The inbox: a line about the last fetch, then the updates.
+  "The published updates, newest first."
+  (mapcar #'row-update
+          (rows "SELECT update_id, kind, project, host, url, version, update_date, line
+FROM intel_update WHERE status = 'published'
+ORDER BY update_date DESC, published_at DESC, id DESC")))
 
 (defun inbox ()
-  "The inbox's updates, newest first, and a plist about the last fetch:
-:fetched, a universal time, :added, and :errors, a list of text."
-  (let ((forms (read-forms (inbox-file))))
-    (values (newest-first (remove-if-not (lambda (form) (getf form :id)) forms))
-            (find-if (lambda (form) (getf form :fetched)) forms))))
+  "Every update, newest first, with its :status, :source and :stars."
+  (loop for row in (rows "SELECT * FROM intel_update ORDER BY update_date DESC, id DESC")
+        collect (append (row-update row)
+                        (list :status (name-keyword (getf row :status))
+                              :source (getf row :source)
+                              :stars (getf row :stars)))))
 
-(defun write-inbox (updates about)
-  (write-forms (inbox-file) (cons (or about (list :fetched nil)) (newest-first updates))
-               "Intel's inbox: everything fetched, and what was done about it. Local; not committed."))
+(defun last-fetch ()
+  "The last fetch, a plist: :fetched, a universal time, :added, and :errors,
+a list of text. NIL before the first."
+  (let ((row (first (rows "SELECT fetched, added, problems FROM intel_fetch ORDER BY id DESC LIMIT 1"))))
+    (when row
+      (list :fetched (getf row :fetched)
+            :added (getf row :added)
+            :errors (remove "" (uiop:split-string (getf row :problems) :separator '(#\Newline))
+                            :test #'string=)))))
+
+(defun add-update (update &key published-at)
+  "Keep UPDATE unless one of the same :id is kept already. Returns true when
+it is added."
+  (plusp (change "INSERT OR IGNORE INTO intel_update
+(update_id, kind, project, host, url, version, update_date, line, status, source, stars, published_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                 (getf update :id)
+                 (string-downcase (getf update :kind))
+                 (getf update :project) (getf update :host) (getf update :url)
+                 (getf update :version)
+                 (getf update :date)
+                 (or (getf update :line) "")
+                 (string-downcase (getf update :status))
+                 (getf update :source) (getf update :stars)
+                 published-at)))
 
 ;;; Fetching. curl does it: one run for every feed, another for GitHub's search.
 
@@ -496,25 +579,24 @@ search for new repositories', and the search for active ones'."
                             (list (format nil "Authorization: Bearer ~a" token)))))
     (values feeds search active)))
 
-(defun fetch-updates ()
-  "Fetch the watch list's releases, the blogs' posts and the new repositories,
-and add those the inbox hasn't seen as new; and the followed projects'
-newest commits (see RECORD-COMMITS). Returns how many updates were added and
-a list of what went wrong, as text."
+(defun fetch-everything ()
+  "Ask every source, and GitHub's two searches. Returns the updates found,
+the followed projects' commits, a list of (key . commits), the active
+repositories, and what went wrong, a list of text. The database is only read,
+and before the first download, so nothing waits for a fetch."
   (let* ((projects (watch-list))
          (blogs (blog-list))
          (followed (commit-sources projects))
-         (commits nil)
+         (sources (append projects blogs followed))
          (directory (uiop:ensure-directory-pathname
-                     (merge-pathnames (format nil "intel-~d/" (get-universal-time))
+                     (merge-pathnames (format nil "intel-~d-~36r/" (get-universal-time)
+                                              (random (expt 36 6) (make-random-state t)))
                                       (uiop:temporary-directory))))
-         (found nil)
-         (errors nil))
+         (found nil) (commits nil) (active nil) (errors nil))
     (ensure-directories-exist directory)
     (unwind-protect
-         (multiple-value-bind (feeds search active)
-             (download-everything (append projects blogs followed) directory)
-           (loop for source in (append projects blogs followed)
+         (multiple-value-bind (feeds search active-file) (download-everything sources directory)
+           (loop for source in sources
                  for file in feeds
                  do (multiple-value-bind (found-here feed)
                         (cond ((member source blogs) (blog-posts source (file-text file)))
@@ -532,22 +614,74 @@ a list of what went wrong, as text."
              (if answered
                  (setf found (append found updates))
                  (push "GitHub's search for new repositories gave no answer." errors)))
-           (multiple-value-bind (repositories answered) (active-repositories (file-text active))
+           (multiple-value-bind (repositories answered) (active-repositories (file-text active-file))
              (if answered
-                 (record-active repositories)
+                 (setf active repositories)
                  (push "GitHub's search for active repositories gave no answer." errors))))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))
-    (let* ((known (inbox))
-           (seen (append (mapcar (lambda (update) (getf update :id)) known)
-                         (mapcar (lambda (update) (getf update :id)) (published-updates))))
-           (added (remove-if (lambda (update) (member (getf update :id) seen :test #'string=))
-                             (remove-duplicates found :key (lambda (update) (getf update :id))
-                                                      :test #'string= :from-end t)))
-           (errors (nreverse errors)))
-      (record-commits commits)
-      (write-inbox (append added known)
-                   (list :fetched (get-universal-time) :added (length added) :errors errors))
-      (values (length added) errors))))
+    (values found commits active (nreverse errors))))
+
+(defun record-fetch (added errors)
+  (change "INSERT INTO intel_fetch (fetched, added, problems) VALUES (?, ?, ?)"
+          (get-universal-time) added (format nil "~{~a~^~%~}" errors)))
+
+(defun fetch-updates ()
+  "Fetch the watched projects' releases, the blogs' posts and the new
+repositories, and add those not seen before to the queue; and the followed
+projects' newest commits. Returns how many updates were added and a list of
+what went wrong, as text. Two fetches at once add nothing twice."
+  (multiple-value-bind (found commits active errors) (fetch-everything)
+    (in-transaction
+      (let ((added (count-if #'add-update found)))
+        (loop for (key . newest) in commits
+              do (record-commits key newest))
+        (when active
+          (record-active active))
+        (record-fetch added errors)
+        (values added errors)))))
+
+;;; The desk's Fetch now. A fetch takes as long as the slowest host, and the
+;;; server answers every visitor from one thread, so it has a thread of its
+;;; own; and a connection of its own, as a transaction on the server's would
+;;; take in what other requests write meanwhile.
+
+(defvar *fetch-lock* (bt:make-lock "intel fetch"))
+(defvar *fetch-thread* nil)
+
+(defun fetching-p ()
+  "True while a fetch started by FETCH-IN-BACKGROUND runs."
+  (and *fetch-thread* (bt:thread-alive-p *fetch-thread*)))
+
+(defun call-with-own-connection (function)
+  (let ((mito:*connection* (dbi:connect :sqlite3
+                                        :database-name (shiso:setting :database/name))))
+    (unwind-protect
+         (progn
+           (dolist (pragma (shiso:setting :database/sqlite-pragmas))
+             (mito:execute-sql (format nil "PRAGMA ~a" pragma)))
+           (funcall function))
+      (dbi:disconnect mito:*connection*))))
+
+(defun fetch-in-background (function)
+  "Call FUNCTION, which fetches, in a thread with a connection of its own,
+unless one is running. An error is kept as what went wrong with the fetch.
+Returns true when it was started."
+  (bt:with-lock-held (*fetch-lock*)
+    (unless (fetching-p)
+      (setf *fetch-thread*
+            (bt:make-thread
+             (lambda ()
+               (handler-case
+                   (call-with-own-connection
+                    (lambda ()
+                      (handler-case (funcall function)
+                        (error (condition)
+                          (record-fetch 0 (list (remove #\Newline
+                                                        (format nil "The fetch failed: ~a" condition))))))))
+                 (error (condition)
+                   (warn "Intel fetch failed: ~a" condition))))
+             :name "intel fetch"))
+      t)))
 
 ;;; Following. A followed project's commits come from its host's feed of
 ;;; them; GitHub is the one host whose feed of commits is known here.
@@ -586,61 +720,42 @@ second value is true when XML is a feed at all."
                 (subseq commits 0 (min *commits-kept* (length commits)))))
             (and feed t))))
 
-(defun following ()
-  "What is kept about followed projects: a plist each, with the project's
-:key, its newest :commits and :seen, the hash of the last one looked at."
-  (read-forms (following-file)))
-
-(defun write-following (entries)
-  (write-forms (following-file) entries
-               "Intel's followed projects: their newest commits, and the last one seen. Local; not committed."))
-
-(defun record-commits (fetched)
-  "Keep FETCHED, a list of (key . commits) from a fetch. A project fetched
-for the first time has nothing new: its newest commit is taken as seen."
-  (when fetched
-    (let ((entries (following)))
-      (loop for (key . commits) in fetched
-            for entry = (find key entries :key (lambda (entry) (getf entry :key))
-                                          :test #'string-equal)
-            when commits
-              do (setf entries
-                       (cons (list :key key
-                                   :seen (or (getf entry :seen) (getf (first commits) :id))
-                                   :commits commits)
-                             (remove entry entries))))
-      (write-following entries)))
-  (write-commit-summary))
-
-(defun write-commit-summary ()
-  "Write commits.sexp, what the site shows of the followed projects' commits:
-a plist for each project the last week brought any, the newest first. Its
-:count is how many of the commits kept are the week's, and :more is true
-when every one kept is, so that there may be more; :date and :line are the
-newest one's."
-  (let ((since (days-ago 7)))
-    (write-forms
-     (commits-file)
-     (stable-sort
-      (loop for project in (followed-projects)
-            for commits = (getf project :commits)
-            for week = (remove-if (lambda (commit) (string< (getf commit :date) since)) commits)
-            when week
-              collect (list :key (getf project :key)
-                            :project (getf project :name)
-                            :host (getf project :host)
-                            :url (format nil "~a/commits" (getf project :url))
-                            :count (length week)
-                            :more (= (length week) (length commits) *commits-kept*)
-                            :date (getf (first week) :date)
-                            :line (getf (first week) :title)))
-      #'string> :key (lambda (summary) (getf summary :date)))
-     "Intel's followed projects' commits this week, one project a line. Written by a fetch.")))
+(defun record-commits (key commits)
+  "Keep COMMITS, a fetch's, newest first, as those of the project KEY names.
+A project fetched for the first time has nothing new: its newest commit is
+taken as seen. One that has stopped being watched meanwhile is left out."
+  (when (and commits
+             (plusp (change "UPDATE intel_source SET seen = coalesce(seen, ?)
+WHERE kind = 'project' AND source_key = ?"
+                            (getf (first commits) :id) key)))
+    (change "DELETE FROM intel_commit WHERE source_key = ?" key)
+    (loop for commit in commits
+          for place from 0
+          do (change "INSERT INTO intel_commit
+(source_key, place, commit_id, title, commit_date, author, url) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                     key place (getf commit :id) (getf commit :title) (getf commit :date)
+                     (getf commit :author) (getf commit :url)))))
 
 (defun published-commits ()
-  "The followed projects' commits this week, as WRITE-COMMIT-SUMMARY wrote
-them."
-  (read-forms (commits-file)))
+  "What the site shows of the followed projects' commits: a plist for each
+project the last week brought any, the newest first. Its :count is how many
+of the commits kept are the week's, and :more is true when that is as many as
+are kept, so that there may be more; :date and :line are the newest one's."
+  (loop for row in (rows "SELECT s.url, s.name, count(*) AS n, c.title, c.commit_date, min(c.place) AS newest
+FROM intel_source s JOIN intel_commit c ON c.source_key = s.source_key
+WHERE s.kind = 'project' AND s.followed = 1 AND c.commit_date >= ?
+GROUP BY s.id ORDER BY c.commit_date DESC, s.id"
+                         (days-ago 7))
+        ;; With min(), SQLite takes the other columns from the row it is in.
+        for project = (make-project (getf row :url) :name (getf row :name))
+        collect (list :key (getf project :key)
+                      :project (getf project :name)
+                      :host (getf project :host)
+                      :url (format nil "~a/commits" (getf project :url))
+                      :count (getf row :n)
+                      :more (>= (getf row :n) *commits-kept*)
+                      :date (getf row :commit-date)
+                      :line (getf row :title))))
 
 (defun followed-projects ()
   "The followed projects of the watch list, in its order, each with what is
@@ -648,74 +763,51 @@ known of its commits: :commits, the newest kept; :fresh, those since the
 last one seen (all of them, when that one is no longer among those kept);
 :checked, true once a fetch has asked; :tracked, true when the project's
 host has a feed of commits at all."
-  (let ((entries (following)))
-    (loop for project in (watch-list)
-          when (getf project :followed)
-            collect (let* ((entry (find (getf project :key) entries
-                                        :key (lambda (entry) (getf entry :key))
-                                        :test #'string-equal))
-                           (commits (getf entry :commits))
-                           (seen (position (getf entry :seen) commits
-                                           :key (lambda (commit) (getf commit :id))
-                                           :test #'equal)))
-                      (append project
-                              (list :commits commits
-                                    :fresh (if seen (subseq commits 0 seen) commits)
-                                    :checked (and entry t)
-                                    :tracked (and (commit-feed-url project) t)))))))
+  (let ((kept (make-hash-table :test 'equal)))
+    (dolist (row (rows "SELECT * FROM intel_commit ORDER BY source_key, place DESC"))
+      (push (list :id (getf row :commit-id) :title (getf row :title)
+                  :date (getf row :commit-date) :author (getf row :author) :url (getf row :url))
+            (gethash (getf row :source-key) kept)))
+    (loop for row in (rows "SELECT source_key, url, name, seen FROM intel_source
+WHERE kind = 'project' AND followed = 1 ORDER BY id")
+          for project = (make-project (getf row :url) :name (getf row :name) :followed t)
+          for commits = (gethash (getf row :source-key) kept)
+          for seen = (position (getf row :seen) commits
+                               :key (lambda (commit) (getf commit :id)) :test #'equal)
+          collect (append project
+                          (list :commits commits
+                                :fresh (if seen (subseq commits 0 seen) commits)
+                                :checked (and (getf row :seen) t)
+                                :tracked (and (commit-feed-url project) t))))))
 
 (defun update-key (id)
   "The project an update named ID is of: what stands before the @ of a
 release's id, and all of a new repository's. A project's own key is itself."
   (subseq id 0 (position #\@ id)))
 
-(defun set-followed (key followed)
-  "Mark the project KEY names in watch.txt as FOLLOWED, or not: its line
-gains or loses the * it starts with, and the rest of the file is left as it
-is. A project to follow that the file doesn't have is added at its end."
-  (let* ((file (watch-file))
-         (lines (when (probe-file file)
-                  (uiop:read-file-lines file :external-format :utf-8)))
-         (found nil)
-         (lines (loop for line in lines
-                      for project = (parse-watch-line line)
-                      collect (if (and project (string-equal (getf project :key) key))
-                                  (let ((bare (string-left-trim '(#\Space #\Tab #\*) line)))
-                                    (setf found t)
-                                    (if followed (format nil "* ~a" bare) bare))
-                                  line))))
-    (when (or found followed)
-      (ensure-directories-exist file)
-      (with-open-file (out file :direction :output :if-exists :supersede :external-format :utf-8)
-        (format out "~{~a~%~}" lines)
-        (when (and followed (not found))
-          (format out "* https://~a~%" key))))
-    t))
-
 (defun follow (id)
-  "Follow the project of the update named ID, or the project ID names."
+  "Follow the project of the update named ID, or the project ID names. One
+that isn't watched is, from now on."
   (let ((key (update-key id)))
     (unless (ppcre:scan "^post:" key)
-      (set-followed key t))))
+      (in-transaction
+        (when (zerop (change "UPDATE intel_source SET followed = 1
+WHERE kind = 'project' AND lower(source_key) = lower(?)" key))
+          (add-project (format nil "https://~a" key) :followed t))))))
 
 (defun unfollow (id)
   "Stop following the project of the update named ID, or the project ID
 names. It stays on the watch list, and leaves what the site shows of
 commits."
-  (set-followed (update-key id) nil)
-  (write-commit-summary))
+  (change "UPDATE intel_source SET followed = 0
+WHERE kind = 'project' AND lower(source_key) = lower(?)" (update-key id)))
 
 (defun mark-seen (key)
   "Take the newest commit kept for the project KEY names as seen."
-  (let* ((entries (following))
-         (entry (find key entries :key (lambda (entry) (getf entry :key)) :test #'string-equal)))
-    (when (getf entry :commits)
-      (write-following
-       (substitute (list :key (getf entry :key)
-                         :seen (getf (first (getf entry :commits)) :id)
-                         :commits (getf entry :commits))
-                   entry entries))
-      t)))
+  (change "UPDATE intel_source SET seen = coalesce(
+ (SELECT commit_id FROM intel_commit c WHERE c.source_key = intel_source.source_key ORDER BY place LIMIT 1),
+ seen)
+WHERE kind = 'project' AND lower(source_key) = lower(?)" key))
 
 ;;; Active elsewhere: repositories pushed to lately that the watch list
 ;;; doesn't have.
@@ -749,106 +841,166 @@ JSON is such an answer."
                                items)))
             (vectorp items))))
 
-(defun read-active ()
-  "The repositories last found active, and the keys of those hidden."
-  (let ((forms (read-forms (active-file))))
-    (values (remove-if-not (lambda (form) (getf form :key)) forms)
-            (getf (find-if (lambda (form) (member :hidden form)) forms) :hidden))))
-
-(defun write-active (repositories hidden)
-  (write-forms (active-file) (cons (list :hidden hidden) repositories)
-               "Intel's active repositories: those pushed to lately, and those hidden. Local; not committed."))
+(defun add-active (repository &key hidden)
+  (change "INSERT OR IGNORE INTO intel_active
+(source_key, name, host, url, description, pushed, stars, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+          (getf repository :key) (getf repository :name) (getf repository :host)
+          (getf repository :url) (getf repository :description) (getf repository :pushed)
+          (getf repository :stars) (if hidden 1 0)))
 
 (defun record-active (repositories)
   "Keep REPOSITORIES, a fetch's, in place of the last ones. What is hidden
 stays hidden."
-  (write-active repositories (nth-value 1 (read-active))))
+  (change "DELETE FROM intel_active WHERE hidden = 0")
+  (mapc #'add-active repositories))
 
 (defun active-projects ()
   "The repositories last found active that are neither on the watch list nor
 hidden, the last pushed to first."
-  (multiple-value-bind (repositories hidden) (read-active)
-    (let ((known (append hidden (mapcar (lambda (project) (getf project :key)) (watch-list)))))
-      (stable-sort (remove-if (lambda (repository)
-                                (member (getf repository :key) known :test #'string-equal))
-                              repositories)
-                   #'string> :key (lambda (repository) (getf repository :pushed))))))
+  (loop for row in (rows "SELECT * FROM intel_active a WHERE hidden = 0 AND NOT EXISTS
+ (SELECT 1 FROM intel_source s WHERE s.kind = 'project' AND lower(s.source_key) = lower(a.source_key))
+ORDER BY pushed DESC, id")
+        collect (list :key (getf row :source-key) :name (getf row :name) :host (getf row :host)
+                      :url (getf row :url) :description (getf row :description)
+                      :pushed (getf row :pushed) :stars (getf row :stars))))
 
 (defun hide-active (key)
   "Stop offering the repository KEY names, now and after later fetches."
-  (multiple-value-bind (repositories hidden) (read-active)
-    (write-active repositories (adjoin key hidden :test #'string-equal))
-    t))
+  (change "UPDATE intel_active SET hidden = 1 WHERE lower(source_key) = lower(?)" key))
 
-;;; What the desk does with an update
-
-(defun find-update (id updates)
-  (find id updates :key (lambda (update) (getf update :id)) :test #'string=))
-
-(defun published-form (update)
-  "UPDATE as updates.sexp keeps it: what the site prints, and nothing else."
-  (loop for key in '(:id :kind :project :host :url :version :date :line)
-        append (list key (getf update key))))
+;;; What the desk does with an update. Each returns how many it changed: 1,
+;;; or 0 when there is none by that name to do it to.
 
 (defun clean-line (line)
-  (shortened (string-trim '(#\Space #\Tab #\Newline #\Return)
-                          (ppcre:regex-replace-all "\\s+" (or line "") " "))
-             *line-limit*))
-
-(defun change-inbox (id change)
-  "Write the inbox with the update named ID replaced by what CHANGE returns
-for it. Returns the new update, or NIL when the inbox has none by that name."
-  (multiple-value-bind (updates about) (inbox)
-    (let ((update (find-update id updates)))
-      (when update
-        (let ((new (funcall change (copy-list update))))
-          (write-inbox (substitute new update updates) about)
-          new)))))
+  (shortened (trimmed (ppcre:regex-replace-all "\\s+" (or line "") " ")) *line-limit*))
 
 (defun publish-update (id line)
   "Publish the update named ID with LINE, or change the line of one that is
-published. Returns the update, or NIL when there is none or LINE is empty."
-  (let ((line (clean-line line))
-        (published (published-updates)))
-    (when (plusp (length line))
-      (let ((update (or (change-inbox id (lambda (update)
-                                           (setf (getf update :line) line
-                                                 (getf update :status) :published)
-                                           update))
-                        ;; Published from another machine: not in this inbox.
-                        (let ((update (copy-list (find-update id published))))
-                          (when update
-                            (setf (getf update :line) line)
-                            update)))))
-        (when update
-          (write-published (cons (published-form update)
-                                 (remove id published :key (lambda (other) (getf other :id))
-                                                      :test #'string=)))
-          update)))))
+published. An empty LINE publishes nothing."
+  (let ((line (clean-line line)))
+    (if (plusp (length line))
+        (change "UPDATE intel_update SET line = ?, status = 'published', published_at = coalesce(published_at, ?)
+WHERE update_id = ?" line (get-universal-time) id)
+        0)))
+
+(defun set-status (id from to)
+  (change "UPDATE intel_update SET status = ?, published_at = NULL WHERE update_id = ? AND status = ?"
+          to id from))
 
 (defun unpublish-update (id)
   "Take the update named ID off the site and put it back in the queue, its
 line kept."
-  (let* ((published (published-updates))
-         (update (find-update id published)))
-    (when update
-      (write-published (remove update published))
-      (or (change-inbox id (lambda (update)
-                             (setf (getf update :status) :new)
-                             update))
-          (multiple-value-bind (updates about) (inbox)
-            (write-inbox (cons (append update (list :status :new)) updates) about)))
-      t)))
-
-(defun set-status (id status)
-  (change-inbox id (lambda (update)
-                     (setf (getf update :status) status)
-                     update)))
+  (set-status id "published" "new"))
 
 (defun dismiss-update (id)
   "Set the update named ID aside. A later fetch doesn't bring it back."
-  (set-status id :dismissed))
+  (set-status id "new" "dismissed"))
 
 (defun restore-update (id)
   "Put a dismissed update back in the queue."
-  (set-status id :new))
+  (set-status id "dismissed" "new"))
+
+;;; Importing the files Intel was kept in before the database: watch.txt and
+;;; blogs.txt, one URL a line, then optionally a name, with a * before a
+;;; followed project; and updates.sexp, inbox.sexp, following.sexp and
+;;; active.sexp, one plist a line.
+
+(defun read-forms (file)
+  (when (probe-file file)
+    (with-open-file (in file :external-format :utf-8)
+      (with-standard-io-syntax
+        (let ((*read-eval* nil))
+          (loop for form = (read in nil in)
+                until (eq form in)
+                collect form))))))
+
+(defun parse-source-line (line)
+  "LINE's URL, its name or NIL, and true when a * marks it as followed. NIL
+for an empty line, and for a comment, which starts with ; or #."
+  (let ((line (trimmed line)))
+    (unless (or (string= line "") (find (char line 0) ";#"))
+      (let* ((bare (string-left-trim '(#\* #\Space #\Tab) line))
+             (end (position-if (lambda (c) (find c '(#\Space #\Tab))) bare)))
+        (values (subseq bare 0 end)
+                (when end (trimmed (subseq bare end)))
+                (char= (char line 0) #\*))))))
+
+(defun import-sources (file add)
+  "Call ADD with the URL, name and followed mark of each line of FILE.
+Returns how many it added, and the lines it couldn't read."
+  (let ((added 0) (bad nil))
+    (when (probe-file file)
+      (dolist (line (uiop:read-file-lines file :external-format :utf-8))
+        (multiple-value-bind (url name followed) (parse-source-line line)
+          (when url
+            (ecase (funcall add url name followed)
+              (:added (incf added))
+              (:known)
+              (:invalid (push (trimmed line) bad)))))))
+    (values added (nreverse bad))))
+
+(defun merged-updates (published inbox)
+  "PUBLISHED, the site's updates, with what INBOX adds to them, then the rest
+of INBOX. PUBLISHED says what is published: one that only INBOX calls so goes
+back to the queue."
+  (flet ((id (update) (getf update :id)))
+    (append
+     (loop for update in published
+           for kept = (find (id update) inbox :key #'id :test #'string=)
+           collect (append update (list :status :published
+                                        :source (getf kept :source) :stars (getf kept :stars))))
+     (loop for update in inbox
+           unless (or (null (id update))        ; the line about the last fetch
+                      (find (id update) published :key #'id :test #'string=))
+             collect (if (eq (getf update :status) :published)
+                         (list* :status :new update)
+                         update)))))
+
+(defun import-intel (directory)
+  "Bring in the files in DIRECTORY, those that are there. What the database
+has already is left as it is, so a second import adds only what is missing.
+Returns a plist: how many :projects, :blogs, :updates and :published were
+added, and :bad, the lines that couldn't be read."
+  (let* ((directory (uiop:ensure-directory-pathname directory))
+         (start (get-universal-time))
+         (updates 0) (published 0))
+    (flet ((file (name) (merge-pathnames name directory)))
+      (unless (some (lambda (name) (probe-file (file name)))
+                    '("watch.txt" "blogs.txt" "updates.sexp" "inbox.sexp"))
+        (error "There are no Intel files in ~a" (uiop:native-namestring directory)))
+      (in-transaction
+        (multiple-value-bind (projects bad-projects)
+            (import-sources (file "watch.txt")
+                            (lambda (url name followed)
+                              (add-project url :name name :followed followed)))
+          (multiple-value-bind (blogs bad-blogs)
+              (import-sources (file "blogs.txt")
+                              (lambda (url name followed)
+                                (declare (ignore followed))
+                                (add-blog url :name name)))
+            (loop for update in (merged-updates (read-forms (file "updates.sexp"))
+                                                (read-forms (file "inbox.sexp")))
+                  for place from 0
+                  for site = (eq (getf update :status) :published)
+                  ;; The file has the last published of a day first.
+                  when (add-update update :published-at (and site (- start place)))
+                    do (incf updates)
+                       (when site (incf published)))
+            (dolist (entry (read-forms (file "following.sexp")))
+              (let ((key (getf (first (rows "SELECT source_key FROM intel_source
+WHERE kind = 'project' AND lower(source_key) = lower(?) AND seen IS NULL" (getf entry :key)))
+                               :source-key)))
+                (when (and key (getf entry :commits))
+                  (record-commits key (getf entry :commits))
+                  (change "UPDATE intel_source SET seen = ? WHERE kind = 'project' AND source_key = ?"
+                          (or (getf entry :seen) (getf (first (getf entry :commits)) :id)) key))))
+            (dolist (form (read-forms (file "active.sexp")))
+              (if (getf form :key)
+                  (add-active form)
+                  (dolist (key (getf form :hidden))
+                    ;; Only the key was kept; a fetch doesn't bring it back.
+                    (add-active (list :key key :name key :host "" :url "" :description ""
+                                      :pushed "" :stars 0)
+                                :hidden t))))
+            (list :projects projects :blogs blogs :updates updates :published published
+                  :bad (append bad-projects bad-blogs))))))))

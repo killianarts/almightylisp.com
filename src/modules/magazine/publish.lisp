@@ -5,7 +5,7 @@
                     (#:intel #:magazine/intel)
                     (#:og #:magazine/og-image)
                     (#:hhc #:magazine/hypermedia/components))
-  (:export #:publish-site #:publish-docs))
+  (:export #:publish-site #:publish-docs #:publish-intel #:fetch-intel))
 
 (in-package #:magazine/publish)
 
@@ -21,7 +21,7 @@ the org files; this is the static copy. Returns the directory."
     (error (condition)
       (warn "Preview images not drawn: ~a" condition)))
   (let ((updates (intel:published-updates))
-        (watching (length (intel:watch-list))))
+        (watching (intel:watch-count)))
     (press:publish-pages
      (model:publish-directory)
      (list* (list "index" (hhc:page-home articles series updates watching))
@@ -30,6 +30,26 @@ the org files; this is the static copy. Returns the directory."
             (mapcar (lambda (article)
                       (list (model:article-slug article) (hhc:page-article article articles series)))
                     articles)))))
+
+;;; Intel is on two pages, / and /intel, which carry the "intel" cache tag
+;;; (routes.lisp). The database has it, so the running site shows a change at
+;;; once; the static copy and Cloudflare's have to be told.
+
+(defun publish-intel (&key wait)
+  "Write the static pages again, then tell Cloudflare that the pages with
+Intel on them have changed. WAIT is PURGE-CDN's: true in a command, which
+would otherwise end before the purge is sent."
+  (handler-case (publish-site)
+    (error (condition)
+      (warn "Magazine publish failed: ~a" condition)))
+  (shiso:purge-cdn :tags '("intel") :wait wait))
+
+(defun fetch-intel (&key wait)
+  "Fetch Intel's updates. Nobody has written a line for them yet, but the
+site shows the followed projects' commits, so the pages have changed too.
+Returns what INTEL:FETCH-UPDATES does."
+  (multiple-value-prog1 (intel:fetch-updates)
+    (publish-intel :wait wait)))
 
 ;;; The docs' pages go in folders of their own beside the magazine's, laid out
 ;;; as their addresses are: published/projects/shiso.html is /projects/shiso.
